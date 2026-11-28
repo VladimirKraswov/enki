@@ -374,3 +374,21 @@ CI собирает настоящие пакеты на трёх ОС, но э�
 - [x] Убраны временные копии: 2.0.133 из `/private/tmp/enki-old-backup.Dukpgy` и инструментированная 2.0.139 (в ней был диагностический пробник).
 - [x] Уборка после приёмки: `.Enki-previous.app` (2.0.138, то же белое окно) удалена, устаревшая запись `previous-app.json` (2.0.133 при bundle 2.0.138) удалена, старый DMG 2.0.123 отмонтирован, плитка Dock переставлена на `/Applications/Enki.app`.
 - [ ] Решить, нужна ли отдельная проверяемая резервная копия вне `/Applications`: два bundle с одним идентификатором ломают Dock/LaunchServices, поэтому канонический откат должен лежать вне каталога приложений или иметь другой идентификатор.`
+
+## Code Mode и минимальный набор инструментов (2.0.141, в работе)
+
+- [x] Глобальный реестр по умолчанию минимален: `codemode` (изображения),
+      `web-search-plus`, `enki-schedules` + навык authoring; compute-mesh/freecad/
+      creality/web-search выключены глобально и включаются на нужных проектах.
+- [x] Ядро Code Mode: `shared/codemode-core.mjs` — песочница node:vm с `$`-SDK
+      (`image.draw` сам оркеструет generate→status→get), запрет process/require/
+      Function, лимиты; тесты 6/6.
+- [x] Сервер `shared/codemode.mjs` (`code_search` + `code_execute`), регистрация
+      `capabilities/codemode.rs` (включён по умолчанию), `enki-images` по умолчанию
+      выключен; инъекция `__enkiImageContext` для codemode в `pi-extension.ts`;
+      policy-блок `<enki-code-mode-v1>` (приоритет над MCP-блоком). Rust 19/19,
+      turn-policy 6/6, typecheck, smoke tools/list+code_execute — ок.
+- [ ] Прогон канонического gate, релиз, установка, live-приёмка: слабая модель
+      рисует через `code_execute`.
+- [ ] UX иерархии «Весь компьютер → Проект → Сессия» (backend уже умеет;
+      довести удобство и проверить запись session-<hash>).

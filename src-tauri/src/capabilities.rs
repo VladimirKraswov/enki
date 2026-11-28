@@ -4,6 +4,7 @@ pub mod quality;
 mod skills;
 use skills::{scan, SkillSource};
 mod authoring;
+mod codemode;
 mod image_generation;
 pub mod project_map;
 mod schedules;
@@ -67,6 +68,14 @@ const FILES: &[(&str, &str)] = &[
     (
         "image-generation-context.mjs",
         include_str!("../resources/shared/image-generation-context.mjs"),
+    ),
+    (
+        "codemode.mjs",
+        include_str!("../resources/shared/codemode.mjs"),
+    ),
+    (
+        "codemode-core.mjs",
+        include_str!("../resources/shared/codemode-core.mjs"),
     ),
     (
         "web-search-core.mjs",
@@ -567,6 +576,7 @@ pub async fn shared_catalog(
         web_search::ensure(&root()?)?;
         schedules::ensure(&root()?)?;
         image_generation::ensure(&root()?)?;
+        codemode::ensure(&root()?)?;
         document(&scope, directory.as_deref(), session.as_deref())
     })
     .await
@@ -827,6 +837,7 @@ pub fn runtime_scope(directory: &Path, session: Option<&str>) -> Result<Value, S
     web_search::ensure(&root)?;
     schedules::ensure(&root)?;
     image_generation::ensure(&root)?;
+    codemode::ensure(&root)?;
     let registry =
         effective_with_directory(&root, &key, Some(directory.to_string_lossy().as_ref()))?;
     let skills: Vec<String> = registry

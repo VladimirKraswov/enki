@@ -26,6 +26,10 @@ export const IMAGE_TOOLS_CONTEXT = `Изображения в Enki: когда �
 /** Present only when the session really has the image tools attached. */
 export const imageToolsPresent = (names: readonly string[]) => names.some((name) => name === "generate_image" || name.endsWith("generate_image"));
 export const imageToolsReminder = (sessionId: string) => `<enki-image-tools-v1 session="${encodeURIComponent(sessionId)}">\n${IMAGE_TOOLS_CONTEXT}\n</enki-image-tools-v1>`;
+
+export const CODE_MODE_CONTEXT = `Изображения в Enki (Code Mode): когда пользователь просит нарисовать, изменить или перерисовать картинку, вызови ОДИН инструмент code_execute с коротким async-скриптом JavaScript. Доступен только объект $; файловая система, process и fetch недоступны. Нарисовать и сразу получить готовые PNG: \`return await $.image.draw("описание", {quality:"fast"});\` (quality fast/balanced/best; best нужен, когда инструкция должна точно победить исходник — цвет волос, замена предмета, точный текст). Отредактировать: сначала \`return await $.image.inputs();\`, затем \`return await $.image.edit("инструкция", {source:"latest"});\` (или source:"attachment:N"). Готовые изображения приходят в чат автоматически. Не создавай изображения обходными путями — скриптом через bash, curl, python или записью файла в .enki — иначе пользователь не увидит картинку в чате. Пересказ промпта не заменяет изображение.`;
+export const codemodePresent = (names: readonly string[]) => names.some((name) => name === "code_execute" || name.endsWith("code_execute"));
+export const codemodeReminder = (sessionId: string) => `<enki-code-mode-v1 session="${encodeURIComponent(sessionId)}">\n${CODE_MODE_CONTEXT}\n</enki-code-mode-v1>`;
 export const languageReminder = (sessionId: string) => `<arvela-response-language-v1 session="${encodeURIComponent(sessionId)}">\n${RESPONSE_LANGUAGE_CONTEXT}\n</arvela-response-language-v1>`;
 
 export const steeringReminder = (sessionId: string) => `<arvela-steering-v1 session="${encodeURIComponent(sessionId)}">\nЭто уточнение текущего задания. Продолжай текущую работу и учти уточнение на следующем шаге. Не начинай независимое задание.\n</arvela-steering-v1>`;
@@ -54,7 +58,7 @@ function removeExactBlock(text: string, block: string): string {
 /** Hide only exact app-owned, same-session blocks placed before attachments;
  * never strip quoted text, assistant output or file data. */
 export function visiblePromptText(text: string, sessionId: string): string {
-  for (const reminder of [toolWorkflowReminder(sessionId), legacyV2ToolWorkflowReminder(sessionId), legacyToolWorkflowReminder(sessionId), languageReminder(sessionId), languageReminder(sessionId).replace("Язык общения Enki:", "Язык общения Arvela:"), imageToolsReminder(sessionId), steeringReminder(sessionId), userWaitReminder(sessionId)])
+  for (const reminder of [toolWorkflowReminder(sessionId), legacyV2ToolWorkflowReminder(sessionId), legacyToolWorkflowReminder(sessionId), languageReminder(sessionId), languageReminder(sessionId).replace("Язык общения Enki:", "Язык общения Arvela:"), codemodeReminder(sessionId), imageToolsReminder(sessionId), steeringReminder(sessionId), userWaitReminder(sessionId)])
     text = removeExactBlock(text, reminder);
   const wakePrefix = `<enki-schedule-wake-v1 session="${encodeURIComponent(sessionId)}" task="`;
   const wakeAt = text.indexOf(wakePrefix), quote = wakeAt < 0 ? -1 : text.indexOf('"', wakeAt + wakePrefix.length);

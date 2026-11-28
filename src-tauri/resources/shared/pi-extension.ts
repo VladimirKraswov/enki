@@ -148,7 +148,7 @@ export function attachShared(pi: ExtensionAPI, options: SharedOptions): void {
                 if (JSON.stringify(active) !== JSON.stringify(spec)) throw new Error("Подключение изменилось. Переоткройте чат, чтобы обновить инструменты.");
                 const args = { ...(params as Record<string, unknown>) };
                 delete args.__enkiImageContext;
-                if (spec.id === "enki-images") {
+                if (spec.id === "enki-images" || spec.id === "codemode") {
                   // The session manager is authoritative even for background chats;
                   // never accept a session identity supplied by the model.
                   const sessionID = (executionContext ?? ctx).sessionManager.getSessionId();

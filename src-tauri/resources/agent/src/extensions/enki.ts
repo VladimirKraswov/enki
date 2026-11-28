@@ -20,7 +20,7 @@ import { decide, evaluate, type DefaultPolicy } from "../interaction/access.ts";
 import { prepareToolPaths } from "../interaction/access-paths.ts";
 import { QUESTION_LIMITS, type InteractionBroker } from "../interaction/broker.ts";
 import type { McpPool } from "../mcp/pool.ts";
-import { imageToolsPresent, imageToolsReminder, sessionPolicyBlocks } from "../policy/prompt.ts";
+import { codemodePresent, codemodeReminder, imageToolsPresent, imageToolsReminder, sessionPolicyBlocks } from "../policy/prompt.ts";
 import { isModelRef } from "../protocol.ts";
 import type { PermissionRule, ModelRef } from "../protocol.ts";
 import { MAX_MINUTES, type Scheduler, type SchedulePatch } from "../schedule/scheduler.ts";
@@ -253,7 +253,9 @@ export function enkiExtensions(scope: SessionScope, deps: ExtensionDeps): SdkExt
         // Only when the session really has them: a rule about missing tools would
         // push the model to invent a shell substitute.
         const toolNames = (pi.getAllTools?.() ?? []).map(tool => tool.name);
-        if (imageToolsPresent(toolNames)) blocks.push(imageToolsReminder(scope.sessionID));
+        // Code Mode takes priority: one deterministic call for the weak model.
+        if (codemodePresent(toolNames)) blocks.push(codemodeReminder(scope.sessionID));
+        else if (imageToolsPresent(toolNames)) blocks.push(imageToolsReminder(scope.sessionID));
         return { systemPrompt: `${event.systemPrompt}\n\n${[...blocks, ...(project ? [project] : [])].join("\n\n")}` };
       });
     },

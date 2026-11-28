@@ -38,7 +38,7 @@ pub(super) fn ensure(root: &Path) -> Result<(), String> {
     registry.servers.push(Server {
         id: "enki-images".into(),
         name: "Генерация изображений".into(),
-        enabled: true,
+        enabled: false,
         kind: "stdio".into(),
         command: node,
         args: vec![

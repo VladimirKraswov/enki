@@ -7,7 +7,7 @@
 import { describe, expect, it } from "vitest";
 import { browserAccess, enkiExtensions, type ExtensionDeps } from "../src/extensions/enki.ts";
 import type { SdkExtension } from "../src/sdk/adapter.ts";
-import { imageToolsReminder, languageReminder, scheduleReminder, sessionPolicyBlocks, userWaitReminder } from "../src/policy/prompt.ts";
+import { codemodeReminder, imageToolsReminder, languageReminder, scheduleReminder, sessionPolicyBlocks, userWaitReminder } from "../src/policy/prompt.ts";
 import { toolWorkflowReminder } from "../src/policy/toolWorkflow.ts";
 import { visiblePromptText } from "../src/policy/prompt.ts";
 import { workQualityReminder } from "../src/policy/workQuality.ts";
@@ -34,6 +34,14 @@ describe("turn policy", () => {
     expect(withoutTools).not.toContain(imageToolsReminder("ses/1"));
     // The injected contract is hidden from the visible transcript.
     expect(visiblePromptText(withTools, "ses/1")).not.toContain("<enki-image-tools-v1");
+  });
+  it("prefers the Code Mode contract when code_execute is attached, and hides it from the transcript", () => {
+    const withCode = turnPolicy(() => false, [{ name: "bash" }, { name: "mesh_codemode_code_execute" }, { name: "mesh_enki_images_generate_image" }])({ systemPrompt: "BASE" }).systemPrompt;
+    expect(withCode).toContain(codemodeReminder("ses/1"));
+    expect(withCode).toContain("code_execute");
+    // Code Mode wins over the granular MCP contract.
+    expect(withCode).not.toContain(imageToolsReminder("ses/1"));
+    expect(visiblePromptText(withCode, "ses/1")).not.toContain("<enki-code-mode-v1");
   });
   it("appends the session's language, tool workflow and timer blocks to every turn without touching the base prompt", () => {
     const out = turnPolicy(() => false)({ systemPrompt: "BASE" }).systemPrompt;
