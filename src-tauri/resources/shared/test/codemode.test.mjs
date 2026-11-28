@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execute, makeImageApi, CODE_MAX_BYTES } from "../codemode-core.mjs";
+import { stdioEnvironment } from "../registry.mjs";
 
 const CTX = { engine: "pi", sessionID: "s-test" };
 
@@ -77,3 +78,16 @@ test("makeImageApi is re-usable outside the sandbox for direct tests", async () 
   assert.equal(job.id, "job-1");
   assert.equal(calls[0].args.request_key, "k1");
 });
+
+test("codemode receives the same image environment as enki-images", () => {
+  const base = { envKeys: ["ENKI_IMAGE_API_KEY"], bearer: false };
+  const env = { ENKI_IMAGE_API_KEY: "k", MESH_CAPABILITIES_COMMAND: "/Applications/Enki.app/Contents/MacOS/enki" };
+  for (const id of ["enki-images", "codemode"]) {
+    const out = stdioEnvironment({ ...base, id, kind: "stdio", command: "/bin/true", args: [] }, env);
+    assert.equal(out.ENKI_IMAGE_API_KEY, "k");
+    assert.equal(out.MESH_CAPABILITIES_COMMAND, "/Applications/Enki.app/Contents/MacOS/enki");
+  }
+  // A declared key that is missing must fail closed, never half-configure.
+  assert.throws(() => stdioEnvironment({ ...base, id: "codemode", kind: "stdio", command: "/bin/true", args: [] }, {}), /Required environment variable is missing/);
+});
+

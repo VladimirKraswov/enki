@@ -956,7 +956,7 @@ fn proxy_command(
     }
     command.env_remove("MESH_MCP_BEARER");
     command.env_remove("ENKI_IMAGE_API_KEY");
-    if id == "enki-images" {
+    if id == "enki-images" || id == "codemode" {
         command.env("ENKI_IMAGE_API_KEY", crate::images::load_api_key()?);
         command.env(
             "MESH_CAPABILITIES_COMMAND",

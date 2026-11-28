@@ -85,7 +85,7 @@ export function profileEnvironment(env = process.env) {
 // installation's profile identity. Never the whole environment.
 export function stdioEnvironment(spec, env = process.env) {
   const out = {};
-  if (spec.id === "enki-images") {
+  if (spec.id === "enki-images" || spec.id === "codemode") {
     if (path.isAbsolute(env.MESH_CAPABILITIES_COMMAND ?? ""))
       out.MESH_CAPABILITIES_COMMAND = env.MESH_CAPABILITIES_COMMAND;
     Object.assign(out, profileEnvironment(env));
