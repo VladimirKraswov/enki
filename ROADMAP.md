@@ -388,7 +388,7 @@ CI собирает настоящие пакеты на трёх ОС, но э�
       выключен; инъекция `__enkiImageContext` для codemode в `pi-extension.ts`;
       policy-блок `<enki-code-mode-v1>` (приоритет над MCP-блоком). Rust 19/19,
       turn-policy 6/6, typecheck, smoke tools/list+code_execute — ок.
-- [ ] Прогон канонического gate, релиз, установка, live-приёмка: слабая модель
-      рисует через `code_execute`.
+- [x] Live-приёмка пройдена на `qwen38-flash-next`: `code_execute` + `$.image.draw(fast)` → PNG 1024×1024 и картинка в чате.
+- [x] Таймаут вызова `codemode` поднят до 6 мин (best идёт минутами), `DRAW_TIMEOUT` 5,5 мин, манифест по умолчанию советует `fast`.
 - [ ] UX иерархии «Весь компьютер → Проект → Сессия» (backend уже умеет;
       довести удобство и проверить запись session-<hash>).

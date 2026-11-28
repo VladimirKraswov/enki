@@ -11,7 +11,7 @@ import vm from "node:vm";
 
 export const CODE_MAX_BYTES = 8 * 1024;
 export const CODE_TIMEOUT_MS = 60_000;
-export const DRAW_TIMEOUT_MS = 4 * 60_000;
+export const DRAW_TIMEOUT_MS = 5.5 * 60_000;
 export const RESULT_MAX_BYTES = 64 * 1024;
 
 /** JSON-safe only: the bridge must never leak host-realm objects/functions back
@@ -140,7 +140,7 @@ export async function execute(code, run, context, signal) {
 }
 
 export const MANIFEST = `Code Mode: вызывай ОДИН инструмент code_execute с коротким async-скриптом на JavaScript. Доступен только объект $.
-  $.image.draw(prompt, {quality, width, height, seed, variants}) — нарисовать и дождаться готовых PNG (вернёт {status, images:[{name,url}]}).
+  $.image.draw(prompt, {quality, width, height, seed, variants}) — нарисовать и дождаться готовых PNG (вернёт {status, images:[{name,url}]}). quality по умолчанию "fast" (~30 с); "balanced" ~1 мин; "best" — 40 шагов и несколько минут, выбирай только если пользователь явно согласился ждать.
   $.image.generate(prompt, opts) — создать задание без ожидания; $.image.status(job, waitSeconds); $.image.get(job, includeVision).
   $.image.edit(instruction, {source, strength, quality}) — отредактировать исходник (source='latest' или 'attachment:N'); сначала $.image.inputs().
   $.image.cancel(job); $.image.inputs().

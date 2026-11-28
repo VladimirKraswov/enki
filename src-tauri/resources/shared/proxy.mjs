@@ -59,12 +59,16 @@ try {
       await check();
       const original = aliases.get(request.params.name);
       if (!original) throw new Error("Unknown shared MCP tool");
+      // Code Mode blocks on a real image job; a `best` render legitimately takes
+      // minutes, so the generic 90 s guard would kill it mid-generation. Every
+      // other service keeps the short bound.
+      const timeout = id === "codemode" ? 6 * 60 * 1000 : 90000;
       return connection.client.callTool(
         { ...request.params, name: original },
         undefined,
         {
           signal: extra.signal,
-          timeout: 90000,
+          timeout,
         },
       );
     });

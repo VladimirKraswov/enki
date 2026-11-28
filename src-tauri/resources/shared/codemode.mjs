@@ -25,7 +25,7 @@ const tools = [
     inputSchema: {
       type: "object",
       properties: {
-        code: { type: "string", maxLength: 9000, description: "Тело async-функции. Например: return await $.image.draw('синий квадрат', {quality:'fast'});" },
+        code: { type: "string", maxLength: 9000, description: "Тело async-функции. Например: return await $.image.draw('синий квадрат', {quality:'fast'}); По умолчанию quality=fast (~30 с); best — несколько минут, только с явного согласия пользователя." },
       },
       required: ["code"],
       additionalProperties: false,
