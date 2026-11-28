@@ -748,3 +748,48 @@ DMG `src-tauri/target/release/bundle/dmg/Enki_2.0.140_aarch64.dmg` устано�
 откат считался непроверенным и очистка писала ошибку на каждом запуске).
 Отмонтирован старый DMG 2.0.123 (`/Volumes/Enki`), плитка Dock переставлена на
 `/Applications/Enki.app`. В `/Applications` остался только 2.0.140.
+
+## Инструменты: Code Mode, области по умолчанию и UX (28.11.2026, продолжение)
+
+Запрос владельца: (1) заменить MCP генерации на «Code Mode», чтобы слабый Flash Next
+мог рисовать; (2) настройки на уровне сессии с наследованием проект → сессия;
+(3) удобный UX инструментов/навыков; (4) минимальный базовый набор по умолчанию
+(без compute-mesh/creality/freecad везде).
+
+Диагностика: backend уже умеет global → project → session (capabilities.rs,
+`merge_registry`, `key_for_session`), UI уже имеет выбор области. Причина «лишнего» —
+global.json включал все 9 серверов; в projectless-чатах (без project-слоя) модель
+получала ~170 инструментов. Проекты уже наследуют правильно (Compute Mesh включает
+compute-mesh, FreeCAD включает freecad, остальные — минимум).
+
+План срезов:
+1. Минимальный глобальный набор: enki-images, web-search-plus, enki-schedules,
+   arvela-authoring; compute-mesh/freecad*/creality*/web-search — выключены
+   глобально (уже включены на нужных проектах). ← этот срез
+2. Code Mode генерации: один CLI + skill + bash вместо 7 MCP-инструментов
+   (одна команда = генерация; карточка появляется как сейчас).
+3. UX: явная иерархия «Весь компьютер → Проект → Сессия», сброс к наследованию,
+   быстрый список включённого.
+
+Уточнение Code Mode (Cloudflare-паттерн): вместо набора инструментов — два
+«code_search» (манифест SDK) и «code_execute» (песочница, модель пишет короткий
+JS). Свои сервисы (генерация изображений) переводим на Code Mode; внешние
+opensource (веб-поиск и т.п.) остаются MCP. Песочница — эргономика, а не
+граница безопасности: bash в сессии и так имеет доступ; ограничиваем таймаутом
+и размером вывода, не даём fs/process напрямую.
+
+Прогресс (срезы):
+- [x] Срез 1 (минимальный глобальный набор): global.json теперь включает только
+      enki-images, web-search-plus, enki-schedules (+ arvela-authoring);
+      compute-mesh/freecad*/creality*/web-search выключены глобально. Проверено на
+      новом чате: 3 сервера; проект Compute Mesh по-прежнему получает compute-mesh,
+      FreeCAD — freecad.
+- [x] Срез 2a (ядро Code Mode): `src-tauri/resources/shared/codemode-core.mjs` —
+      песочница node:vm с `$`-SDK (image.draw/generate/edit/status/get/cancel/inputs),
+      draw сам оркеструет generate→status→get; запрещены process/require/Function;
+      лимиты кода/вывода/времени. Тест `shared/test/codemode.test.mjs` — 6/6.
+- [ ] Срез 2b: MCP-обёртка `codemode.mjs` (code_search + code_execute), регистрация
+      сервера вместо enki-images, инъекция `__enkiImageContext` для codemode в
+      pi-extension.ts, возврат картинок в чат, новый policy-блок, release.
+- [ ] Срез 3: UX иерархии Весь компьютер/Проект/Сессия (backend уже умеет,
+      проверить запись session-<hash> и удобство).
