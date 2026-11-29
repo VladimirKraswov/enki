@@ -76,10 +76,10 @@ export class TaskScheduler {
     const backend = this.backend, generation = this.bindingGeneration;
     if (!backend) return;
     try {
-      const { tasks } = await backend.schedules();
+      const { tasks, skipped = 0 } = await backend.schedules();
       if (generation !== this.bindingGeneration) return;
       this.tasks = tasks.map(t => taskOf(t, this.server));
-      this.setInfo({ storage: "ok" });
+      this.setInfo({ storage: "ok", skipped: Number.isSafeInteger(skipped) && skipped > 0 ? skipped : 0 });
     } catch {
       if (generation === this.bindingGeneration) this.setInfo({ storage: "unavailable" });
     }

@@ -7,7 +7,6 @@ import type {
   ModelRef,
   PromptPart,
   QueueStateDTO,
-  ScheduleDTO,
   SessionDTO,
 } from "../../../src-tauri/resources/agent/src/protocol";
 import { ApiError, ConnectionError } from "../../api/http";
@@ -200,7 +199,7 @@ export class RuntimeBackend implements AgentBackend {
   correctionAction(sessionID: string, directory: string, command: string, action: "cancel" | "close" | "retry") {
     return this.client.correctionAction(sessionID, directory, command, action);
   }
-  schedules(directory?: string): Promise<{ tasks: ScheduleDTO[] }> { return this.client.schedules(directory ? { directory } : {}); }
+  schedules(directory?: string) { return this.client.schedules(directory ? { directory } : {}); }
 
   // ---- events ----
   subscribeDirectory(directory: string, subscription: EventSubscription<import("../../api/types").ServerEvent>): void {

@@ -77,7 +77,7 @@ export function ScheduleSection({ scheduler, server, directory, sessionID, showA
         disabled={!sessionID || !directory || unavailable} onClick={() => { setForm(!form); setError(""); }}><Icon name="plus" size={16}/></button>
     </div>
     {unavailable && <p className="context-error" role="alert">{STORAGE_FAILED}</p>}
-    {status.skipped > 0 && <p className="context-note" role="status">Не удалось прочитать сохранённых записей: {status.skipped}. Они отключены; исходные данные сохранены в резервной копии профиля Desktop.</p>}
+    {status.skipped > 0 && <p className="context-note" role="status">Ядро пропустило непрочитанные записи таймеров ({status.skipped}). Эти таймеры не выполняются.</p>}
     {!tasks.length && !form && <p className="context-note">Таймеров нет</p>}
     {tasks.length > 0 && <ul className="context-list">{tasks.map(t => {
       const pending = status.pending[t.id];

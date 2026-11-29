@@ -418,7 +418,7 @@ export class RuntimeClient {
   }
 
   // -------------------------------------------------------------- schedules
-  schedules(query: { directory?: string; session?: string } = {}) { return this.request<{ tasks: ScheduleDTO[] }>("GET", "/schedules", { query }); }
+  schedules(query: { directory?: string; session?: string } = {}) { return this.request<{ tasks: ScheduleDTO[]; skipped?: number }>("GET", "/schedules", { query }); }
   addSchedule(body: { directory: string; sessionID: string; title: string; prompt: string; minutes: number; mode: "once" | "repeat"; runAt?: number; requestKey?: string; model: ModelRef }) {
     return this.request<ScheduleDTO>("POST", "/schedules", { body });
   }

@@ -38,6 +38,17 @@ it("mirrors the runtime list with its server and saved model, and never dispatch
   expect(fx.calls.map(c => `${c.method} ${c.path}`)).toEqual(["GET /schedules"]);
 });
 
+it("projects unreadable schedule counts from the runtime and resets the warning after recovery", async () => {
+  const fx = runtimeFixture();
+  fx.on("GET", "/schedules", () => ({ tasks: [dto("readable")], skipped: 2 }));
+  const scheduler = await connect(fx);
+  expect(scheduler.status().skipped).toBe(2);
+  expect(scheduler.snapshot().map(task => task.id)).toEqual(["readable"]);
+  fx.on("GET", "/schedules", () => ({ tasks: [dto("readable")] })); // Older runtime response.
+  await scheduler.refresh();
+  expect(scheduler.status().skipped).toBe(0);
+});
+
 it("applies schedule events by id and ignores malformed ones", () => {
   const scheduler = new TaskScheduler(), seen = vi.fn();
   scheduler.subscribe(seen);
