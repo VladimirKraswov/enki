@@ -107,6 +107,11 @@ export interface TargetBudget { window: number; outputReserve: number; limit: nu
 /** Input budget of a target from its ACTUAL metadata. The output reserve is the
  * declared maxTokens, capped at half the window. A caller budget may only lower
  * the limit; NaN/Infinity/negative values are refused, never trusted. */
+/** A provider proxy that refuses an oversized body (413) or a hard size error. */
+function isOversizedRequest(message: string): boolean {
+  return /\b413\b|Request Entity Too Large|payload too large|body[^\n]*too large|maximum context/i.test(message);
+}
+
 export function targetBudget(model: Pick<SdkModel, "contextWindow" | "maxTokens">, requested?: number): TargetBudget {
   const window = model.contextWindow;
   if (!Number.isSafeInteger(window) || window <= 0)
@@ -623,7 +628,7 @@ export class SessionWorker {
       this.sdkStarted = false;
       this.runFacts = { produced: false, compaction: null, retryError: null };
       const settled = new Promise<void>(resolve => { this.settled = resolve; });
-      const run = { preflight: null as boolean | null, failure: null as string | null };
+      const run = { preflight: null as boolean | null, failure: null as string | null, recovered: false };
       let resolveAccepted!: (ok: boolean) => void;
       const accepted = new Promise<boolean>((resolve) => { resolveAccepted = resolve; });
       // The SDK reports acceptance before prompt() resolves. A provider that
@@ -647,7 +652,29 @@ export class SessionWorker {
             await this.session.prompt(CONTINUE_AFTER_EMPTY, { source: "rpc" });
           }
         } catch (error) {
-          run.failure = error instanceof Error ? error.message : String(error);
+          const message = error instanceof Error ? error.message : String(error);
+          // A provider proxy rejects an oversized request body with 413 and an
+          // HTML page. Retrying the same context can never work, so the context
+          // is reset once (history stays in the chat) and the turn is retried.
+          if (isOversizedRequest(message) && !run.recovered) {
+            run.recovered = true;
+            try {
+              this.resetContextForOversizedRequest();
+              this.deps.journal.append(this.directory, this.id, { type: "session.outcome", properties: {
+                sessionID: this.id, commandID: command.id, state: "completed", reason: "context-reset",
+                error: "Запрос превышал лимит провайдера. Контекст сброшен, история сохранена." } }, true);
+              await this.session.prompt(input.text, {
+                ...(input.images.length ? { images: input.images } : {}), source: "rpc",
+                preflightResult: (ok) => { run.preflight ??= ok; resolveAccepted(ok); },
+              });
+              resolveAccepted(run.preflight === true);
+            } catch (retryError) {
+              run.failure = retryError instanceof Error ? retryError.message : String(retryError);
+              resolveAccepted(run.preflight === true);
+            }
+            return;
+          }
+          run.failure = message;
           resolveAccepted(run.preflight === true);
         }
         if (this.sdkStarted) await settled;
@@ -1179,6 +1206,17 @@ export class SessionWorker {
   usage(): { tokens: number | null; contextWindow: number } | null {
     const usage = contextUsage(this.session);
     return usage ? { tokens: usage.tokens, contextWindow: usage.contextWindow } : null;
+  }
+
+  /** Drop the model context for the next attempt without touching the transcript:
+   * the chat keeps every message, the model simply stops receiving them. */
+  private resetContextForOversizedRequest(): void {
+    const manager = this.session.sessionManager;
+    const before = this.contextEstimate(true);
+    manager.appendCompaction(
+      "Контекст сброшен: запрос превышал допустимый размер у провайдера модели. История осталась в чате, но больше не отправляется модели.",
+      "", before.tokens, { context_reset: true });
+    this.session.agent.state.messages = manager.buildSessionContext().messages;
   }
 
   rename(title: string): void {
