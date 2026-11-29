@@ -5,7 +5,7 @@ import type { SdkExtension } from "../sdk/adapter.ts";
 const parameters = Type.Object({
   action: Type.Union([Type.Literal("status"), Type.Literal("inbox"), Type.Literal("sent"), Type.Literal("send"),
     Type.Literal("ack"), Type.Literal("logs"), Type.Literal("log"), Type.Literal("changes"), Type.Literal("change"),
-    Type.Literal("create-session"), Type.Literal("prompt"), Type.Literal("overview"), Type.Literal("command"), Type.Literal("workshop")]),
+    Type.Literal("create-session"), Type.Literal("prompt"), Type.Literal("overview"), Type.Literal("command"), Type.Literal("workshop"), Type.Literal("lock")]),
   requestId: Type.Optional(Type.String({ maxLength: 160, description: "Reuse the exact ID only to retry the same mutation after a lost response." })),
   recipient: Type.Optional(Type.String({ maxLength: 160, description: "Exact Hub device ID from status." })),
   recipientSession: Type.Optional(Type.String({ maxLength: 160, description: "Exact destination session from status.agents." })),
@@ -19,6 +19,7 @@ const parameters = Type.Object({
   level: Type.Optional(Type.Union([Type.Literal("warning"), Type.Literal("error"), Type.Literal("critical")])),
   operation: Type.Optional(Type.String({ maxLength: 160 })),
   detail: Type.Optional(Type.String({ maxLength: 2000, description: "Bounded diagnostic summary; never credentials, raw shell output or private transcript." })),
+  mode: Type.Optional(Type.Union([Type.Literal("acquire"), Type.Literal("release"), Type.Literal("status")])),
 }, { additionalProperties: false });
 
 export function boundedHubToolResult(action: string, received: unknown): { result: unknown; text: string } {
@@ -122,6 +123,10 @@ export function hubExchangeTool(broker: Broker, session: string) {
           if (!input.code || !input.operation || !input.level) throw new Error("Нужны code, operation и level.");
           path = "workshop/logs"; body = { ...sender, requestId: hubId(input.requestId ?? call, 160), code: hubId(input.code, 80),
             operation: hubId(input.operation, 160), level: input.level, detail: (input.detail ?? "").slice(0, 2000) }; break;
+        case "lock":
+          if (input.mode === "status") { path = "workshop/status"; break; }
+          if (!input.mode) throw new Error("Нужен режим acquire/release/status.");
+          path = "workshop/lock"; body = { ...sender, mode: input.mode, ...(input.detail ? { reason: input.detail } : {}) }; break;
         default: throw new Error("Неизвестная операция Hub.");
       }
       const {result,text: rawText} = boundedHubToolResult(input.action,await request(path, body));
