@@ -57,11 +57,20 @@ export function ChangeSummary({sessionId, directory, revision}: {sessionId: stri
   const missingPatchFiles = new Set(sessionPatchFiles(store.state.chat.sessions[sessionId]).map(toRelative).filter(file => !known.has(file)));
   const fileCount = files.length + missingPatchFiles.size;
   if (fileCount === 0) return null;
-  const additions = files.reduce((n, file) => n + (file.additionsTotal ?? file.additions ?? 0), 0);
-  const deletions = files.reduce((n, file) => n + (file.deletionsTotal ?? file.deletions ?? 0), 0);
+  // "+0 −0" next to 171 files is not a fact: it means the line counts are
+  // unknown (patch-only entries, binary or oversized new files). Show them only
+  // when they are real, and say so in the label instead of inventing zeros.
+  const measured = files.filter(file => typeof (file.additionsTotal ?? file.additions) === "number");
+  const additions = measured.reduce((n, file) => n + (file.additionsTotal ?? file.additions ?? 0), 0);
+  const deletions = measured.reduce((n, file) => n + (file.deletionsTotal ?? file.deletions ?? 0), 0);
+  const withStats = measured.length > 0 && missingPatchFiles.size === 0;
+  const partial = measured.length > 0 && measured.length < files.length;
+  const volume = withStats ? `, добавлено ${additions}, удалено ${deletions}` : ", объём строк неизвестен";
   return <button className="composer-change-summary" type="button" onClick={() => store.setLayout({rightOpen: true, rightTab: "changes"})}
-    aria-label={`Открыть изменения: ${fileCount} файлов, добавлено ${additions}, удалено ${deletions}`}>
-    Изменено {fileCount} {fileCount === 1 ? 'файл' : fileCount < 5 ? 'файла' : 'файлов'} <span>+{additions}</span> <em>−{deletions}</em>
+    title={withStats ? undefined : "Часть изменений пришла патчами без статистики строк — откройте панель изменений"}
+    aria-label={`Открыть изменения: ${fileCount} файлов${volume}`}>
+    Изменено {fileCount} {fileCount === 1 ? 'файл' : fileCount < 5 ? 'файла' : 'файлов'}
+    {measured.length > 0 && <> <span>+{additions}</span> <em>−{deletions}</em>{partial ? '…' : null}</>}
   </button>;
 }
 

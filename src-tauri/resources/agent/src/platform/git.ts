@@ -21,6 +21,24 @@ export function findGit(configured?: string | null): string | null {
   return null;
 }
 
+/** Line count of a large or binary file, bounded; undefined when it is binary. */
+function countLines(file: string): { additions: number; deletions: number } | undefined {
+  let fd: number;
+  try { fd = fs.openSync(file, "r"); } catch { return undefined; }
+  try {
+    const buffer = Buffer.alloc(256 * 1024);
+    let lines = 0, total = 0, read = 0;
+    while ((read = fs.readSync(fd, buffer, 0, buffer.length, null)) > 0) {
+      if (buffer.subarray(0, read).includes(0)) return undefined; // binary: no honest line count
+      total += read;
+      if (total > 64 * 1024 * 1024) return undefined;
+      for (let i = 0; i < read; i++) if (buffer[i] === 10) lines++;
+    }
+    return { additions: Math.max(1, lines + 1), deletions: 0 };
+  } catch { return undefined; }
+  finally { try { fs.closeSync(fd); } catch { /* already closed */ } }
+}
+
 export interface DiffFileDTO { file: string; before?: string; after?: string; additions?: number; deletions?: number; status?: string; patch?: string }
 
 export class GitService {
@@ -97,7 +115,12 @@ export class GitService {
         const stat = fs.lstatSync(full);
         if (stat.isFile() && stat.size <= 1_000_000) after = fs.readFileSync(full, "utf8");
       } catch { after = undefined; }
-      out.push({ file, status: "added", ...(after !== undefined ? { after, additions: after.split("\n").length, deletions: 0 } : {}) });
+      // A file that is too large or not UTF-8 still has a real line count: report
+      // it instead of leaving the change summary at "+0 −0".
+      const stats = after !== undefined
+        ? { additions: after.split("\n").length, deletions: 0 }
+        : countLines(path.join(directory, file));
+      out.push({ file, status: "added", ...(after !== undefined ? { after } : {}), ...(stats ?? {}) });
     }
     return out;
   }
