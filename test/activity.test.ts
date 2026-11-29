@@ -89,6 +89,24 @@ it("marks completion from session.idle even when the busy status was missed", as
   expect(store.hasUnreadInDirectory("/work/a")).toBe(true);
 });
 
+it("tracks each background extension dialog using the runtime's nested request and exact close id", async () => {
+  await store.setDirectory("/work/a");
+  await store.setDirectory("/work/b");
+  const open = (id: string) => local.emitGlobal({ type: "dialog.asked", properties: {
+    dialog: { id, sessionID: "ses_a", directory: "/work/a", method: "confirm", title: id, deadline: Date.now() + 60_000 },
+  } }, "/work/a");
+  open("first");
+  expect(store.sessionNeedsAnswer("ses_a")).toBe(true);
+  expect(store.isUnread("ses_a")).toBe(true);
+  open("first");
+  open("second");
+  expect(chime).toHaveBeenCalledTimes(1);
+  local.emitGlobal({ type: "dialog.expired", properties: { sessionID: "ses_a", requestID: "first" } }, "/work/a");
+  expect(store.sessionNeedsAnswer("ses_a")).toBe(true);
+  local.emitGlobal({ type: "dialog.replied", properties: { sessionID: "ses_a", requestID: "second" } }, "/work/a");
+  expect(store.sessionNeedsAnswer("ses_a")).toBe(false);
+});
+
 it("clears unread when a project row restores an already visible completed session", async () => {
   await store.setDirectory("/work/a");
   await store.selectSession("ses_a");

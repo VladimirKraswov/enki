@@ -559,7 +559,14 @@ class Store {
   private runtimeSync: RuntimeSyncHost = {
     queue: queue => this.promptQueue.apply(queue),
     replaceQueues: (queues, scope) => this.promptQueue.replaceAll(queues, scope),
-    dialog: current => { if (this.state.ui.agentDialog?.id !== current?.id) this.patchUi({ agentDialog: current }); },
+    dialog: current => {
+      if (this.state.ui.agentDialog?.id !== current?.id) this.patchUi({ agentDialog: current });
+      else this.mutate({}); // Other entries in the dialog list affect their sidebar rows.
+    },
+    dialogOpened: ({ id, sessionID, directory }) => {
+      if (this.pendingAsks.has(sessionID) || this.agentDialogs.all().some(dialog => dialog.sessionID === sessionID && dialog.id !== id)) return;
+      this.announceAttention(sessionID, directory);
+    },
     schedule: (sessionID, task, id) => {
       taskScheduler().observe(task ? { type: "schedule.updated", properties: { sessionID, task } } : { type: "schedule.removed", properties: { sessionID, id } });
       this.mutate({});
@@ -3973,7 +3980,7 @@ class Store {
 
   /** True while an interaction waits for this session's answer. */
   sessionNeedsAnswer(id: string): boolean {
-    return (this.pendingAsks.get(id)?.size ?? 0) > 0;
+    return this.pendingAsks.has(id) || this.agentDialogs.all().some(dialog => dialog.sessionID === id);
   }
 
   private observePendingAsk(id: string, requestID: string, open: boolean, directory?: string): void {
@@ -4105,7 +4112,7 @@ class Store {
           this.forgetActivity(id);
           return;
         }
-        if (payload.type === "question.asked" || payload.type === "permission.asked" || payload.type === "dialog.asked") {
+        if (payload.type === "question.asked" || payload.type === "permission.asked") {
           const request = (payload.properties as { id?: unknown }).id;
           if (typeof request === "string" && request) this.observePendingAsk(id, request, true, directory);
           return;

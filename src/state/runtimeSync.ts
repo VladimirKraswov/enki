@@ -14,6 +14,7 @@ export interface RuntimeSyncHost {
   queue(queue: QueueStateDTO): void;
   replaceQueues(queues: QueueStateDTO[], scope: (sessionID: string) => boolean): void;
   dialog(current: DialogRequestDTO | null): void;
+  dialogOpened?(dialog: DialogRequestDTO): void;
   schedule(sessionID: string, task: ScheduleDTO | null, id: string): void;
   notice(sessionID: string | null, text: string): void;
   broker(request: { id: string; method: string; params: Record<string, unknown> }): void;
@@ -49,9 +50,11 @@ export class AgentDialogs {
   current(): DialogRequestDTO | null { return this.list[0] ?? null; }
   all(): readonly DialogRequestDTO[] { return this.list; }
 
-  add(dialog: DialogRequestDTO): void {
+  add(dialog: DialogRequestDTO): boolean {
     for (const changes of this.snapshots) changes.set(dialog.id, dialog);
-    if (!this.list.some(d => d.id === dialog.id)) this.list.push(dialog);
+    if (this.list.some(d => d.id === dialog.id)) return false;
+    this.list.push(dialog);
+    return true;
   }
   remove(id: string): boolean {
     for (const changes of this.snapshots) changes.set(id, null);
@@ -104,7 +107,10 @@ export function routeRuntimeEvent(event: ServerEvent, host: RuntimeSyncHost, dia
     }
     case "dialog.asked": {
       const dialog = p.dialog as DialogRequestDTO | undefined;
-      if (dialog?.id) { dialogs.add(dialog); host.dialog(dialogs.current()); }
+      if (dialog?.id && dialogs.add(dialog)) {
+        host.dialog(dialogs.current());
+        host.dialogOpened?.(dialog);
+      }
       return true;
     }
     case "dialog.replied":
