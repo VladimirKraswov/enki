@@ -130,6 +130,34 @@ it("retains an explicit mute after preferences are saved and loaded", async () =
   expect(loadPrefs().sounds.complete).toBe("");
 });
 
+it.each(["failed", "cancelled"])("uses the error sound for a %s command outcome without a separate session error", async state => {
+  await store.setDirectory("/work/a");
+  await store.setDirectory("/work/b");
+  const play = vi.spyOn(store, "playEventSound");
+  status("ses_a", "/work/a", "busy");
+  local.emitGlobal({ type: "session.outcome", properties: { sessionID: "ses_a", commandID: "cmd", state } }, "/work/a");
+  local.emitGlobal({ type: "session.idle", properties: { sessionID: "ses_a" } }, "/work/a");
+  expect(play.mock.calls.map(([event]) => event)).toEqual(["error"]);
+});
+
+it("plays the timer sound only when the runtime confirms a live dispatch", async () => {
+  await store.setDirectory("/work/a");
+  await store.setDirectory("/work/b");
+  const play = vi.spyOn(store, "playEventSound");
+  const task = { id: "t1", sessionID: "ses_a", directory: "/work/a", title: "timer", prompt: "check", minutes: 5,
+    enabled: true, mode: "repeat", nextAt: 250, model: { providerID: "p", modelID: "m" } };
+  const emit = (state: string, lastAt?: number) => local.emitGlobal({
+    type: "schedule.updated", properties: { sessionID: task.sessionID, task: { ...task, state, lastAt } },
+  }, task.directory);
+  emit("sent", 100); // an existing occurrence seen for the first time
+  emit("waiting", 100);
+  emit("dispatching", 100);
+  expect(play).not.toHaveBeenCalled();
+  emit("sent", 250);
+  emit("sent", 250);
+  expect(play.mock.calls.map(([event]) => event)).toEqual(["timer"]);
+});
+
 it("clears unread when a project row restores an already visible completed session", async () => {
   await store.setDirectory("/work/a");
   await store.selectSession("ses_a");

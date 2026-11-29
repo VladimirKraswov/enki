@@ -568,7 +568,11 @@ class Store {
       this.announceAttention(sessionID, directory);
     },
     schedule: (sessionID, task, id) => {
-      taskScheduler().observe(task ? { type: "schedule.updated", properties: { sessionID, task } } : { type: "schedule.removed", properties: { sessionID, id } });
+      const scheduler = taskScheduler();
+      const previous = task?.state === "sent" ? scheduler.snapshot().find(item => item.id === id) : undefined;
+      scheduler.observe(task ? { type: "schedule.updated", properties: { sessionID, task } } : { type: "schedule.removed", properties: { sessionID, id } });
+      if (previous?.state === "dispatching" && task?.lastAt !== undefined && task.lastAt !== previous.lastAt)
+        this.playEventSound("timer");
       this.mutate({});
     },
     mcp: (sessionID, servers, error) => {
@@ -3816,8 +3820,8 @@ class Store {
     // Queue, dialog, schedule, notice and broker events never reach the chat reducer.
     if (routeRuntimeEvent(event, this.runtimeSync, this.agentDialogs)) return;
     this.indexSidebarEvent(event);
-    if (event.type === "session.error" && typeof event.properties?.sessionID === "string")
-      this.observeSessionError(event.properties.sessionID, this.state.directory ?? undefined);
+    if (typeof event.properties?.sessionID === "string")
+      this.observeActivityFailure(event, event.properties.sessionID, this.state.directory ?? undefined);
     if ((event.type === "session.status" || event.type === "session.idle") &&
         typeof event.properties?.sessionID === "string") {
       this.observeSessionStatus(
@@ -4028,12 +4032,16 @@ class Store {
     if (!this.errorSoundAt.has(id)) this.playEventSound("complete");
   }
 
-  private observeSessionError(id: string, directory?: string): void {
+  private observeActivityFailure(event: ServerEvent, id: string, directory?: string): boolean {
+    if (event.type !== "session.error" && (event.type !== "session.outcome"
+        || (event.properties?.state !== "failed" && event.properties?.state !== "cancelled"))) return false;
     const now = Date.now(), previous = this.errorSoundAt.get(id);
-    if (previous !== undefined && now - previous < 5_000) return;
-    this.errorSoundAt.set(id, now);
-    this.observeSessionStatus(id, { type: "idle" }, directory, true);
-    this.playEventSound("error");
+    if (previous === undefined || now - previous >= 5_000) {
+      this.errorSoundAt.set(id, now);
+      this.observeSessionStatus(id, { type: "idle" }, directory, true);
+      this.playEventSound("error");
+    }
+    return true;
   }
 
   private observeSessionStatus(id: string, status: SessionStatus, directory?: string, completed = false): void {
@@ -4131,10 +4139,7 @@ class Store {
           if (typeof request === "string" && request) this.observePendingAsk(id, request, false, directory);
           return;
         }
-        if (payload.type === "session.error") {
-          this.observeSessionError(id, directory);
-          return;
-        }
+        if (this.observeActivityFailure(payload, id, directory)) return;
         if (payload.type === "session.status" || payload.type === "session.idle") {
           this.observeSessionStatus(id,
             payload.type === "session.status"
