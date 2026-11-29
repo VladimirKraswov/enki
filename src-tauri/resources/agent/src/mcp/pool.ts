@@ -29,13 +29,18 @@ const isBlock = (value: unknown): value is Block =>
 /** Production factory: the official MCP SDK over the native stdio proxy. The
  * SDK's default child environment drops ENKI_PROFILE_DIR; the native proxy
  * gets exactly this installation's profile identity on top of it, nothing else. */
-export const officialClient: McpClientFactory = async (command, args, cwd) => {
+/** MCP tool-call budget: Code Mode may block on a real image job (minutes). */
+export function callTimeout(argv: readonly string[]): number {
+  return argv[0] === "--shared-mcp" && argv[2] === "codemode" ? 6 * 60_000 : 90_000;
+}
+
+export const officialClient: McpClientFactory = async (command, argv, cwd) => {
   const [{ Client }, { StdioClientTransport }] = await Promise.all([
     import("@modelcontextprotocol/sdk/client/index.js"),
     import("@modelcontextprotocol/sdk/client/stdio.js"),
   ]);
   const client = new Client({ name: "enki-runtime-shared", version: "1.0.0" }, { capabilities: {} });
-  const transport = new StdioClientTransport({ command, args, cwd, env: profileEnvironment(), stderr: "ignore" });
+  const transport = new StdioClientTransport({ command, args: argv, cwd, env: profileEnvironment(), stderr: "ignore" });
   let closed: (() => void) | undefined;
   client.onclose = () => closed?.();
   return {
@@ -48,7 +53,8 @@ export const officialClient: McpClientFactory = async (command, args, cwd) => {
       };
     },
     callTool: async (name, args, signal) => {
-      const result = await client.callTool({ name, arguments: args }, undefined, { signal, timeout: 90_000 });
+      const timeout = callTimeout(argv);
+      const result = await client.callTool({ name, arguments: args }, undefined, { signal, timeout });
       const content = "content" in result && Array.isArray(result.content) ? result.content.filter(isBlock) : [];
       return {
         content,

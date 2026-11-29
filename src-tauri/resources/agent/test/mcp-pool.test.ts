@@ -71,3 +71,11 @@ it("passes cancellation to calls and reconnects the same lease only on a new cal
   expect(await next.connection.call("read_project", {})).toMatchObject({ content: [{ text: "ok" }] });
   lease.release(); next.release(); await pool.closeAll();
 });
+
+it("gives Code Mode minutes for an image job and keeps 90 s for other services", async () => {
+  const { callTimeout } = await import("../src/mcp/pool.ts");
+  expect(callTimeout(["--shared-mcp", "global", "codemode"])).toBe(360_000);
+  expect(callTimeout(["--shared-mcp", "global", "web-search-plus"])).toBe(90_000);
+  // Anything that is not the shared proxy keeps the generic bound.
+  expect(callTimeout(["other"])).toBe(90_000);
+});
