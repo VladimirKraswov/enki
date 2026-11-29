@@ -21,8 +21,14 @@ export async function bounded(response,max=12*1024*1024){
  if(!response.ok){
   const body=await response.text().catch(()=>'');await response.body?.cancel().catch(()=>{});
   let detail='';
-  try{const parsed=JSON.parse(body);detail=parsed?.error?.message??'';}catch{}
-  const hint=[401,403].includes(response.status)?'проверьте API-ключ генератора':response.status===413?'исходник больше 8 МиБ':response.status===429?'очередь занята':response.status===503?'движок недоступен':response.status===404?'проверьте адрес API':[400,422].includes(response.status)?'параметры не приняты сервисом':'проверьте настройки и состояние сервиса';
+  try{const parsed=JSON.parse(body);detail=String(parsed?.error?.message??'');}catch{}
+  // A proxy in front of the service answers with an HTML page; dumping it into the
+  // chat is noise, so keep only a readable sentence and name the real cause.
+  detail=detail.replace(/<[^>]*>/g,' ').replace(/\s+/g,' ').trim().slice(0,200);
+  const hint=[401,403].includes(response.status)?'проверьте API-ключ генератора'
+    :response.status===413?'тело запроса больше лимита прокси перед сервисом (исходник уменьшите или поднимите client_max_body_size)'
+    :response.status===429?'очередь занята':response.status===503?'движок недоступен':response.status===404?'проверьте адрес API'
+    :[400,422].includes(response.status)?'параметры не приняты сервисом':'проверьте настройки и состояние сервиса';
   throw Error(`Генератор HTTP ${response.status}: ${detail||hint}`);
  }
  const chunks=[];let size=0;
