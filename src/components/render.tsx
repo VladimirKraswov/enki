@@ -25,6 +25,7 @@ import { exactTime, messageTime } from "../chat/time";
 import { describeMessageError, isAbortedError, isModelConnectionError } from "../chat/errors";
 import { ModelConnectionCheck } from "./ModelConnectionCheck";
 import { ToolActivity } from "./ToolActivity";
+import { ImageProgress } from "./ImageProgress";
 const GeneratedImages = lazy(() => import("./GeneratedImages"));
 const ImageJobs = lazy(() => import("./ImageJobProgress").then(m => ({default: m.ImageJobs})));
 const OutputLimitNotice = lazy(() => import("./OutputLimitNotice"));
@@ -111,6 +112,7 @@ export const ToolPartView = memo(function ToolPartView({
         : dur ? <span className="tool-duration">{dur}</span> : undefined}
       defaultOpen={st.status === "error"}
     >
+      <ImageProgress state={st} tool={part.tool} />
       <ToolDetails state={st} />
     </Fold>
 

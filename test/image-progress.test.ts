@@ -1,0 +1,41 @@
+// @vitest-environment jsdom
+// Image generation must look alive: a skeleton while running, a real step/percent
+// line only when the service reports numbers (never invented).
+import { expect, it } from "vitest";
+import { renderToStaticMarkup } from "react-dom/server";
+import { createElement } from "react";
+import { ImageProgress, imageTool } from "../src/components/ImageProgress";
+
+it("recognises image tools", () => {
+  expect(imageTool("generate_image")).toBe(true);
+  expect(imageTool("edit_image")).toBe(true);
+  expect(imageTool("image_status")).toBe(true);
+  expect(imageTool("bash")).toBe(false);
+});
+
+it("shows a skeleton for a running generation", () => {
+  const html = renderToStaticMarkup(createElement(ImageProgress, { state: { status: "running" }, tool: "generate_image" }));
+  expect(html).toContain("Генерация изображения…");
+  expect(html).toContain("image-progress-skeleton");
+});
+
+it("shows real progress numbers and never invents a clock", () => {
+  const html = renderToStaticMarkup(createElement(ImageProgress, {
+    state: { status: "completed", output: JSON.stringify({ progress: { phase: "sampling", step: 6, steps: 8, percent: 75 } }) },
+    tool: "image_status",
+  }));
+  expect(html).toContain("шаг 6 из 8");
+  expect(html).toContain("75%");
+  expect(html).toContain("sampling");
+  // A state with no progress fields renders nothing.
+  const blank = renderToStaticMarkup(createElement(ImageProgress, { state: { status: "completed", output: "{}" }, tool: "image_status" }));
+  expect(blank).toBe("");
+});
+
+it("shows a skeleton for Code Mode drawing while it runs", () => {
+  const html = renderToStaticMarkup(createElement(ImageProgress, {
+    state: { status: "running", input: { code: 'return await $.image.draw("x")' } },
+    tool: "code_execute",
+  }));
+  expect(html).toContain("Генерация изображения…");
+});
