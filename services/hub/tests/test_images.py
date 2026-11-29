@@ -91,6 +91,68 @@ class ImagesService(unittest.TestCase):
         self.assertEqual(graph["sampler"]["inputs"]["steps"], 40)
         self.assertEqual(graph["sampler"]["inputs"]["cfg"], 4.0)
 
+    # ---------- ETA and out-of-memory handling ----------
+    def _queue(self, job_id, request=None):
+        with self.service._connection() as db:
+            db.execute("INSERT INTO jobs(id,state,created,mode,width,height,seed,phase,step,steps,prompts,images,request) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                       (job_id, "queued", time.time(), "text-to-image", 512, 512, 1, "queued", 0, 4,
+                        json.dumps(["test prompt"]), "[]", json.dumps(request or {"quality": "fast"})))
+
+    def test_eta_is_shown_only_for_a_running_job_with_a_measured_interval(self):
+        self._queue("eta-job")
+        with self.service._connection() as db:
+            db.execute("UPDATE jobs SET state='running', phase='sampling', step=3, eta_seconds=21 WHERE id='eta-job'")
+        view = self.service._row("eta-job")
+        self.assertEqual(images.progress_of(view)["eta_seconds"], 21)
+        # A job without a measured interval must not invent one.
+        with self.service._connection() as db:
+            db.execute("UPDATE jobs SET eta_seconds=NULL WHERE id='eta-job'")
+        self.assertNotIn("eta_seconds", images.progress_of(self.service._row("eta-job")))
+        # A finished job has no remaining time.
+        with self.service._connection() as db:
+            db.execute("UPDATE jobs SET state='completed', eta_seconds=12 WHERE id='eta-job'")
+        self.assertNotIn("eta_seconds", images.progress_of(self.service._row("eta-job")))
+
+    def test_out_of_memory_text_is_recognised_and_generic_errors_are_not(self):
+        for text in ("CUDA out of memory. Tried to allocate 2.00 GiB",
+                     "allocation on device failed",
+                     "RuntimeError: CUDA error: an illegal memory access"):
+            self.assertTrue(images.is_out_of_memory(text), text)
+        for text in ("ComfyUI вернул ошибку генерации", "prompt rejected", ""):
+            self.assertFalse(images.is_out_of_memory(text), text)
+
+    def test_one_controlled_retry_after_out_of_memory(self):
+        self._queue("oom-job")
+        out_of_memory = images.ImagesError(502, "engine_error", "CUDA out of memory. Tried to allocate 2.00 GiB")
+        with patch.object(self.service, "_generate", side_effect=[out_of_memory, b"png-bytes"]) as generate, \
+             patch.object(images, "free_engine_memory") as free:
+            self.service._run("oom-job")
+        self.assertEqual(generate.call_count, 2)
+        self.assertEqual(free.call_count, 1)
+        row = self.service._row("oom-job")
+        self.assertEqual(row["state"], "completed")
+        self.assertTrue((self.service.files / "oom-job" / "image-01.png").read_bytes() == b"png-bytes")
+
+    def test_second_out_of_memory_fails_the_job_without_looping(self):
+        self._queue("oom-twice")
+        error = images.ImagesError(502, "engine_error", "CUDA out of memory")
+        with patch.object(self.service, "_generate", side_effect=[error, error]) as generate, \
+             patch.object(images, "free_engine_memory") as free:
+            with self.assertRaises(images.ImagesError):
+                self.service._run("oom-twice")
+        self.assertEqual(generate.call_count, 2)
+        self.assertEqual(free.call_count, 1)
+
+    def test_non_memory_errors_are_not_retried(self):
+        self._queue("plain-failure")
+        error = images.ImagesError(502, "engine_error", "ComfyUI вернул ошибку генерации")
+        with patch.object(self.service, "_generate", side_effect=error) as generate, \
+             patch.object(images, "free_engine_memory") as free:
+            with self.assertRaises(images.ImagesError):
+                self.service._run("plain-failure")
+        self.assertEqual(generate.call_count, 1)
+        free.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -105,6 +105,38 @@ def _upload_png(filename: str, payload: bytes) -> str:
         return json.loads(response.read()).get("name", filename)
 
 
+def is_out_of_memory(message: str) -> bool:
+    """ComfyUI/PyTorch out-of-memory text, in the shapes the engine actually emits."""
+    text = (message or "").lower()
+    return "out of memory" in text or "cuda error" in text or "allocation on device" in text
+
+
+def free_engine_memory() -> None:
+    """Ask ComfyUI to unload models and free VRAM. Best effort: a failed free must
+    not hide the original error, and nothing is replayed beyond one retry."""
+    try:
+        _json_request("/free", {"unload_models": True, "free_memory": True}, timeout=120)
+    except Exception:  # noqa: BLE001 - the retry itself reports the real state
+        pass
+    time.sleep(2)
+
+
+def progress_of(row: sqlite3.Row) -> dict:
+    """Phase, step and percent, plus an ETA measured from real sampling intervals.
+
+    The ETA is stored when step events arrive; a single point measures nothing, so
+    it appears from the second step on and never includes model loading. A UI that
+    receives no ETA must not invent a clock.
+    """
+    steps = row["steps"] or STEPS
+    step = min(row["step"] or 0, steps)
+    percent = 100 if row["state"] == "completed" else round(100 * step / steps)
+    progress = {"phase": row["phase"] or row["state"], "step": step, "steps": steps, "percent": percent}
+    if row["state"] == "running" and row["eta_seconds"] and row["eta_seconds"] > 0:
+        progress["eta_seconds"] = int(row["eta_seconds"])
+    return progress
+
+
 class ProgressSocket:
     """Minimal ComfyUI WebSocket reader: step counters for one prompt id."""
 
@@ -250,6 +282,12 @@ class Images:
                 error_code TEXT, error_message TEXT, request TEXT);
             CREATE INDEX IF NOT EXISTS jobs_created ON jobs(created);
             """)
+            # Additive migration: interval-based ETA bookkeeping for a running job.
+            columns = {row[1] for row in connection.execute("PRAGMA table_info(jobs)")}
+            for column, kind in (("sampling_started", "REAL"), ("sampling_last", "REAL"),
+                                 ("sampling_step", "INTEGER"), ("eta_seconds", "INTEGER")):
+                if column not in columns:
+                    connection.execute(f"ALTER TABLE jobs ADD COLUMN {column} {kind}")
             connection.execute("UPDATE jobs SET state='failed', error_code='interrupted', "
                                "error_message='Hub перезапущен во время генерации' "
                                "WHERE state IN ('queued','running')")
@@ -289,7 +327,7 @@ class Images:
             "created_at": row["created"],
             "started_at": row["started"],
             "finished_at": row["finished"],
-            "progress": {"phase": row["phase"] or row["state"], "step": step, "steps": steps, "percent": percent},
+            "progress": progress_of(row),
             "width": row["width"], "height": row["height"], "seed": row["seed"],
             "images": [{**image, "url": f"/api/images/jobs/{row['id']}/images/{image['name']}"} for image in images],
         }
@@ -516,7 +554,16 @@ class Images:
             denoise = round(0.55 + 0.45 * float(request["strength"]), 3)
         produced = []
         for index, prompt in enumerate(prompts, start=1):
-            png = self._generate(row, request, prompt, job_id, index, image_name, denoise)
+            try:
+                png = self._generate(row, request, prompt, job_id, index, image_name, denoise)
+            except ImagesError as error:
+                if not is_out_of_memory(error.message):
+                    raise
+                # One controlled retry: free the engine cache, then run the same
+                # prompt once. A second failure is reported as the job's error.
+                self._update(job_id, phase="prepare")
+                free_engine_memory()
+                png = self._generate(row, request, prompt, job_id, index, image_name, denoise)
             name = f"image-{index:02d}.png"
             (self.files / job_id / name).write_bytes(png)
             produced.append({"name": name, "prompt": prompt, "seed": row["seed"], "width": row["width"],
@@ -548,7 +595,20 @@ class Images:
             raise ImagesError(409, "cancelled", "Задача отменена")
 
         def on_progress(step, steps):
-            self._update(job_id, phase="sampling", step=step, steps=steps)
+            # ETA from the interval between consecutive step events, never from a
+            # single point and never including model loading.
+            now = time.time()
+            with self.lock:
+                current = self._row(job_id)
+                previous_at, previous_step = current["sampling_last"], current["sampling_step"]
+                eta = current["eta_seconds"]
+                if previous_at and previous_step and step > previous_step and step < steps:
+                    per_step = (now - previous_at) / (step - previous_step)
+                    if per_step > 0:
+                        eta = max(1, round(per_step * (steps - step)))
+                self._update(job_id, phase="sampling", step=step, steps=steps, sampling_last=now,
+                             sampling_step=step, eta_seconds=eta,
+                             sampling_started=current["sampling_started"] or now)
 
         reader = ProgressSocket(prompt_id, client_id, on_progress).start()
         deadline = time.time() + 1800

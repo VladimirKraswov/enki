@@ -5,7 +5,7 @@ const JOB_TOOLS = new Set(['generate_image', 'edit_image', 'generate_icon_pack',
 const JOB_ID = /^[a-f0-9-]{36}$/;
 const TERMINAL = new Set(['completed', 'failed', 'cancelled']);
 
-export interface ImageJobProgressFields { phase?: string; step?: number; steps?: number; percent?: number }
+export interface ImageJobProgressFields { phase?: string; step?: number; steps?: number; percent?: number; eta_seconds?: number }
 export interface ImageJobRef {
   id: string; state: string; mode?: string; width?: number; height?: number; progress?: ImageJobProgressFields; live?: boolean;
 }
@@ -29,8 +29,8 @@ export function imageJobRefs(parts: readonly MessagePart[]): ImageJobRef[] {
       value.live = part.state?.status === 'running';
       value.width = finite(parsed.width); value.height = finite(parsed.height);
       if (parsed.progress && typeof parsed.progress === 'object') {
-        const { phase, step, steps, percent } = parsed.progress;
-        value.progress = { phase: typeof phase === 'string' ? phase : undefined, step: finite(step), steps: finite(steps), percent: finite(percent) };
+        const { phase, step, steps, percent, eta_seconds } = parsed.progress;
+        value.progress = { phase: typeof phase === 'string' ? phase : undefined, step: finite(step), steps: finite(steps), percent: finite(percent), eta_seconds: finite(eta_seconds) };
       }
     }
     byId.delete(parsed.id);

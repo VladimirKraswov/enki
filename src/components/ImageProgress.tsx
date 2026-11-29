@@ -6,7 +6,15 @@ import { codeImageTool } from "../images/jobs";
 
 const IMAGE_TOOLS = new Set(["generate_image", "edit_image", "generate_icon_pack", "image_status"]);
 
-interface Progress { phase?: string; step?: number; steps?: number; percent?: number }
+interface Progress { phase?: string; step?: number; steps?: number; percent?: number; eta_seconds?: number }
+
+// The service measures the interval between real step events, so an ETA is shown
+// only when it reports one; it is never derived from a timer in the UI.
+function etaLabel(progress: Progress): string {
+  const eta = progress.eta_seconds;
+  if (typeof eta !== "number" || !Number.isFinite(eta) || eta <= 0) return "";
+  return eta >= 90 ? ` · ~${Math.round(eta / 60)} мин` : ` · ~${Math.round(eta)} с`;
+}
 
 function parseProgress(state: ToolState): Progress | null {
   const raw = state.output;
@@ -43,7 +51,7 @@ export function ImageProgress({ state, tool }: { state: ToolState; tool?: string
   if (progress) {
     const { phase, step, steps, percent } = progress;
     const hasSteps = typeof step === "number" && typeof steps === "number" && steps > 0;
-    const label = `${phase && phase !== "completed" && phase !== "failed" ? `${phase} · ` : ""}${hasSteps ? `шаг ${step} из ${steps}` : ""}${typeof percent === "number" ? ` · ${Math.round(percent)}%` : ""}`.trim();
+    const label = `${phase && phase !== "completed" && phase !== "failed" ? `${phase} · ` : ""}${hasSteps ? `шаг ${step} из ${steps}` : ""}${typeof percent === "number" ? ` · ${Math.round(percent)}%` : ""}${etaLabel(progress)}`.trim();
     if (label) return <ProgressBar label={label} percent={typeof percent === "number" ? percent : hasSteps ? (step! / steps!) * 100 : undefined} />;
   }
   if (state.status === "running") return <Skeleton label="Генерация изображения…" />;

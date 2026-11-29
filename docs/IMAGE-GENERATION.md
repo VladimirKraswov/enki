@@ -8,7 +8,7 @@ Settings → **Генерация изображений**: enabled switch, base
 
 - `GET /health` → `{status: ready|degraded, model:{id,title,steps,multiple,max_side,max_pixels,max_items,modes}, engine:{name,device,vram_total_mib,vram_free_mib}, queue:{pending,running}}`;
 - `POST /jobs` → **201** job. Body: `prompt`, `width`, `height`, `seed`, `items[]` (≤8), `source_image.data_base64`, `strength` 0…1. Unknown fields are ignored;
-- `GET /jobs/{id}` → job with `state`, `progress:{phase,step,steps,percent}`, `images[]` and `error` when failed;
+- `GET /jobs/{id}` → job with `state`, `progress:{phase,step,steps,percent,eta_seconds?}`, `images[]` and `error` when failed;
 - `GET /jobs?state=&limit=` — recent jobs;
 - `DELETE /jobs/{id}` — cancel a queued or running job (the Hub interrupts ComfyUI);
 - `GET /jobs/{id}/images/{name}` — PNG;
@@ -22,12 +22,25 @@ Sampling presets (`quality` in the job body, `qualities` in `/health`):
 | `balanced` | 8-step Lightning LoRA, CFG 1 | ~60 s |
 | `best` | base model, 40 steps, CFG 4, aura-flow shift 3.1 | ~20 min |
 
+Measured on 2026-11-29 through the Hub gateway (Qwen-Image-Edit 2511 Q6_K, `--fp16-unet`):
+
+| run | wall time | notes |
+|---|---|---|
+| 512² `fast`, warm engine | 13.7–14.2 s | ~0.7 s/step after the first |
+| 768² `fast`, cold | 39.8 s | ≈25 s of that is model/engine preparation |
+| 768² `balanced` (8 steps) | 55.4 s | ≈4.3 s per step, peak VRAM 24.6 GiB of 32.8 |
+| runtime check | `torch 2.14.1+cu130` | `arch_list` has **no sm_70**: this VM runs the `volta-forever` shim (device reports capability 7,5). FP16 matmul is finite but partly emulated, so timings are not native-Volta numbers. |
+
+An out-of-memory failure is retried exactly once: the Hub asks ComfyUI `POST /free`
+(unload models, free VRAM) and reruns the same prompt; a second OOM fails the job with
+the engine message, and non-memory errors are never retried.
+
 `fast` is enough for ordinary edits; a change that has to win over a strong reference
 (hair colour, swapping a small object, precise text) needs `best`. Ask the owner before a
 `best` job: it occupies the only GPU for many minutes. `variants` (1–4) renders the same
 prompt one seed apart for a choice.
 
-States: `queued → running → completed | failed | cancelled`. Progress is real: step counters arrive from ComfyUI over its WebSocket, so `sampling 1/4 … 4/4` and percent are actual sampling, not a timer. Limits: sides 256–1536, multiples of 16, `width×height ≤ 1048576`, prompt ≤ 2000 characters, source ≤ 8 MiB.
+States: `queued → running → completed | failed | cancelled`. Progress is real: step counters arrive from ComfyUI over its WebSocket, so `sampling 1/4 … 4/4` and percent are actual sampling, not a timer. `eta_seconds` appears from the second step on: the Hub divides the measured interval between the last two step events by the remaining steps. It is absent before the first interval (a single point measures nothing) and is never derived from a wall clock in the UI. Limits: sides 256–1536, multiples of 16, `width×height ≤ 1048576`, prompt ≤ 2000 characters, source ≤ 8 MiB.
 
 ## Shared MCP `enki-images / «Генерация изображений»`
 

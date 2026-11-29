@@ -8,7 +8,7 @@ import { useAppSelector } from "../state/store";
 
 interface JobView {
   id: string; state: string; mode?: string; width?: number; height?: number;
-  progress?: { phase?: string; step?: number; steps?: number; percent?: number };
+  progress?: { phase?: string; step?: number; steps?: number; percent?: number; eta_seconds?: number };
   error?: { code?: string; message?: string };
 }
 const POLL_MS = 1500;
@@ -72,6 +72,9 @@ export default function ImageJobProgress({ jobId, directory, hasImages, knownSta
   const active = jobActive(state), running = active && !pollError;
   const reported = currentJob?.progress?.percent;
   const percent = typeof reported === "number" && Number.isFinite(reported) ? Math.max(0, Math.min(100, reported)) : undefined;
+  // Only the service's measured ETA is shown; the card never runs its own clock.
+  const reportedEta = currentJob?.progress?.eta_seconds;
+  const eta = typeof reportedEta === "number" && Number.isFinite(reportedEta) && reportedEta > 0 ? Math.round(reportedEta) : undefined;
   const failed = state === "failed";
   const label = pollError && active ? "Не удалось проверить задание" : active ? jobPhaseLabel(currentJob?.progress)
     : failed ? "Генерация не удалась" : state === "cancelled" ? "Генерация отменена" : "Генерация завершена";
@@ -82,6 +85,7 @@ export default function ImageJobProgress({ jobId, directory, hasImages, knownSta
     <p className="image-job-head">
       {running ? <span className="tool-spinner" aria-hidden /> : <span className={`image-job-dot ${state}`} aria-hidden />}
       <span>{label}</span>{running && percent !== undefined && <span className="image-job-percent">{percent}%</span>}
+      {running && eta !== undefined && <span className="image-job-eta">{eta >= 90 ? `~${Math.round(eta / 60)} мин` : `~${eta} с`}</span>}
     </p>
     {running && <div className="image-job-bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}
       aria-label="Прогресс генерации изображения">{percent !== undefined && <span style={{ width: `${percent}%` }} />}</div>}
