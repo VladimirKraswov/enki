@@ -43,11 +43,65 @@ pub(crate) const MCP_ID: &str = "enki-images";
 fn entry() -> Result<keyring::Entry, String> {
     crate::capabilities::credential(MCP_SCOPE, MCP_ID)
 }
+/// Profile-local key file. The app ships ad-hoc signed, so the OS vault cannot
+/// persist "Always Allow" for it: every rebuild asks for the login password
+/// again. A 0600 file inside the 0700 profile keeps the key usable across
+/// re-signs; the vault stays a read-only legacy source.
+fn key_file() -> Result<std::path::PathBuf, String> {
+    Ok(crate::capabilities::root()?.join("image-generation.key"))
+}
+fn read_key_file(p: &std::path::Path) -> Option<String> {
+    let meta = fs::symlink_metadata(p).ok()?;
+    if meta.file_type().is_symlink() || !meta.is_file() || meta.len() > 8192 {
+        return None;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if meta.permissions().mode() & 0o077 != 0 {
+            return None;
+        }
+    }
+    let value = fs::read_to_string(p).ok()?.trim().to_string();
+    (!value.is_empty() && !value.contains(['\r', '\n'])).then_some(value)
+}
+fn write_key_at(p: &std::path::Path, value: &str) -> Result<(), String> {
+    let dir = p.parent().ok_or("Каталог ключа недоступен")?;
+    crate::updates::private(dir)?;
+    let tmp = dir.join("image-generation.key.tmp");
+    fs::write(&tmp, value).map_err(|_| "Не удалось сохранить ключ генератора")?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600))
+            .map_err(|_| "Не удалось защитить файл ключа")?;
+    }
+    fs::rename(&tmp, p).map_err(|_| "Не удалось сохранить ключ генератора".to_string())
+}
+fn write_key_file(value: &str) -> Result<(), String> {
+    write_key_at(&key_file()?, value)
+}
+fn remove_key_file() -> Result<(), String> {
+    match fs::remove_file(key_file()?) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(_) => Err("Не удалось удалить ключ генератора".into()),
+    }
+}
 pub fn load_api_key() -> Result<String, String> {
+    // Prefer the profile file: nothing to authorize, nothing to prompt.
+    if let Some(value) = key_file().ok().as_deref().and_then(read_key_file) {
+        return Ok(value);
+    }
     // One entry for read and bootstrap import: both use this profile's service.
     let entry = entry()?;
     match entry.get_password() {
-        Ok(v) => Ok(v),
+        Ok(v) => {
+            // Migrate silently so the next read (and the next rebuild) needs no
+            // keychain authorization at all.
+            let _ = write_key_file(&v);
+            Ok(v)
+        }
         Err(keyring::Error::NoEntry) => {
             // Optional operator provisioning. Import inside the installed Enki
             // process so the OS vault attributes the item to the application.
@@ -182,15 +236,13 @@ pub async fn image_settings(
                 if key.len() > 8192 || key.contains(['\r', '\n']) {
                     return Err("Некорректный API-ключ".into());
                 }
+                // Never touch the OS vault here: on an ad-hoc signed build it
+                // would ask for the login password on every save. The profile
+                // file is the source of truth; the vault is read-only legacy.
                 if key.is_empty() {
-                    match entry()?.delete_credential() {
-                        Ok(()) | Err(keyring::Error::NoEntry) => (),
-                        Err(_) => return Err("Не удалось удалить ключ".into()),
-                    }
+                    remove_key_file()?;
                 } else {
-                    entry()?
-                        .set_password(&key)
-                        .map_err(|_| "Не удалось сохранить ключ")?
+                    write_key_file(&key)?;
                 }
             }
             let p = path()?;
@@ -664,6 +716,54 @@ pub async fn image_probe(
         bytes.extend_from_slice(&chunk)
     }
     serde_json::from_slice(&bytes).map_err(|_| "API должен вернуть JSON".into())
+}
+
+#[cfg(test)]
+mod key_file_tests {
+    use super::*;
+    fn temp() -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!(
+            "enki-image-key-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+    #[test]
+    fn profile_key_file_round_trips_and_is_owner_only() {
+        let dir = temp();
+        let p = dir.join("image-generation.key");
+        write_key_at(&p, "  secret-value-1234567890abcdef  ").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(fs::metadata(&p).unwrap().permissions().mode() & 0o077, 0);
+        }
+        assert_eq!(read_key_file(&p).as_deref(), Some("secret-value-1234567890abcdef"));
+        // A world-readable file is never trusted, even if the content is right.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&p, fs::Permissions::from_mode(0o644)).unwrap();
+            assert_eq!(read_key_file(&p), None);
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn symlinked_or_empty_key_file_is_ignored() {
+        let dir = temp();
+        let real = dir.join("real.key");
+        write_key_at(&real, "k").unwrap();
+        let link = dir.join("image-generation.key");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        #[cfg(unix)]
+        assert_eq!(read_key_file(&link), None);
+        fs::write(&link, "").unwrap();
+        assert_eq!(read_key_file(&link), None);
+        fs::remove_dir_all(dir).unwrap();
+    }
 }
 
 #[cfg(test)]
