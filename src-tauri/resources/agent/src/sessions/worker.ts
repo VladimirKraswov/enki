@@ -104,14 +104,14 @@ export interface TransitionResult {
 
 export interface TargetBudget { window: number; outputReserve: number; limit: number }
 
+/** A provider proxy that refuses an oversized body (413) or a hard size error. */
+function isOversizedRequest(message: string): boolean {
+  return /(?:^|\bHTTP\s+|\bstatus(?: code)?[:= ]+)\s*413\b|request entity too large|payload too large|body[^\n]*too large|maximum context/i.test(message);
+}
+
 /** Input budget of a target from its ACTUAL metadata. The output reserve is the
  * declared maxTokens, capped at half the window. A caller budget may only lower
  * the limit; NaN/Infinity/negative values are refused, never trusted. */
-/** A provider proxy that refuses an oversized body (413) or a hard size error. */
-function isOversizedRequest(message: string): boolean {
-  return /\b413\b|Request Entity Too Large|payload too large|body[^\n]*too large|maximum context/i.test(message);
-}
-
 export function targetBudget(model: Pick<SdkModel, "contextWindow" | "maxTokens">, requested?: number): TargetBudget {
   const window = model.contextWindow;
   if (!Number.isSafeInteger(window) || window <= 0)
@@ -527,6 +527,9 @@ export class SessionWorker {
         }
       }
       for (const out of translator.translate(event)) {
+        // The SDK can settle more than once within an Enki command. The
+        // command publishes idle after any recovery and its final outcome.
+        if (out.type === "session.idle" && this.activeCommand) continue;
         const transient = out.type === "message.part.delta" || out.type === "session.sdk_queue"
           || (out.type === "message.part.updated" && (out.properties.part as { type?: string; state?: { status?: string } } | undefined)?.type === "reasoning")
           || event.type === "tool_execution_update";
@@ -628,22 +631,42 @@ export class SessionWorker {
       this.sdkStarted = false;
       this.runFacts = { produced: false, compaction: null, retryError: null };
       const settled = new Promise<void>(resolve => { this.settled = resolve; });
-      const run = { preflight: null as boolean | null, failure: null as string | null, recovered: false };
+      const run = { preflight: null as boolean | null, failure: null as string | null };
       let resolveAccepted!: (ok: boolean) => void;
       const accepted = new Promise<boolean>((resolve) => { resolveAccepted = resolve; });
       // The SDK reports acceptance before prompt() resolves. A provider that
       // starts streaming without the callback is still running: never report it
       // as refused, so a stall here is treated as accepted, not as "not sent".
       const timer = setTimeout(() => { run.preflight ??= true; resolveAccepted(true); }, PREFLIGHT_MS);
+      const submit = (preflightResult: (ok: boolean) => void) => this.session.prompt(input.text, {
+        ...(input.images.length ? { images: input.images } : {}), source: "rpc", preflightResult,
+      });
       this.run = (async () => {
         try {
-          await this.session.prompt(input.text, {
-            ...(input.images.length ? { images: input.images } : {}),
-            source: "rpc",
-            preflightResult: (ok) => { run.preflight ??= ok; resolveAccepted(ok); },
-          });
+          await submit(ok => { run.preflight ??= ok; resolveAccepted(ok); });
+        } catch (error) { run.failure = error instanceof Error ? error.message : String(error); }
+
+        const facts = this.runFacts;
+        const refusal = run.failure ?? (facts?.last?.stopReason === "error" ? facts.last.errorMessage : undefined);
+        try {
+          // Provider rejections normally arrive as the terminal assistant
+          // result. Restart only the initial dispatch, before there is any
+          // answer, tool activity, correction, or failed transcript write.
+          if (refusal && isOversizedRequest(refusal) && run.preflight === true && this.sdkStarted
+              && facts && !facts.produced && !this.steeringCommands.size && !this.session.pendingMessageCount
+              && !this.stopRequested && !this.closed && !this.transcriptFailure) {
+            this.resetContextForOversizedRequest();
+            this.runFacts = { produced: false, compaction: null, retryError: null };
+            this.status = { type: "waiting", message: "Запрос превышал лимит провайдера. Контекст сброшен, история сохранена." };
+            this.deps.journal.append(this.directory, this.id, { type: "session.status", properties: { sessionID: this.id, status: this.status } }, true);
+            run.failure = null;
+            await submit(ok => {
+              if (ok && (this.stopRequested || this.closed)) throw new Error("Повтор отменён.");
+            });
+          }
+
           // A reasoning-only (or empty) stop would end the turn with no answer.
-          // Ask once more in the same run; the marker above bounds it to one.
+          // Ask once more in the same run.
           if (!run.failure && !this.stopRequested && !this.closed && this.runFacts && needsContinuation(this.runFacts, false)) {
             this.status = { type: "waiting", message: "Модель ответила без текста — прошу продолжить" };
             this.deps.journal.append(this.directory, this.id, { type: "session.status", properties: { sessionID: this.id, status: this.status } }, true);
@@ -652,30 +675,7 @@ export class SessionWorker {
             await this.session.prompt(CONTINUE_AFTER_EMPTY, { source: "rpc" });
           }
         } catch (error) {
-          const message = error instanceof Error ? error.message : String(error);
-          // A provider proxy rejects an oversized request body with 413 and an
-          // HTML page. Retrying the same context can never work, so the context
-          // is reset once (history stays in the chat) and the turn is retried.
-          if (isOversizedRequest(message) && !run.recovered) {
-            run.recovered = true;
-            try {
-              this.resetContextForOversizedRequest();
-              this.deps.journal.append(this.directory, this.id, { type: "session.outcome", properties: {
-                sessionID: this.id, commandID: command.id, state: "completed", reason: "context-reset",
-                error: "Запрос превышал лимит провайдера. Контекст сброшен, история сохранена." } }, true);
-              await this.session.prompt(input.text, {
-                ...(input.images.length ? { images: input.images } : {}), source: "rpc",
-                preflightResult: (ok) => { run.preflight ??= ok; resolveAccepted(ok); },
-              });
-              resolveAccepted(run.preflight === true);
-            } catch (retryError) {
-              run.failure = retryError instanceof Error ? retryError.message : String(retryError);
-              resolveAccepted(run.preflight === true);
-            }
-            return;
-          }
-          run.failure = message;
-          resolveAccepted(run.preflight === true);
+          run.failure = error instanceof Error ? error.message : String(error);
         }
         if (this.sdkStarted) await settled;
         resolveAccepted(run.preflight === true);
@@ -741,6 +741,8 @@ export class SessionWorker {
       if (this.correlations[index].command === commandId || this.deps.ledger.get(this.correlations[index].command)?.state !== "running") this.correlations.splice(index, 1);
     }
     this.status = { type: "idle" };
+    if (this.sdkStarted && !this.closed)
+      this.deps.journal.append(this.directory, this.id, { type: "session.idle", properties: { sessionID: this.id } });
     this.surface?.setRunning(false);
     this.deps.catalog.touch(this.id);
     this.deps.onSettled(this.id, outcome);
