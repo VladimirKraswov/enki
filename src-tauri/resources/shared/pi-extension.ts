@@ -37,9 +37,15 @@ export const MCP_ERROR_CHARS = 4000;
 /** Tool error text for an MCP `isError` result: the server's own text blocks
  * (bounded, untrusted data) plus the no-blind-retry rule. */
 export function mcpErrorText(result: McpResult): string {
-  const text = result.content.flatMap((block) => block.type === "text" && typeof block.text === "string" ? [block.text] : []).join("\n").trim();
+  const raw = result.content.flatMap((block) => block.type === "text" && typeof block.text === "string" ? [block.text] : []).join("\n").trim();
+  // A proxy in front of an MCP service answers with an HTML page. Copying that
+  // markup into the chat is noise: keep one readable sentence and name the cause.
+  const text = raw.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
   const reason = text.length > MCP_ERROR_CHARS ? `${text.slice(0, MCP_ERROR_CHARS)}…` : text;
-  return `MCP сообщил об ошибке${reason ? `: ${reason}` : "."} Не повторяйте действие вслепую.`;
+  const hint = /^413\b/.test(reason) || /413 Request Entity Too Large/i.test(raw)
+    ? " Тело запроса больше лимита прокси перед сервисом: уменьшите запрос или поднимите client_max_body_size на стороне сервиса."
+    : "";
+  return `MCP сообщил об ошибке${reason ? `: ${reason}` : "."}${hint} Не повторяйте действие вслепую.`;
 }
 
 /** Largest structuredContent kept in a tool result's persisted details. */
