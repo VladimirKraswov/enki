@@ -393,6 +393,11 @@ export function buildRoutes(runtime: Runtime, relay: ClientRelayBroker | null): 
   });
 
   // --------------------------------------------------------- interaction
+  r("DELETE", "/sessions/:id/permission-grants", (request) => {
+    const current = scoped(request);
+    directoryParam(str(request.query, "directory"), false);
+    return { revoked: runtime.interactions.revokeGrants(current.id, current.directory) };
+  });
   r("GET", "/permissions", (request) => runtime.interactions.pendingPermissions(str(request.query, "directory")));
   r("POST", "/permissions/:id/reply", (request) => {
     const reply = object(request.body).reply;

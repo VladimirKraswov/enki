@@ -3255,9 +3255,6 @@ class Store {
   }
 
   async setAccessMode(mode: AccessMode) {
-    // Computer control follows the same switch: "Полный доступ" unlocks
-    // foreground/desktop automation, anything narrower keeps the safe default.
-    void this.syncComputerPolicy(mode);
     if (!this.accessChangeAllowed()) {
       this.patchUi({ toast: "Остановите ответ, чтобы изменить режим доступа." });
       return;
@@ -3282,12 +3279,26 @@ class Store {
         this.mutate((s) => ({
           sessions: s.sessions.map((x) => (x.id === id ? updated : x)),
         }));
+        if (this.state.activeSessionId === id && !this.currentHost()) void this.syncComputerPolicy(accessMode(updated.permission));
         if (directory) await this.refreshPermissionSnapshot(backend, generation, directory);
       }
     } catch (e) {
       this.patchUi({ toast: `Не удалось изменить доступ: ${errText(e)}` });
     } finally {
       this.accessChanging = false;
+    }
+  }
+
+  async revokeAccessGrants() {
+    const id = this.state.activeSessionId, directory = this.state.directory, backend = this.runtime;
+    const generation = this.connectionGeneration;
+    if (!id || !directory || !backend) return;
+    const current = () => generation === this.connectionGeneration && id === this.state.activeSessionId && directory === this.state.directory;
+    try {
+      const { revoked } = await backend.client.revokeAccessGrants(id, directory);
+      if (current()) this.patchUi({ toast: revoked ? `Отозвано разрешений: ${revoked}` : "В этом чате нет запомненных разрешений." });
+    } catch (error) {
+      if (current()) this.patchUi({ toast: `Не удалось отозвать разрешения: ${errText(error)}` });
     }
   }
 

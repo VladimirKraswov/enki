@@ -366,6 +366,9 @@ export class RuntimeClient {
 
   // ------------------------------------------------------------ interaction
   permissions(directory: string | null, signal?: AbortSignal) { return this.request<PermissionRequestDTO[]>("GET", "/permissions", { query: { directory }, signal }); }
+  revokeAccessGrants(sessionID: string, directory: string) {
+    return this.request<{ revoked: number }>("DELETE", `/sessions/${encodeURIComponent(sessionID)}/permission-grants`, { query: { directory } });
+  }
   replyPermission(id: string, reply: "once" | "always" | "reject") {
     return this.request<void>("POST", `/permissions/${encodeURIComponent(id)}/reply`, { body: { reply }, empty: true });
   }

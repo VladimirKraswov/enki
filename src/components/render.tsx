@@ -427,12 +427,19 @@ export function PermissionCard({
       role="alertdialog"
       aria-busy={sending}
       aria-label="Запрос разрешения"
+      onKeyDown={event => {
+        if (event.key !== "Escape") return;
+        event.preventDefault();
+        event.stopPropagation();
+        void answer("reject");
+      }}
     >
       <div className="caption">Нужно разрешение</div>
       <div className="body">
         Агент просит разрешение <b>{req.permission}</b>
         {req.tool?.callID ? " для вызова инструмента" : ""}.
       </div>
+      {typeof req.metadata?.title === "string" && <p>{req.metadata.title}</p>}
       {req.patterns && req.patterns.length > 0 && (
         <div className="patterns">{req.patterns.join("\n")}</div>
       )}

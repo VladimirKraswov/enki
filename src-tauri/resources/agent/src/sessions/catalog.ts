@@ -4,7 +4,7 @@
 // the Мастерская designation.
 
 import type { ModelRef, PermissionRule, SessionDTO, SessionOrigin } from "../protocol.ts";
-import { isModelRef } from "../protocol.ts";
+import { isModelRef, isReadOnlyOrigin } from "../protocol.ts";
 import { integer, json, optionalInteger, optionalText, text, type Database, type Row } from "../store/db.ts";
 import type { EventJournal } from "../store/events.ts";
 
@@ -67,6 +67,13 @@ function originOf(row: Row): SessionOrigin {
 }
 
 export const validRules = isRules;
+const deniedRules = (): PermissionRule[] => [{ permission: "*", pattern: "*", action: "deny" }];
+
+function permissionOf(row: Row): PermissionRule[] | null {
+  if (row.permission === null || row.permission === undefined) return null;
+  try { return json(row, "permission", isRules) ?? deniedRules(); }
+  catch { return deniedRules(); }
+}
 
 function recordOf(row: Row): SessionRecord {
   return {
@@ -76,7 +83,7 @@ function recordOf(row: Row): SessionRecord {
     created: integer(row, "created"),
     updated: integer(row, "updated"),
     archived: optionalInteger(row, "archived"),
-    permission: json(row, "permission", isRules),
+    permission: permissionOf(row),
     parentId: optionalText(row, "parent_id"),
     sessionFile: optionalText(row, "session_file"),
     origin: originOf(row),
@@ -117,6 +124,12 @@ export class SessionCatalog {
   get(id: string): SessionRecord | null {
     const row = this.db.get("SELECT * FROM sessions WHERE id=? AND deleted IS NULL", id);
     return row ? recordOf(row) : null;
+  }
+
+  toolRules(id: string, directory: string): readonly PermissionRule[] {
+    const record = this.get(id);
+    if (!record || record.directory !== directory || record.archived || isReadOnlyOrigin(record.origin)) return deniedRules();
+    return record.permission ?? [];
   }
 
   list(directory: string, limit = 200): SessionRecord[] {
@@ -170,8 +183,8 @@ export class SessionCatalog {
     };
     // The stored origin column changes only through an explicit, validated
     // patch; a quarantined row keeps its raw (unverified) provenance bytes.
-    this.db.run("UPDATE sessions SET title=?,updated=?,archived=?,permission=?,session_file=?,origin=COALESCE(?,origin),workshop=?,model=? WHERE id=?",
-      next.title, next.updated, next.archived, next.permission ? JSON.stringify(next.permission) : null, next.sessionFile,
+    this.db.run("UPDATE sessions SET title=?,updated=?,archived=?,permission=CASE WHEN ? THEN ? ELSE permission END,session_file=?,origin=COALESCE(?,origin),workshop=?,model=? WHERE id=?",
+      next.title, next.updated, next.archived, patch.permission === undefined ? 0 : 1, patch.permission ? JSON.stringify(patch.permission) : null, next.sessionFile,
       patch.origin !== undefined ? JSON.stringify(patch.origin) : null, next.workshop ? 1 : 0, next.model ? JSON.stringify(next.model) : null, id);
     this.journal.append(next.directory, id, { type: "session.updated", properties: { sessionID: id, info: sessionDTO(next) } });
     return next;
