@@ -3,7 +3,8 @@ import { Icon } from "./Icon";
 import { safeExternalUrl } from "../util/markdown";
 import { browserNative } from "../browser/integration";
 import { browserEnabled } from "../browser/preferences";
-import { browserPoint, parseFrame, frameForSession, type BrowserFrame } from "../browser/view";
+import { browserPoint, parseFrame, frameForSession, olderBrowserFrame, browserChrome, type BrowserFrame } from "../browser/view";
+import { BrowserPixels } from "../browser/pixels";
 import { InputQueue, TEXT_LIMIT_BYTES, WHEEL_LIMIT, textBytes } from "../browser/inputQueue";
 import { fileChooserOpen } from "../attachments/composerBridge";
 import { isNative } from "../native/platform";
@@ -18,7 +19,7 @@ const suspended = () => document.hidden || fileChooserOpen();
 
 export function BrowserPanel() {
   const app = useAppState();
-  const [frame, setFrame] = useState<BrowserFrame>();
+  const [frame, setFrame] = useState<ReturnType<typeof browserChrome>>();
   const [address, setAddress] = useState("");
   const [error, setError] = useState("");
   const [frameError, setFrameError] = useState("");
@@ -42,12 +43,11 @@ export function BrowserPanel() {
   const detachPending = useRef(false);
   const viewport = useRef<{ width: number; height: number } | undefined>(undefined);
   const surface = useRef<HTMLDivElement>(null);
-  const image = useRef<HTMLImageElement>(null);
-  const displayed = useRef<BrowserFrame | undefined>(undefined);
+  const pixelsHost = useRef<HTMLDivElement>(null);
+  const pixels = useRef<BrowserPixels | undefined>(undefined);
   const gesture = useRef<{x:number;y:number;clientX:number;clientY:number;seen:BrowserFrame} | undefined>(undefined);
   const refreshFrame = useRef<(() => void) | undefined>(undefined);
-  const latestFrame = useRef(frame);
-  latestFrame.current = frame;
+  const latestFrame = useRef<BrowserFrame | undefined>(undefined);
   const screen = useRef<HTMLDivElement>(null);
   const editingAddress = useRef(false);
   const alive = useRef(true);
@@ -76,9 +76,12 @@ export function BrowserPanel() {
   useEffect(() => {
     generation.current++;
     alive.current = local;
-    displayed.current = undefined; setFrame(undefined); setWorking(false); setError(""); setFrameError("");
+    latestFrame.current = undefined; setFrame(undefined); setWorking(false); setError(""); setFrameError("");
     editingAddress.current = false; scrollPending.current = null; setScrolling(false);
-    if (!local) return;
+    if (!local || !pixelsHost.current) return;
+    const projection = new BrowserPixels(pixelsHost.current, decoded);
+    pixels.current = projection;
+    let signature: string | undefined;
     let cancelled = false, failures = 0, first = true, active = true, inFlight = false, refreshPending = false;
     const nextFrameDelay = () => active ? FRAME_MS : IDLE_FRAME_MS;
     let timer: ReturnType<typeof setTimeout>;
@@ -88,16 +91,28 @@ export function BrowserPanel() {
       if (!first && suspended()) { timer = setTimeout(() => void poll(), SUSPENDED_MS); return; }
       first = false; inFlight = true;
       try {
-        const next = parseFrame(await browserNative<unknown>("browser_view"));
+        const raw = await browserNative<unknown>("browser_view");
+        if (cancelled) return;
+        const previous = latestFrame.current;
+        const next = parseFrame(raw, previous?.image);
         if (!frameForSession(next, store.engineIdFor(), app.activeSessionId)) {
-          if (!cancelled) { setFrame(undefined); displayed.current = undefined; queue.current?.clear(); }
-          inFlight = false; refreshPending = false;
-          if (!cancelled) timer = setTimeout(() => void poll(), IDLE_FRAME_MS);
-          return;
+          if (signature !== undefined) setFrame(undefined);
+          signature = undefined; latestFrame.current = undefined;
+          projection.clear(); queue.current?.clear();
+        } else if (!olderBrowserFrame(next, previous)) {
+          if (previous && (next.instanceId !== previous.instanceId || next.scopeKey !== previous.scopeKey)) {
+            projection.clear(); queue.current?.clear();
+          }
+          active = next.busy;
+          latestFrame.current = next;
+          const chrome = browserChrome(next);
+          const key = JSON.stringify(chrome);
+          if (signature !== key) { signature = key; setFrame(chrome); }
+          if (next.image) projection.offer(next);
+          else if (!next.browserOpen || (previous?.pageId && next.pageId !== previous.pageId)) projection.clear();
+          setFrameError(""); failures = 0;
+          if (viewport.current?.width === next.width && viewport.current?.height === next.height) setResizing(false);
         }
-        active = !!next.busy;
-        if (!cancelled) { setFrame(next); setFrameError(""); failures = 0;
-          if (viewport.current?.width === next.width && viewport.current?.height === next.height) setResizing(false); }
       } catch {
         failures++;
         if (!cancelled) setFrameError("Нет свежего кадра. Проверьте подключение браузера.");
@@ -114,13 +129,13 @@ export function BrowserPanel() {
       clearTimeout(timer); void poll();
     };
     void poll();
-    return () => { refreshFrame.current = undefined; gesture.current = undefined; cancelled = true; alive.current = false; generation.current++; queue.current?.clear(); clearTimeout(timer); };
+    return () => { projection.clear(); pixels.current = undefined; refreshFrame.current = undefined; gesture.current = undefined; cancelled = true; alive.current = false; generation.current++; queue.current?.clear(); clearTimeout(timer); };
   }, [local, app.activeSessionId, app.prefs.endpoint, app.prefs.workspaceKey, app.directory, app.prefs.browser?.nodeProgram]);
   // Never overwrite an address the user is typing; show the real URL otherwise.
   useEffect(() => { if (!editingAddress.current) setAddress(frame?.url || ""); }, [frame?.url]);
-  function input(action: string, args: Record<string, unknown> = {}, seen = frame) {
+  function input(action: string, args: Record<string, unknown> = {}, seen = latestFrame.current) {
     if (!local || !seen?.scopeKey || frame?.busy || widthDrag.current || resizing || changingMode || detachPending.current || scrollPending.current) return;
-    if (["click", "drag", "wheel", "text", "key", "copy"].includes(action) && (!frame?.image || frameError)) return;
+    if (["click", "drag", "wheel", "text", "key", "copy"].includes(action) && (!frame?.hasImage || frameError)) return;
     if (action === "text" && textBytes(String(args.text ?? "")) > TEXT_LIMIT_BYTES) {
       setError("Текст больше 16 КБ панель не вставляет. Поручите ввод агенту через инструменты браузера.");
       return;
@@ -133,20 +148,11 @@ export function BrowserPanel() {
     else if (action === "wheel") { scrollPending.current = {pageId:seen?.pageId,revision:seen?.revision}; setScrolling(true); }
   }
   function decoded(next: BrowserFrame) {
-    displayed.current = next;
     const pending = scrollPending.current;
     if (pending && !next.busy && (next.pageId !== pending.pageId || next.revision !== pending.revision)) {
       scrollPending.current = null; setScrolling(false);
     }
   }
-  useEffect(() => {
-    const img = image.current;
-    if (!frame?.image || !img?.complete || !img.naturalWidth) return;
-    let cancelled = false;
-    // Same JPEG URL need not fire load again after a revision change.
-    void img.decode().then(() => { if (!cancelled && alive.current) decoded(frame); }).catch(() => {});
-    return () => { cancelled = true; };
-  }, [frame]);
   const latestInput = useRef(input);
   latestInput.current = input;
   useEffect(() => {
@@ -154,7 +160,7 @@ export function BrowserPanel() {
     if (!node) return;
     const wheel = (event: WheelEvent) => {
       event.preventDefault(); event.stopPropagation();
-      const seen = displayed.current;
+      const seen = pixels.current?.frame;
       if (seen) latestInput.current("wheel", { dy: Math.max(-WHEEL_LIMIT, Math.min(WHEEL_LIMIT, event.deltaY)) }, seen);
     };
     node.addEventListener("wheel", wheel, { passive: false });
@@ -276,12 +282,12 @@ export function BrowserPanel() {
         <button type="button" disabled={working || !!frame?.busy} onClick={() => { const text = dialogText; setDialogText(""); input("dialog", frame.blocked?.type === "prompt" ? { accept: true, promptText: text } : { accept: true }); }}>Принять</button>
         <button type="button" disabled={working || !!frame?.busy} onClick={() => { setDialogText(""); input("dialog", { accept: false }); }}>Отклонить</button>
       </div>}
-      <div ref={surface} className="browser-scroll"><div ref={screen} className={`browser-screen${(frameError || resizing || scrolling) ? " stale" : ""}`} tabIndex={0} role="application"
-        aria-label="Страница браузера: клик, ввод и прокрутка. Shift+Tab — выйти из страницы." style={{ aspectRatio: `${frame?.width || 1280}/${frame?.height || 800}` }}
+      <div ref={surface} className="browser-scroll"><div ref={screen} className={`browser-screen${(frameError || resizing) ? " stale" : ""}`} tabIndex={0} role="application"
+        aria-label="Страница браузера: клик, ввод и прокрутка. Shift+Tab — выйти из страницы."
         onPointerDown={e => {
-          if (e.button !== 0 || !image.current || frame?.busy || resizing || scrolling || frameError) return;
-          const seen = displayed.current;
-          const p = seen && browserPoint(e.clientX, e.clientY, image.current.getBoundingClientRect(), seen);
+          if (e.button !== 0 || !pixels.current?.image || frame?.busy || resizing || scrolling || frameError) return;
+          const seen = pixels.current?.frame;
+          const p = seen && browserPoint(e.clientX, e.clientY, pixels.current.image.getBoundingClientRect(), seen);
           if (!seen || !p) return;
           e.preventDefault(); e.currentTarget.focus();
           e.currentTarget.setPointerCapture?.(e.pointerId);
@@ -289,9 +295,9 @@ export function BrowserPanel() {
         }}
         onPointerUp={e => {
           const start = gesture.current; gesture.current = undefined;
-          if (!start || !image.current) return;
+          if (!start || !pixels.current?.image) return;
           e.preventDefault();
-          const p = browserPoint(e.clientX, e.clientY, image.current.getBoundingClientRect(), start.seen);
+          const p = browserPoint(e.clientX, e.clientY, pixels.current.image.getBoundingClientRect(), start.seen);
           if (!p) return;
           if (Math.hypot(e.clientX-start.clientX,e.clientY-start.clientY) > 3)
             input("drag", {x:start.x,y:start.y,endX:p.x,endY:p.y}, start.seen);
@@ -309,7 +315,8 @@ export function BrowserPanel() {
           if (e.key.length === 1 && !e.altKey) { e.preventDefault(); input("text", { text: e.key }); }
           else if (NAV_KEYS.includes(e.key)) { e.preventDefault(); input("key", { key: e.key }); }
         }}>
-        {frame?.image ? <img ref={image} src={`data:image/jpeg;base64,${frame.image}`} alt={frame.title || "Страница Chromium"} draggable={false} onLoad={() => { if (frame) decoded(frame); }}/> : <p>{app.ui.browserOpen ? "Запускаю встроенный браузер…" : "Откройте браузер кнопкой в верхней панели или задайте адрес страницы."}</p>}
+        <div ref={pixelsHost} className="browser-pixels"/>
+        {!frame?.hasImage && <p>{app.ui.browserOpen ? "Запускаю встроенный браузер…" : "Откройте браузер кнопкой в верхней панели или задайте адрес страницы."}</p>}
         {cursor && frame?.width && frame?.height && <div className={`browser-agent-cursor ${cursor.owner}`} style={{ left: `${cursor.x / frame.width * 100}%`, top: `${cursor.y / frame.height * 100}%` }} aria-label={cursor.owner === "agent" ? "Курсор агента" : "Курсор пользователя"}><span>➤</span><small>{cursor.owner === "agent" ? "Агент" : "Вы"}</small></div>}
       </div></div>
       <footer><span className={`browser-status-dot${locked ? " busy" : ""}`}/><span role="status">{frame?.blocked?.kind === "crash" ? "Страница упала — переподключаю" : frame?.blocked?.kind === "dialog" ? "Жду решения по диалогу" : scrolling ? "Обновляю после прокрутки…" : resizing ? "Подстраиваю страницу…" : changingMode ? "Меняю режим…" : frame?.busy ? "Агент действует…" : working ? "Выполняю…" : frame?.stale ? "Страница не отвечает — показан последний кадр" : mode === "human" ? "Эмуляция · мышь и клавиатура" : "Быстрый · точные действия"}</span><span className="browser-viewport">{frame?.width && `${frame.width} × ${frame.height}`}</span></footer>

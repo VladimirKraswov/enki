@@ -264,6 +264,33 @@ it("blocks stale manual clicks immediately after wheel until a newer frame is de
     expect(fake.invoke.mock.calls.filter(c=>c[0]==="browser_input").map(c=>c[1].action)).toEqual(["wheel","click"]);
   } finally { delete (document as {hidden?:boolean}).hidden; }
 });
+
+it("keeps the painted pixels until the new image loads and drops an older page response", async () => {
+  visible();
+  try {
+    let current = { ...frame, pageId:"p", revision:10 };
+    fake.invoke.mockImplementation(async command => command === "browser_view" ? current : undefined);
+    await mount();
+    const first = document.querySelector<HTMLImageElement>("img")!;
+    await act(async () => first.dispatchEvent(new Event("load")));
+    const src = first.src;
+    current = { ...current, revision:11, image:"/9k/" };
+    await act(async () => vi.advanceTimersByTimeAsync(300));
+    expect(first.isConnected).toBe(true);
+    expect(first.src).toBe(src);
+    expect(first.hidden).toBe(false);
+    const replacement = [...document.querySelectorAll<HTMLImageElement>("img")].find(img => img !== first)!;
+    expect(replacement.hidden).toBe(true);
+    await act(async () => replacement.dispatchEvent(new Event("load")));
+    expect(replacement.hidden).toBe(false);
+    expect(first.hidden).toBe(true);
+    current = { ...current, pageId:"previous", revision:9, image:"YQ==" };
+    await act(async () => vi.advanceTimersByTimeAsync(600));
+    expect(replacement.src).toContain("/9k/");
+    expect(replacement.hidden).toBe(false);
+    expect([...document.querySelectorAll<HTMLImageElement>("img")].some(img => img.src.includes("YQ=="))).toBe(false);
+  } finally { delete (document as {hidden?:boolean}).hidden; }
+});
 it("unlocks after scroll at a page edge even when fresh JPEG bytes are unchanged", async () => {
   visible();
   try {

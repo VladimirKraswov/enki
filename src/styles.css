@@ -154,6 +154,8 @@ select {
 .browser-scroll { flex: 1; min-height: 0; overflow: auto; background: var(--code-bg); }
 .browser-screen { touch-action: none; position: relative; width: 100%; background: var(--bg); color: var(--text-dim); overflow: hidden; outline-offset: -2px; }
 .browser-screen img { display: block; width: 100%; height: 100%; user-select: none; }
+.browser-pixels { aspect-ratio: 8/5; }
+.browser-pixels:empty, .browser-pixels img[hidden] { display: none; }
 .browser-screen.stale img { opacity: .6; }
 .browser-screen > p { padding: 28px; font-size: 13px; text-align: center; }
 @container browser (max-width: 440px) {
