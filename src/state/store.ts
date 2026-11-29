@@ -66,7 +66,7 @@ import {
   modelScope,
   type EngineId,
 } from "./engines";
-import { completionChime } from "../native/sound";
+import { playEventSound } from "../native/sound";
 import { activeStatusIds, emptySidebarList, emptyRecentList, mergeSidebarSessions } from "./sidebar";
 import type {
   ModelInfo,
@@ -3219,6 +3219,14 @@ class Store {
     this.persistPrefs();
   }
 
+  /** Assign a sound (or none) to a notification event. */
+  setEventSound(event: string, sound: string): void {
+    const next = { ...(this.state.prefs.sounds ?? {}) };
+    if (sound) next[event] = sound; else delete next[event];
+    this.mutate(s => ({ prefs: { ...s.prefs, sounds: next } }));
+    this.persistPrefs();
+  }
+
   /** Persist the computer-control policy that matches the chat's access mode. */
   async syncComputerPolicy(mode: AccessMode | "custom" = this.getAccessMode()): Promise<void> {
     try {
@@ -3981,7 +3989,7 @@ class Store {
       .sort((a, b) => a[1].time - b[1].time).slice(-500));
     this.mutate(s => ({ prefs: { ...s.prefs, unreadSessions: unread } }));
     this.persistPrefs();
-    void completionChime().catch(() => {});
+    void playEventSound("complete").catch(() => {});
   }
 
   private finishActivity(id: string, _status: SessionStatus, directory?: string): void {
@@ -4001,7 +4009,7 @@ class Store {
       .sort((a, b) => a[1].time - b[1].time).slice(-500));
     this.mutate(s => ({ prefs: { ...s.prefs, unreadSessions: unread } }));
     this.persistPrefs();
-    void completionChime().catch(() => {});
+    void playEventSound("attention").catch(() => {});
   }
 
   private observeSessionStatus(id: string, status: SessionStatus, directory?: string, completed = false): void {
@@ -4098,7 +4106,16 @@ class Store {
           if (typeof request === "string" && request) this.observePendingAsk(id, request, false, directory);
           return;
         }
-        if (payload.type === "session.status" || payload.type === "session.idle" || payload.type === "session.error") {
+        if (payload.type === "session.error") {
+          this.observeSessionStatus(id, { type: "idle" }, directory, false);
+          const lastError = this.announcedCompletion.get(id);
+          if (!lastError || Date.now() - lastError.at > 5_000) {
+            this.announcedCompletion.set(id, { at: Date.now(), updated: lastError?.updated ?? 0 });
+            void playEventSound("error").catch(() => {});
+          }
+          return;
+        }
+        if (payload.type === "session.status" || payload.type === "session.idle") {
           this.observeSessionStatus(id,
             payload.type === "session.status"
               ? ((payload.properties.status as SessionStatus) ?? { type: "idle" })

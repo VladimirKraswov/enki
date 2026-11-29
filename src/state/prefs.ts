@@ -141,6 +141,8 @@ export interface Prefs {
   selectedDirectory: string | null;
   lastSessionByDir: Record<string, string>;
   drafts: Record<string, string>;
+  /** Sound per event (bundled id or "custom:<absolute path>"). */
+  sounds: Partial<Record<string, string>>;
   /** Optional display name per project directory; the folder name is the default. */
   projectNames: Record<string, string>;
   /** Remote deliveries already inserted into a draft, newest last. */
@@ -172,6 +174,7 @@ export const DEFAULT_PREFS: Prefs = {
   selectedDirectory: null,
   lastSessionByDir: {},
   drafts: {},
+  sounds: {},
   projectNames: {},
   pastesSeen: [],
   layout: {
@@ -214,6 +217,7 @@ export function loadPrefs(): Prefs {
       layout: { ...DEFAULT_PREFS.layout, ...(parsed.layout ?? {}) },
       lastSessionByDir: parsed.lastSessionByDir ?? {},
       drafts: parsed.drafts ?? {},
+      sounds: parsed.sounds ?? {},
       projectNames: parsed.projectNames ?? {},
       pastesSeen: Array.isArray(parsed.pastesSeen) ? parsed.pastesSeen.slice(-200) : [],
       modelChoice: parsed.modelChoice ?? {},

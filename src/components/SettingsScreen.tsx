@@ -18,6 +18,7 @@ import { AgentControlSettings } from "./AgentControlSettings";
 import { PiSettings } from "./PiSettings";
 import { UsageSettings } from "./UsageSettings";
 import { Icon } from "./Icon";
+import { SoundSettings } from "./SoundSettings";
 import { Markdown } from "./Markdown";
 import { DEFAULT_HELPER_ENDPOINT, helperHealth, validHelperEndpoint, type HelperHealth } from "../attachments/helper";
 
@@ -28,6 +29,7 @@ export const SETTINGS_SECTIONS = [
   { id: "general", title: "Общее", group: "Приложение", icon: "settings", description: "Рабочее пространство и удалённые компьютеры", keywords: "сервер адрес endpoint ssh хост" },
   { id: "engines", title: "Обзор агента", group: "Агент", icon: "chat", description: "Подключение агента и состояние истории чатов", keywords: "engine движок агент Pi OpenCode модель архив" },
   { id: "appearance", title: "Внешний вид", group: "Приложение", icon: "sun", description: "Тема, основной цвет, размеры шрифтов и ширина чата", keywords: "оформление акцент интерфейс текст код межстрочный интервал светлая тёмная" },
+  { id: "sounds", title: "Звуки", group: "Приложение", icon: "mic", description: "Звуки уведомлений: завершение, ответ, ошибка, таймер", keywords: "звук уведомление сигнал загрузка свой файл" },
   { id: "usage", title: "Использование", group: "Приложение", icon: "monitor", description: "Расход токенов по моделям и дням", keywords: "метрики статистика токены модель кэш расход" },
   { id: "images", title: "Изображения", group: "Общие возможности", icon: "file", description: "Генерация изображений и наборов иконок", keywords: "CPU OpenVINO API картинки рисование текстуры icons" },
   { id: "voice", title: "Диктовка", group: "Приложение", icon: "mic", description: "Распознавание речи, модель и язык", keywords: "голос микрофон ASR GigaAM ключ API" },
@@ -144,6 +146,7 @@ export function SettingsScreen() {
         {qualityVisited && <div hidden={section !== "skillQuality"}><SkillQualitySettings onDirtyChange={setQualityDirty}/></div>}
         {section === "general" && <Group title="Рабочее пространство"><Row title="Перезапуск интерфейса" description="Агенты продолжают работать; чат и браузер восстановятся."><button className="btn" onClick={() => store.restartInterface()}>Перезапустить</button></Row><Row title="Текущий компьютер"><span>{store.hostLabel()}</span></Row><Row title="Удалённые компьютеры" description="Подключения к серверам рабочих пространств."><button className="btn" onClick={() => requestExit("hosts")}>Управлять…</button></Row></Group>}
         {section === "appearance" && <AppearanceSettings/>}
+        {section === "sounds" && <SoundSettings/>}
         {section === "usage" && <UsageSettings/>}
         {imagesVisited && <div hidden={section !== "images"}><Suspense fallback={<p>Загрузка настроек…</p>}><ImageGenerationSettings onDirtyChange={setImagesDirty}/></Suspense></div>}
         {section === "voice" && <>

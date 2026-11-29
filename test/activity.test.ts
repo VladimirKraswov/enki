@@ -8,7 +8,7 @@ const chime = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
 const hosts = vi.hoisted(() => ({ backends: {} as Record<string, unknown> }));
 vi.mock("../src/agent/registry", async (original) => ({ ...(await original<typeof import("../src/agent/registry")>()),
   connectRuntime: vi.fn(async (target: { kind: string; host?: { id: string } }) => hosts.backends[target.kind === "local" ? "local" : target.host!.id]) }));
-vi.mock("../src/native/sound", () => ({ completionChime: chime }));
+vi.mock("../src/native/sound", () => ({ completionChime: chime, playEventSound: chime }));
 
 let store: any, local: RuntimeFixture, other: RuntimeFixture, Reply: typeof import("./helpers/runtime-fixture").RuntimeReply;
 let getSession: (id: string, directory: string) => unknown;
