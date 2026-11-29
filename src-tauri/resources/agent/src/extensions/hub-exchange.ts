@@ -50,6 +50,10 @@ export function hubExchangeTool(broker: Broker, session: string) {
       if (!scope) throw new Error("Hub не подключён. Настройте библиотеку Hub на этом устройстве.");
       const request = (path: string, body?: Record<string, unknown>) =>
         broker.call<unknown>("hub.request", { path, body: body ?? null, scope }, signal, 30_000);
+  /** Hub identifiers: `[A-Za-z0-9_.:-]` only. A dollar, space or parentheses in a
+   * code/operation (e.g. `$.image.status({id})`) used to make every report fail
+   * with HTTP 400 while the CLI quietly normalised it differently. */
+  const hubId = (value: string, limit: number) => value.replace(/[^A-Za-z0-9_.:-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, limit) || "unspecified";
       const sender = { agent: "enki", session };
       // Presence is discovery, not an authorization prerequisite for status or
       // delivery. A stale/older Hub may reject this optional heartbeat; it must
@@ -93,8 +97,8 @@ export function hubExchangeTool(broker: Broker, session: string) {
           path = "remote/command?id="+encodeURIComponent(input.id); break;
         case "log":
           if (!input.code || !input.operation || !input.level) throw new Error("Нужны code, operation и level.");
-          path = "workshop/logs"; body = { ...sender, requestId: input.requestId ?? call, code: input.code,
-            operation: input.operation, level: input.level, detail: input.detail ?? "" }; break;
+          path = "workshop/logs"; body = { ...sender, requestId: hubId(input.requestId ?? call, 160), code: hubId(input.code, 80),
+            operation: hubId(input.operation, 160), level: input.level, detail: (input.detail ?? "").slice(0, 2000) }; break;
         default: throw new Error("Неизвестная операция Hub.");
       }
       const {result,text: rawText} = boundedHubToolResult(input.action,await request(path, body));

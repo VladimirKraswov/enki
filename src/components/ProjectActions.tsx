@@ -11,17 +11,34 @@ export function ProjectActions({ directory }: { directory: string }) {
   const [information, setInformation] = useState(false);
   const [capabilities, setCapabilities] = useState(false);
   const [confirm, setConfirm] = useState(false);
-  const name = pathBasename(directory);
+  const [renaming, setRenaming] = useState(false);
+  const [draftName, setDraftName] = useState("");
+  const name = store.projectDisplayName(directory);
   return <>
     <button className="project-menu icon-btn" aria-label={`Действия проекта ${name}`} title="Действия проекта" onClick={(e) => setAnchor(anchor ? null : e.currentTarget)}><Icon name="dots" size={16} /></button>
     {anchor && <FloatingPopover anchor={anchor} className="task-popover" role="menu" label="Действия проекта" width={235} placement="bottom" align="end" onClose={() => setAnchor(null)}>
       <button onClick={() => { setAnchor(null); void store.setDirectory(directory); }}>Новый чат</button>
       <button onClick={() => { setAnchor(null); setInformation(true); }}>Сведения</button>
       <button onClick={() => { setAnchor(null); setCapabilities(true); }}>Инструменты и навыки…</button>
+      <button onClick={() => { setAnchor(null); setDraftName(store.projectDisplayName(directory)); setRenaming(true); }}>Переименовать проект…</button>
       <button onClick={() => { setAnchor(null); setConfirm(true); }}>Убрать проект из списка…</button>
     </FloatingPopover>}
     {information && <InformationDialog directory={directory} onClose={() => setInformation(false)} />}
     {capabilities && <CapabilityScopeDialog title={`Инструменты и навыки · ${name}`} scope="project" directory={directory} onClose={() => setCapabilities(false)} />}
+    {renaming && <div className="modal-overlay" onKeyDown={(e) => { if (e.key === "Escape") setRenaming(false); }}>
+      <form className="modal" role="dialog" aria-modal="true" aria-label="Переименовать проект"
+        onSubmit={(e) => { e.preventDefault(); store.renameProject(directory, draftName); setRenaming(false); }}>
+        <h3>Имя проекта</h3>
+        <p>Так проект называется в списке. Папка на диске и история сессий не меняются.</p>
+        <input autoFocus aria-label="Имя проекта" value={draftName} maxLength={120} onChange={(e) => setDraftName(e.target.value)} placeholder={pathBasename(directory)} />
+        <p className="project-path">{directory}</p>
+        <div className="btn-row">
+          <button type="button" className="btn" onClick={() => { setDraftName(pathBasename(directory)); store.renameProject(directory, ""); setRenaming(false); }}>Вернуть имя папки</button>
+          <button type="button" className="btn" onClick={() => setRenaming(false)}>Отмена</button>
+          <button type="submit" className="btn primary">Сохранить</button>
+        </div>
+      </form>
+    </div>}
     {confirm && <div className="modal-overlay" onKeyDown={(e) => { if (e.key === "Escape") setConfirm(false); }}>
       <div className="modal" role="dialog" aria-modal="true" aria-label="Убрать проект из списка">
         <h3>Убрать «{name}» из списка?</h3>

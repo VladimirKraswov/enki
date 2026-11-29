@@ -141,6 +141,8 @@ export interface Prefs {
   selectedDirectory: string | null;
   lastSessionByDir: Record<string, string>;
   drafts: Record<string, string>;
+  /** Optional display name per project directory; the folder name is the default. */
+  projectNames: Record<string, string>;
   /** Remote deliveries already inserted into a draft, newest last. */
   pastesSeen: string[];
   layout: {
@@ -170,6 +172,7 @@ export const DEFAULT_PREFS: Prefs = {
   selectedDirectory: null,
   lastSessionByDir: {},
   drafts: {},
+  projectNames: {},
   pastesSeen: [],
   layout: {
     sidebarOpen: true,
@@ -211,6 +214,7 @@ export function loadPrefs(): Prefs {
       layout: { ...DEFAULT_PREFS.layout, ...(parsed.layout ?? {}) },
       lastSessionByDir: parsed.lastSessionByDir ?? {},
       drafts: parsed.drafts ?? {},
+      projectNames: parsed.projectNames ?? {},
       pastesSeen: Array.isArray(parsed.pastesSeen) ? parsed.pastesSeen.slice(-200) : [],
       modelChoice: parsed.modelChoice ?? {},
       agentChoice: parsed.agentChoice ?? {},

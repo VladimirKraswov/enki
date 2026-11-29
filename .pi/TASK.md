@@ -859,3 +859,16 @@ Flash Next (`local-qwen/qwen38-flash-next`) нарисовал через Code M
 (бинарные — без статистики, лимит 64 МБ), (2) чип показывает `+/−` только когда они
 известны, иначе только число файлов, а в `aria-label` — «объём строк неизвестен»;
 частичная статистика помечается «…». Тест: `test/change-summary.test.ts`.
+
+## Срез 18 (2.0.147): переименование проекта и починка MCP-отчётов
+
+1) Переименование проекта: `prefs.projectNames[directory]`, `store.projectDisplayName`
+и `store.renameProject`, пункт «Переименовать проект…» в меню проекта, имя
+используется в сайдбаре. Папка на диске не меняется — история и сессии остаются на
+месте. Тест `test/project-rename.test.ts`.
+
+2) `hub_exchange action=log` → HTTP 400: Hub принимает в `code`/`operation` только
+`[A-Za-z0-9_.:-]`, а MCP отправлял как есть (например `$.image.status({id})`).
+CLI нормализовал иначе — отсюда расхождение. Теперь `hubId()` чистит и ограничивает
+`requestId`/`code`/`operation`, `detail` режется до 2000. Тест
+`test/hub-exchange-log.test.ts`.

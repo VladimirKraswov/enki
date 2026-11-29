@@ -73,7 +73,7 @@ export function Sidebar() {
     [title, setTitle] = useState(""),
     [all, setAll] = useState(false);
   const [menuAnchor, setMenuAnchor] = useState<HTMLButtonElement | null>(null);
-  const projectName = pathBasename;
+  const projectName = (directory: string) => store.projectDisplayName(directory) ?? pathBasename(directory);
   const pinned = s.prefs.pinnedProjects ?? [];
   const dirs = store.projectDirectories().sort((a, b) => {
     const ai = pinned.indexOf(a), bi = pinned.indexOf(b);

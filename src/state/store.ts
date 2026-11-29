@@ -3204,6 +3204,21 @@ class Store {
     this.persistPrefs();
   }
 
+  /** A project's own name: the owner can rename it without moving the folder. */
+  projectDisplayName(directory: string): string {
+    const custom = this.state.prefs.projectNames?.[directory]?.trim();
+    const parts = directory.split("/").filter(Boolean);
+    return custom || parts[parts.length - 1] || directory;
+  }
+
+  renameProject(directory: string, name: string): void {
+    const clean = name.replace(/\s+/g, " ").trim().slice(0, 120);
+    const next = { ...(this.state.prefs.projectNames ?? {}) };
+    if (clean) next[directory] = clean; else delete next[directory];
+    this.mutate(s => ({ prefs: { ...s.prefs, projectNames: next } }));
+    this.persistPrefs();
+  }
+
   /** Persist the computer-control policy that matches the chat's access mode. */
   async syncComputerPolicy(mode: AccessMode | "custom" = this.getAccessMode()): Promise<void> {
     try {
