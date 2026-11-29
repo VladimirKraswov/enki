@@ -12,6 +12,8 @@ import vm from "node:vm";
 export const CODE_MAX_BYTES = 8 * 1024;
 export const CODE_TIMEOUT_MS = 60_000;
 export const DRAW_TIMEOUT_MS = 5.5 * 60_000;
+export const DRAW_BALANCED_MS = 12 * 60_000;
+export const DRAW_BEST_MS = 40 * 60_000;
 export const RESULT_MAX_BYTES = 64 * 1024;
 
 /** JSON-safe only: the bridge must never leak host-realm objects/functions back
@@ -36,7 +38,7 @@ const sleep = (ms, signal) => new Promise((resolve, reject) => {
 export function makeImageApi(run, context, signal) {
   const call = (name, args) => run(name, { ...args, __enkiImageContext: context }, signal);
   /** The model may pass a job as a string id or as `{id, mode}` — accept both. */
-  const jobId = (job) => (typeof job === "string" ? job : job?.job_id ?? job?.id) || (() => { throw new Error("Нужен id задания"); })();
+  const jobId = (job) => (typeof job === "string" ? job : job?.job_id ?? job?.id ?? job?.jobId) || (() => { throw new Error("Нужен id задания (строка uuid или {id}/{job_id}/{jobId})"); })();
   const withoutVision = (value) => {
     if (value && typeof value === "object" && !Array.isArray(value)) {
       const copy = { ...value };
@@ -72,7 +74,10 @@ export function makeImageApi(run, context, signal) {
     async draw(prompt, opts = {}) {
       const job = await api.generate(prompt, opts);
       if (!job?.id) throw new Error("Сервис не вернул задание");
-      const deadline = Date.now() + DRAW_TIMEOUT_MS;
+      // best is tens of minutes; a fast-style deadline aborted it as
+      // "не завершилась вовремя" and orphaned the job id.
+      const budget = opts.quality === "best" ? DRAW_BEST_MS : opts.quality === "balanced" ? DRAW_BALANCED_MS : DRAW_TIMEOUT_MS;
+      const deadline = Date.now() + budget;
       let state;
       for (;;) {
         state = await api.status(job.id, 15);

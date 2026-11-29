@@ -26,3 +26,14 @@ it("returns the files and drops the vision blob", async () => {
   expect(result).toMatchObject({ images: [{ name: "a.png" }] });
   expect((result as any).vision).toBeUndefined();
 });
+
+it("waits long enough for a best-quality draw instead of aborting it", async () => {
+  const api2 = makeImageApi(async (name, args) => {
+    if (name === "generate_image") return { id: "j-best" };
+    if (name === "image_status") return { state: "completed", step: 40, percent: 100 };
+    if (name === "get_images") return { images: [{ name: "a.png", url: "file:///a.png" }] };
+    return {};
+  }, { sessionID: "s", directory: "/d" }, undefined as never);
+  const result = await api2.draw("x", { quality: "best" });
+  expect(result.images).toHaveLength(1);
+});
