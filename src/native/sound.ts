@@ -1,8 +1,6 @@
 // Notification sounds: a bundled set plus the owner's own files. Playback goes
 // through a single hidden <audio>, so any assignment (bundled name or a custom
 // path served by convertFileSrc) plays in every supported platform.
-import { store } from "../state/store";
-
 export type SoundEvent = "complete" | "attention" | "error" | "timer";
 
 export const SOUND_EVENTS: { id: SoundEvent; label: string }[] = [
@@ -22,17 +20,17 @@ export const BUNDLED_SOUNDS: { id: string; label: string; url: string }[] = [
 
 let audio: HTMLAudioElement | null = null;
 
-function resolve(event: SoundEvent): string | null {
-  const assignment = store.state.prefs.sounds?.[event];
+/** Map a sound assignment ("bundled-id" or "custom:<path>") to a playable source. */
+export function resolveEventSound(sounds: Partial<Record<string, string>> | undefined, event: SoundEvent): string | null {
+  const assignment = sounds?.[event];
   if (!assignment) return BUNDLED_SOUNDS.find(s => s.id === event)?.url ?? null;
   if (assignment.startsWith("custom:")) return assignment.slice("custom:".length);
   const bundled = BUNDLED_SOUNDS.find(s => s.id === assignment);
   return bundled ? bundled.url : null;
 }
 
-export async function playEventSound(event: SoundEvent): Promise<void> {
+export async function playSoundSource(src: string | null): Promise<void> {
   try {
-    const src = resolve(event);
     if (!src) return;
     if (typeof window === "undefined") return;
     if (!audio) audio = new Audio();
@@ -46,7 +44,7 @@ export async function playEventSound(event: SoundEvent): Promise<void> {
   } catch { /* Sounds are decorative; never break a turn because of one. */ }
 }
 
-/** Keep the old callers working: a completed turn plays the completion sound. */
-export async function completionChime(): Promise<void> {
-  return playEventSound("complete");
+/** Play a source that is already resolved (bundled URL or custom path). */
+export async function playEventSoundFrom(src: string | null): Promise<void> {
+  return playSoundSource(src);
 }

@@ -1,7 +1,7 @@
 // Assign notification sounds per event: a bundled set or the owner's own file.
 import { useState } from "react";
 import { store, useAppState } from "../state/store";
-import { BUNDLED_SOUNDS, SOUND_EVENTS, playEventSound, type SoundEvent } from "../native/sound";
+import { BUNDLED_SOUNDS, SOUND_EVENTS, resolveEventSound, playSoundSource, type SoundEvent } from "../native/sound";
 import { Icon } from "./Icon";
 
 function assignmentFor(sounds: Partial<Record<string, string>> | undefined, event: SoundEvent): string {
@@ -24,14 +24,14 @@ export function SoundSettings() {
       const picked = await open({ multiple: false, title: "Выберите звук", filters: [{ name: "Звук", extensions: ["wav", "mp3", "ogg", "m4a", "aac", "flac"] }] });
       if (typeof picked === "string" && picked) {
         store.setEventSound(event, `custom:${picked}`);
-        void playEventSound(event);
+        void playSoundSource(resolveEventSound(store.state.prefs.sounds, event));
       }
     } catch (error) {
       store.setUi({ toast: `Не удалось выбрать звук: ${error instanceof Error ? error.message : String(error)}` });
     } finally { setBusy(null); }
   };
 
-  const preview = (event: SoundEvent) => { void playEventSound(event); };
+  const preview = (event: SoundEvent) => { void playSoundSource(resolveEventSound(store.state.prefs.sounds, event)); };
 
   return <section className="sound-settings" aria-label="Звуки уведомлений">
     <p className="settings-note">Назначьте звук каждому событию или загрузите свой файл (wav/mp3/ogg).</p>

@@ -66,7 +66,7 @@ import {
   modelScope,
   type EngineId,
 } from "./engines";
-import { playEventSound } from "../native/sound";
+import { playSoundSource, resolveEventSound, type SoundEvent } from "../native/sound";
 import { activeStatusIds, emptySidebarList, emptyRecentList, mergeSidebarSessions } from "./sidebar";
 import type {
   ModelInfo,
@@ -3219,6 +3219,11 @@ class Store {
     this.persistPrefs();
   }
 
+  /** Play the sound assigned to a notification event (bundled or the owner's file). */
+  playEventSound(event: SoundEvent): void {
+    void playSoundSource(resolveEventSound(this.state.prefs.sounds, event)).catch(() => {});
+  }
+
   /** Assign a sound (or none) to a notification event. */
   setEventSound(event: string, sound: string): void {
     const next = { ...(this.state.prefs.sounds ?? {}) };
@@ -3989,7 +3994,7 @@ class Store {
       .sort((a, b) => a[1].time - b[1].time).slice(-500));
     this.mutate(s => ({ prefs: { ...s.prefs, unreadSessions: unread } }));
     this.persistPrefs();
-    void playEventSound("complete").catch(() => {});
+    this.playEventSound("complete");
   }
 
   private finishActivity(id: string, _status: SessionStatus, directory?: string): void {
@@ -4009,7 +4014,7 @@ class Store {
       .sort((a, b) => a[1].time - b[1].time).slice(-500));
     this.mutate(s => ({ prefs: { ...s.prefs, unreadSessions: unread } }));
     this.persistPrefs();
-    void playEventSound("attention").catch(() => {});
+    this.playEventSound("attention");
   }
 
   private observeSessionStatus(id: string, status: SessionStatus, directory?: string, completed = false): void {
@@ -4111,7 +4116,7 @@ class Store {
           const lastError = this.announcedCompletion.get(id);
           if (!lastError || Date.now() - lastError.at > 5_000) {
             this.announcedCompletion.set(id, { at: Date.now(), updated: lastError?.updated ?? 0 });
-            void playEventSound("error").catch(() => {});
+            this.playEventSound("error");
           }
           return;
         }
