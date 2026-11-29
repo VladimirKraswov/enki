@@ -141,7 +141,7 @@ export interface Prefs {
   selectedDirectory: string | null;
   lastSessionByDir: Record<string, string>;
   drafts: Record<string, string>;
-  /** Sound per event (bundled id or "custom:<absolute path>"). */
+  /** Sound per event: bundled id, empty for mute, or "upload:<file name>". */
   sounds: Partial<Record<string, string>>;
   /** Optional display name per project directory; the folder name is the default. */
   projectNames: Record<string, string>;
