@@ -110,6 +110,30 @@ it("a warm cast keeps its actual scroll revision and avoids a screenshot while a
   expect(fresh.image).not.toBe(initial.image);
 });
 
+it("shows progress from a cast paint captured between two wheel actions without authorizing a click", async () => {
+  const f = fixture();
+  const epoch = Date.now();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(epoch);
+  try {
+    let emit!: (event: { data: string; sessionId: number; metadata: { timestamp: number } }) => void;
+    f.context.newCDPSession = async () => ({ send: vi.fn(async () => {}), detach: vi.fn(), on: (name: string, listener: typeof emit) => {
+      if (name === "Page.screencastFrame") emit = listener;
+    } });
+    f.page.mouse = { wheel: vi.fn() };
+    const first = await f.view.frame(f.context);
+    await f.view.manual("desktop/wheel", { dy: 80 });
+    clock.mockReturnValue(epoch + 25);
+    const second = await f.view.manual("desktop/wheel", { dy: 80 });
+    emit({ data: "Zml4dHVyZTI=", sessionId: 2, metadata: { timestamp: (epoch + 10) / 1000 } });
+    const intermediate = await f.view.frame(f.context);
+    expect(intermediate.image).not.toBe(first.image);
+    expect(intermediate.revision).toBe(second.revision! - 1);
+    expect(intermediate.stale).toBe(true);
+    expect(() => f.view.assertCurrent(intermediate, "desktop/click")).toThrow("Page changed");
+    expect(() => f.view.assertCurrent(intermediate, "desktop/wheel")).not.toThrow();
+  } finally { clock.mockRestore(); }
+});
+
 it("a failed capture for a different tab cannot reuse pixels from the previous tab", async () => {
   const f = fixture();
   const second = { ...f.page, url: () => "http://other/", screenshot: vi.fn(async () => { throw Error("unavailable"); }) };
@@ -132,6 +156,26 @@ it("a passive tab navigation does not invalidate the coordinates of the active t
   other.on.mock.calls.find(([name]) => name === "framenavigated")![1](mainFrame);
   expect(f.view.state().revision).toBeGreaterThan(initial.revision!);
   expect(() => f.view.assertCurrent(initial, "desktop/click")).not.toThrow();
+});
+
+it("does not reuse a warm old URL while projecting a completed navigation", async () => {
+  const f = fixture();
+  let url = "http://fixture/";
+  const main = {};
+  f.page.url = () => url; f.page.mainFrame = () => main;
+  let emit!: (event: { data: string; sessionId: number }) => void;
+  f.context.newCDPSession = async () => ({ send: vi.fn(async () => {}), detach: vi.fn(), on: (name:string, listener: typeof emit) => {
+    if (name === "Page.screencastFrame") emit = listener;
+  } });
+  await f.view.frame(f.context);
+  emit({ data: "Zml4dHVyZTE=", sessionId: 1 });
+  await f.view.frame(f.context);
+  url = "http://fixture/next";
+  f.page.on.mock.calls.find(([name]: [string]) => name === "framenavigated")[1](main);
+  f.page.screenshot.mockResolvedValueOnce(Buffer.from("new page"));
+  const next = await f.view.frame(f.context);
+  expect(next.url).toBe(url);
+  expect(next.image).toBe(Buffer.from("new page").toString("base64"));
 });
 it("continuous manual keyboard entry retains the panel revision", async () => {
   const f=fixture();await f.observe();const old=await f.view.frame(f.context);

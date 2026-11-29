@@ -9,6 +9,7 @@ export function createView(getContext) {
   let geometryRevision = 0;
   let scrollRevision = 0;
   let changedAt = 0;
+  const versions = [{ at: 0, revision, geometryRevision, scrollRevision }];
   let observationEpoch = 0;
   let interruptionEpoch = 0;
   let navigationEpoch = 0;
@@ -46,11 +47,16 @@ const castEpochs = new WeakMap();
   const humanTools = new Set([...reads, 'browser_close', 'browser_navigate', 'browser_navigate_back', 'browser_tabs',
     'browser_press_key', 'browser_keyboard_type', 'browser_mouse_down', 'browser_mouse_up', 'browser_mouse_wheel', 'browser_file_upload', 'browser_handle_dialog', 'browser_wait_for', 'browser_resize',
     'browser_mouse_click_xy', 'browser_mouse_move_xy', 'browser_mouse_drag_xy']);
-  function geometryChanged() { revision++; geometryRevision++; changedAt = Date.now(); }
-  function scrolled() { scrollRevision = ++revision; changedAt = Date.now(); cursor = undefined; }
+  function markChange() {
+    changedAt = Date.now();
+    versions.push({ at: changedAt, revision, geometryRevision, scrollRevision });
+    if (versions.length > 96) versions.shift();
+  }
+  function geometryChanged() { revision++; geometryRevision++; markChange(); }
+  function scrolled() { scrollRevision = ++revision; markChange(); cursor = undefined; }
   function pageChanged(value) {
     if (value === active) geometryChanged();
-    else { revision++; changedAt = Date.now(); }
+    else { revision++; markChange(); }
   }
   function policy(params, owner = 'agent') {
     if (owner !== 'agent' || mode !== 'human') return;
@@ -161,10 +167,13 @@ const castEpochs = new WeakMap();
       const record = { session, width: size.width, height: size.height, paint: undefined };
       session.on('Page.screencastFrame', event => {
         if (!event || typeof event.data !== 'string') return;
-        // CDP can deliver a frame already in flight when a wheel, navigation
-        // or resize invalidates the coordinates. Preserve the paint's identity.
-        if (castEpochs.get(value) === epoch && (!event.metadata?.timestamp || event.metadata.timestamp * 1000 >= changedAt))
-          record.paint = { image: event.data, revision, url: value.url() };
+        // The timestamp belongs to Chromium's paint, which can be delivered
+        // after another wheel action arrives. Keep intermediate scroll pixels
+        // with their original revision so they cannot authorize coordinates.
+        const at = event.metadata?.timestamp ? event.metadata.timestamp * 1000 : Date.now();
+        const version = versions.findLast(entry => entry.at <= at);
+        if (castEpochs.get(value) === epoch && version && (!record.paint || at >= record.paint.at))
+          record.paint = { ...version, at, image: event.data, url: value.url() };
         void session.send('Page.screencastFrameAck', { sessionId: event.sessionId }).catch(() => {});
       });
       await session.send('Page.startScreencast', { format: 'jpeg', quality: 65,
@@ -218,7 +227,9 @@ const castEpochs = new WeakMap();
         // A manual wheel changes every screen coordinate. Invalidate old
         // panel frames as well as agent observations, without invalidating
         // each character of an otherwise continuous manual typing burst.
-        if (params.name === 'browser_mouse_wheel') scrolled();
+        // Legacy MCP wheel callers expect an immediately revalidated snapshot.
+        // Only the panel's desktop/wheel participates in the paint grace period.
+        if (params.name === 'browser_mouse_wheel') { geometryChanged(); cursor = undefined; }
       }
     }
     if (selected.get(client) !== current) {
@@ -278,7 +289,7 @@ const castEpochs = new WeakMap();
     watchPage(current);
     const viewport = current.viewportSize() || { width: 1280, height: 800 };
     const size = { width: Math.min(viewport.width, 1920), height: Math.min(viewport.height, 1200) };
-    const capturedRevision = revision, capturedUrl = current.url();
+    const capturedRevision = revision, capturedGeometry = geometryRevision, capturedScroll = scrollRevision, capturedUrl = current.url();
     const lastFrame = lastFrames.get(current);
     const retained = reason => ({ ...lastFrame, stale: true, staleReason: reason, busy, mode, blocked: blockState(current),
       cursor: lastFrame.cursor && Date.now() - lastFrame.cursor.at < 8000 ? lastFrame.cursor : null });
@@ -289,6 +300,10 @@ const castEpochs = new WeakMap();
     const matchingCast = warm && warm.width === size.width && warm.height === size.height;
     const paint = matchingCast ? warm.paint : undefined;
     const streaming = paint?.revision === capturedRevision && paint.url === capturedUrl ? paint : undefined;
+    const waiting = !streaming && matchingCast && lastFrame?.geometryRevision === capturedGeometry
+      && lastFrame.url === capturedUrl && Date.now() - changedAt < CAST_PAINT_GRACE_MS;
+    const intermediate = waiting && paint?.geometryRevision === capturedGeometry && paint.url === capturedUrl ? paint : undefined;
+    const source = streaming || intermediate;
     const verified = matchingCast && lastFrame?.revision === capturedRevision && lastFrame.url === capturedUrl
       && lastFrame.width === size.width && lastFrame.height === size.height ? lastFrame : undefined;
     if (!matchingCast) startCast(current, size);
@@ -299,19 +314,23 @@ const castEpochs = new WeakMap();
       let lost = false;
       try { const handle = context.browser?.(); if (handle) lost = handle.isConnected?.() === false; } catch { lost = true; }
       if (lost) throw new Error('Browser connection lost');
-      if (!streaming && matchingCast && lastFrame && Date.now() - changedAt < CAST_PAINT_GRACE_MS) return retained('paint');
+      if (waiting && lastFrame && !source && !verified) return retained('paint');
       // A screencast frame is the page's own pixels; only ask for a screenshot
       // when the stream has not delivered anything yet.
-      const image = streaming?.image || verified?.image
+      const image = source?.image || verified?.image
         || (await current.screenshot({ type: 'jpeg', quality: 65, timeout: 1000, scale: 'css', clip: { x: 0, y: 0, ...size } })).toString('base64');
       const tabs = await Promise.all(pages.map(async (value, index) => ({ index, id: pageId(value), url: value.url(), title: await titleOf(value), active: value === agentPage })));
       const id = pageId(current);
       // The projected title belongs to the observed page, not only to the agent page.
       const title = tabs.find(value => value.id === id)?.title ?? await titleOf(current);
-      if (capturedRevision !== revision || capturedUrl !== current.url() || active !== agentPage || current.isClosed()) throw Object.assign(new Error('Frame changed during capture'), { frameChanged: true });
+      if (capturedGeometry !== geometryRevision || (!source && capturedRevision !== revision) || capturedUrl !== current.url() || active !== agentPage || current.isClosed())
+        throw Object.assign(new Error('Frame changed during capture'), { frameChanged: true });
+      const paintedRevision = source?.revision ?? capturedRevision;
       return { browserOpen: true, mode, tabs, url: capturedUrl, title,
-        pageId: pageId(current), revision: capturedRevision, geometryRevision, scrollRevision,
+        pageId: pageId(current), revision: paintedRevision, geometryRevision: capturedGeometry,
+        scrollRevision: source?.scrollRevision ?? capturedScroll,
         width: size.width, height: size.height, image, busy,
+        ...(paintedRevision === revision ? {} : { stale: true, staleReason: 'paint' }),
         blocked: blockState(current),
         cursor: current === agentPage && cursor && Date.now() - cursor.at < 8000 ? cursor : null };
     })();
