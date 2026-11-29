@@ -520,7 +520,24 @@ mod tests {
         fs2::FileExt::lock_exclusive(&lock).unwrap();
         assert!(initialize(&p).is_err());
         drop(lock);
-        initialize(&p).unwrap();
+        // Another Enki process on this machine can hold the migration lock while
+        // the test runs (an update, for instance), so releasing our file is not
+        // proof that the migration is free. Wait briefly instead of assuming it.
+        let mut last = None;
+        let mut ok = false;
+        for _ in 0..20 {
+            match initialize(&p) {
+                Ok(_) => {
+                    ok = true;
+                    break;
+                }
+                Err(error) => {
+                    last = Some(error);
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
+            }
+        }
+        assert!(ok, "migration stayed busy: {last:?}");
         fs::remove_dir_all(p).unwrap();
     }
 }
