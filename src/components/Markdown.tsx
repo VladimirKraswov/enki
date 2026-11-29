@@ -1,10 +1,13 @@
-import {memo, useMemo, useState} from 'react';
+import {memo, useMemo, useRef, useState} from 'react';
 import ReactMarkdown, {type Components} from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {safeExternalUrl} from '../util/markdown';
 import {highlightCode} from '../chat/highlight';
 import {CopyButton} from './CopyButton';
 import {Icon} from './Icon';
+import {AttachmentViewer} from './AttachmentViewer';
+import {attachmentBlob, type AttachmentSource} from '../attachments/preview';
+import {useImageVisibility} from '../images/preview';
 
 export function CodeBlock({code,language=''}:{code:string;language?:string}) {
  const [editing,setEditing]=useState(false),[draft,setDraft]=useState('');
@@ -20,6 +23,30 @@ export function CodeBlock({code,language=''}:{code:string;language?:string}) {
     :<pre tabIndex={0}><code className="hljs" dangerouslySetInnerHTML={{__html:html}}/></pre>}
  </section>;
 }
+
+async function loadMarkdownImage(file: AttachmentSource): Promise<Blob> {
+ if (file.url?.startsWith("data:")) return attachmentBlob(file, false);
+ if (!file.url) throw Error("Изображение недоступно.");
+ const url = new URL(file.url, location.href);
+ if (url.origin !== location.origin) throw Error("Внешнее изображение недоступно.");
+ const response = await fetch(url, {signal: AbortSignal.timeout(10_000)});
+ if (!response.ok) throw Error("Изображение недоступно.");
+ return response.blob();
+}
+
+function MarkdownImage({src, alt}: {src?: string; alt: string}) {
+ const frame = useRef<HTMLSpanElement>(null), visible = useImageVisibility(frame);
+ const [failed, setFailed] = useState(false), [attempt, setAttempt] = useState(0), [open, setOpen] = useState(false);
+ const name = alt || "Изображение из ответа";
+ return <span ref={frame} className="markdown-image-frame">
+  {failed || !src ? <span role="status">Не удалось загрузить изображение {src && <button type="button" className="btn small" onClick={() => { setFailed(false); setAttempt(value => value + 1); }}>Повторить</button>}</span>
+    : visible && <button type="button" className="markdown-image-open" aria-label={`Открыть ${name}`} onClick={() => setOpen(true)}>
+      <img key={attempt} src={src} alt={alt} loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setFailed(true)}/>
+    </button>}
+  {open && <AttachmentViewer files={[{key:src!, name, mime:"image/png", url:src}]} initialKey={src} loadBlob={loadMarkdownImage} onClose={() => setOpen(false)}/>}
+ </span>;
+}
+
 const components:Components={
  pre({node,children}) {
   const code=node?.children[0];
@@ -35,8 +62,7 @@ const components:Components={
   const safe=safeExternalUrl(href??null);
   return safe?<a href={safe} onClick={e=>{e.preventDefault();void import('@tauri-apps/plugin-opener').then(x=>x.openUrl(safe)).catch(()=>window.open(safe,'_blank','noopener,noreferrer'));}}>{children}</a>:<span>{children}</span>;
  },
- // Markdown images remain bounded; late dimensions are handled by the viewport observer.
- img({src,alt}) {return <img src={src} alt={alt??''} loading="lazy" referrerPolicy="no-referrer"/>;},
+ img({src,alt}) {return <MarkdownImage key={src} src={src} alt={alt??''}/>;},
  // Tables scroll themselves: a squeezed table is worse than a horizontal scroll.
  table({children}) {return <div className="md-table-scroll"><table>{children}</table></div>;},
 };

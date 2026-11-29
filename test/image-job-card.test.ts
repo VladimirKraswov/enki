@@ -52,3 +52,15 @@ it('shows the service error instead of a fake success',async()=>{
  expect(node.textContent).toContain('ComfyUI вернул ошибку генерации');
  expect(Array.from(node.querySelectorAll('button')).some(b=>b.textContent==='Отменить')).toBe(false);
 });
+it('waits for an outstanding status request and stops all polling once images are shown',async()=>{
+ vi.useFakeTimers();
+ let release!:(value:unknown)=>void;
+ calls.invoke.mockImplementation(()=>new Promise(resolve=>{release=resolve}));
+ await render({hasImages:false});
+ await act(async()=>vi.advanceTimersByTimeAsync(6000));
+ expect(calls.invoke).toHaveBeenCalledTimes(1);
+ await act(async()=>release({id:ID,state:'running'}));
+ await render({hasImages:true});
+ await act(async()=>vi.advanceTimersByTimeAsync(6000));
+ expect(calls.invoke).toHaveBeenCalledTimes(1);
+});

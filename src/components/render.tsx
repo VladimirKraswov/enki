@@ -112,7 +112,7 @@ export const ToolPartView = memo(function ToolPartView({
         : dur ? <span className="tool-duration">{dur}</span> : undefined}
       defaultOpen={st.status === "error"}
     >
-      <ImageProgress state={st} tool={part.tool} />
+      {imageJobRefs([part]).length === 0 && <ImageProgress state={st} tool={part.tool} />}
       <ToolDetails state={st} />
     </Fold>
 

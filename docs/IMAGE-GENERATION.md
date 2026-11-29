@@ -90,6 +90,19 @@ block is absent, so the model is not pushed to invent one; it has to say that a 
 or session restart is required. The block is hidden from the visible transcript like the
 other app-owned policy blocks.
 
+## Просмотр в чате
+
+Превью резервирует место по размеру изображения, а без метаданных использует
+квадрат. Рядом с видимой областью Enki получает файлы по одному и уменьшает
+превью до 320 пикселей по длинной стороне. За пределами видимой области
+полноразмерный файл и элемент изображения не удерживаются. По нажатию
+открывается просмотрщик с оригиналом, масштабом и перетаскиванием. Escape
+закрывает просмотр и возвращает фокус на кнопку.
+
+У каждого задания одна карточка состояния. Она ждёт ответ сервиса до начала
+следующего опроса. При ошибке доступен повтор проверки или загрузки файлов.
+После появления результата в ответе карточка перестаёт опрашивать сервис.
+
 ## Shared runtime self-repair
 
 Shared tools (images, web search, project map, schedules) are part of the product, not a
