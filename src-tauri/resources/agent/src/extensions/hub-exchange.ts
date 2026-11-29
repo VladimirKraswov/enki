@@ -94,20 +94,18 @@ export function hubExchangeTool(broker: Broker, session: string) {
         case "overview":
           path = "remote/overview"; break;
         case "workshop": {
-          // "Закинь проблему в Мастерскую": find the workshop session on any of
-          // the owner's devices and dispatch the text into it. The receiving
-          // Runtime executes it through its own dispatcher; nothing here is a
-          // second agent loop.
           if (!input.text) throw new Error("Нужен текст для Мастерской.");
           path = "remote/overview";
-          const overview = await request(path) as { devices?: Array<{ id: string; name: string; overview?: { sessions?: Array<{ id: string; title?: string; model?: { providerID?: string; modelID?: string } }> } }> };
-          let target: { device: string; session: string; model?: { providerID?: string; modelID?: string } } | null = null;
-          for (const device of overview.devices ?? []) {
-            for (const session of device.overview?.sessions ?? []) {
-              if (/мастерск/i.test(session.title ?? "")) { target = { device: device.id, session: session.id, model: session.model }; break; }
+          const overview = (await request(path)) as any;
+          let localDevice = "";
+          try { localDevice = ((await request("workshop/status")) as any)?.device ?? ""; } catch { localDevice = ""; }
+          const candidates: Array<{ device: string; session: string; model: any }> = [];
+          for (const device of (overview?.devices ?? [])) {
+            for (const session of (device?.overview?.sessions ?? [])) {
+              if (/мастерск/i.test(String(session?.title ?? ""))) candidates.push({ device: device.id, session: session.id, model: session.model });
             }
-            if (target) break;
           }
+          const target = candidates.find(c => c.device === localDevice) ?? candidates[0] ?? null;
           if (!target) throw new Error("Сессия Мастерской не найдена на устройствах Hub. Откройте её, чтобы она появилась в overview.");
           const commandId = input.requestId ?? call;
           path = "remote/command";
