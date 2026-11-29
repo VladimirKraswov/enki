@@ -156,7 +156,7 @@ select {
 .browser-screen img { display: block; width: 100%; height: 100%; user-select: none; }
 .browser-pixels { aspect-ratio: 8/5; }
 .browser-pixels:empty, .browser-pixels img[hidden] { display: none; }
-.browser-screen.stale img { opacity: .6; }
+.browser-screen[data-pressed="true"] { outline: 2px solid var(--accent); }
 .browser-screen > p { padding: 28px; font-size: 13px; text-align: center; }
 @container browser (max-width: 440px) {
   .browser-address { flex-wrap: wrap; }

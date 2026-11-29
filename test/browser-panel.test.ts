@@ -9,7 +9,7 @@ vi.mock("@tauri-apps/api/event", () => ({ listen: async (_name: string, handler:
   fake.monitorEvent = handler; return () => { fake.monitorEvent = undefined; };
 } }));
 vi.mock("../src/native/platform", () => ({ isNative: () => fake.native }));
-vi.mock("../src/state/store", () => ({ useAppState: () => fake.state, store: {
+vi.mock("../src/state/store", () => ({ useAppState: () => fake.state, useAppSelector: (select: (state: any) => unknown) => select(fake.state), store: {
   get state() { return fake.state; }, engineIdFor: () => "opencode", currentHost: () => fake.host, setUi: fake.setUi, setBrowserSettings: fake.setBrowserSettings, setLayout: fake.setLayout,
 } }));
 import { BrowserPanel } from "../src/components/BrowserPanel";
@@ -262,6 +262,48 @@ it("blocks stale manual clicks immediately after wheel until a newer frame is de
     await act(async()=>img.dispatchEvent(new Event("load")));
     await act(async()=>pointerClick(screen,100,100));
     expect(fake.invoke.mock.calls.filter(c=>c[0]==="browser_input").map(c=>c[1].action)).toEqual(["wheel","click"]);
+  } finally { delete (document as {hidden?:boolean}).hidden; }
+});
+
+it("coalesces a wheel burst and accepts keyboard input while frame delivery is held", async () => {
+  visible();
+  try {
+    let hold = false;
+    const pending = new Promise(() => {});
+    const current = { ...frame, pageId: "p", revision: 1, geometryRevision: 1, scrollRevision: 0 };
+    fake.invoke.mockImplementation(async command => command === "browser_view" ? (hold ? pending : current) : undefined);
+    await mount();
+    const screen = document.querySelector<HTMLElement>('[role="application"]')!;
+    await act(async () => document.querySelector("img")!.dispatchEvent(new Event("load")));
+    hold = true;
+    await act(async () => {
+      for (let i = 0; i < 6; i++) screen.dispatchEvent(new WheelEvent("wheel", {deltaY:40,bubbles:true,cancelable:true}));
+      screen.dispatchEvent(new KeyboardEvent("keydown", {key:"a",bubbles:true,cancelable:true}));
+      await vi.advanceTimersByTimeAsync(80);
+    });
+    const actions = fake.invoke.mock.calls.filter(([name]) => name === "browser_input").map(([, value]) => value);
+    expect(actions.map(action => action.action)).toEqual(["wheel", "text"]);
+    expect(actions[0].args.dy).toBe(240);
+    expect(actions[1].args.text).toBe("a");
+    expect(screen.classList.contains("stale")).toBe(false);
+  } finally { delete (document as {hidden?:boolean}).hidden; }
+});
+
+it("drops the pending scroll when a restarted daemon reuses a page number", async () => {
+  visible();
+  try {
+    let current = { ...frame, pageId:"1", revision:9, instanceId:"old", geometryRevision:1, scrollRevision:8 };
+    fake.invoke.mockImplementation(async command => command === "browser_view" ? current : undefined);
+    await mount();
+    const screen = document.querySelector<HTMLElement>('[role="application"]')!;
+    await act(async () => document.querySelector("img")!.dispatchEvent(new Event("load")));
+    await act(async () => screen.dispatchEvent(new WheelEvent("wheel", {deltaY:40,bubbles:true,cancelable:true})));
+    expect(document.body.textContent).toContain("Обновляю после прокрутки");
+    current = { ...current, instanceId:"new", revision:1, scrollRevision:0 };
+    await act(async () => vi.advanceTimersByTimeAsync(400));
+    await act(async () => document.querySelector("img")!.dispatchEvent(new Event("load")));
+    expect(document.body.textContent).not.toContain("Обновляю после прокрутки");
+    expect(document.querySelector<HTMLButtonElement>('[aria-label="Новая вкладка браузера"]')!.disabled).toBe(false);
   } finally { delete (document as {hidden?:boolean}).hidden; }
 });
 

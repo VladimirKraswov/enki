@@ -4,6 +4,7 @@ export interface BrowserFrame {
   url?: string; title?: string; image?: string; width?: number; height?: number;
   pageId?: string; revision?: number;
   instanceId?: string;
+  geometryRevision?: number; scrollRevision?: number;
   scope?: { directory: string; engine: string; sessionID: string } | null;
   scopeKey?: string;
   cursor?: { x: number; y: number; owner: "agent" | "user"; action: string; at: number } | null;
@@ -33,6 +34,9 @@ export function parseFrame(value: unknown, validatedImage?: string): BrowserFram
   if (f.scopeKey !== undefined && (typeof f.scopeKey !== "string" || f.scopeKey.length > 10000)) throw new Error("Некорректная привязка браузера.");
   if (f.pageId !== undefined && (typeof f.pageId !== "string" || !Number.isSafeInteger(f.revision) || f.revision! < 0)) throw new Error("Некорректное состояние страницы.");
   if (f.instanceId !== undefined && (typeof f.instanceId !== "string" || f.instanceId.length > 128)) throw new Error("Некорректный экземпляр браузера.");
+  if ((f.geometryRevision !== undefined || f.scrollRevision !== undefined)
+    && ![f.geometryRevision, f.scrollRevision].every(value => Number.isSafeInteger(value) && value! >= 0))
+    throw new Error("Некорректная геометрия браузера.");
   if (f.cursor && (!Number.isFinite(f.cursor.x) || !Number.isFinite(f.cursor.y) || !["agent", "user"].includes(f.cursor.owner)))
     throw new Error("Некорректный курсор.");
   if (f.blocked != null && (typeof f.blocked !== "object" || !["dialog", "crash"].includes(f.blocked.kind)
@@ -47,8 +51,16 @@ export function olderBrowserFrame(next: BrowserFrame, previous?: BrowserFrame): 
 }
 
 export function browserChrome(frame: BrowserFrame) {
-  const { image, revision: _revision, ...chrome } = frame;
+  const { image, revision: _revision, geometryRevision: _geometry, scrollRevision: _scroll, ...chrome } = frame;
+  if (chrome.staleReason === "paint") { delete chrome.stale; delete chrome.staleReason; }
   return { ...chrome, hasImage: !!image };
+}
+
+export function browserInputTarget(frame?: BrowserFrame) {
+  if (!frame?.pageId) return undefined;
+  const { pageId, revision, url, width, height, instanceId, geometryRevision, scrollRevision } = frame;
+  return { pageId, revision, url, width, height, ...(instanceId !== undefined ? { instanceId } : {}),
+    ...(geometryRevision !== undefined ? { geometryRevision, scrollRevision } : {}) };
 }
 export function browserPoint(clientX: number, clientY: number, rect: { left: number; top: number; width: number; height: number }, frame: BrowserFrame) {
   if (!frame.width || !frame.height || rect.width <= 0 || rect.height <= 0) return null;
