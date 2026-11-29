@@ -23,6 +23,8 @@ export interface SessionChatState {
   messages: Record<string, Message>;
   partsByMessage: Record<string, string[]>;
   parts: Record<string, MessagePart>;
+  /** Changes to message metadata and ordering, independent of token deltas. */
+  messageRevision?: number;
   status: SessionStatus;
   lastError: string | null;
   /** Last successful/attempted context compaction. Its post-compaction size is
@@ -162,6 +164,7 @@ export function reduceEvent(root: ChatRootState, event: ServerEvent): boolean {
       if (isNew) slot.messageOrder.push(info.id);
       const prev = slot.messages[info.id];
       slot.messages[info.id] = prev ? { ...prev, ...info } : info;
+      slot.messageRevision = (slot.messageRevision ?? 0) + 1;
       // Stop/error banners belong to the run that produced them. A new user
       // request or a newer assistant step supersedes an older terminal state;
       // otherwise a stopped step stays on screen after the run has continued.
@@ -259,6 +262,7 @@ export function reduceEvent(root: ChatRootState, event: ServerEvent): boolean {
       if (slot?.messages[messageID]) {
         delete slot.messages[messageID];
         slot.messageOrder = slot.messageOrder.filter((m) => m !== messageID);
+        slot.messageRevision = (slot.messageRevision ?? 0) + 1;
         bumpPatches(slot, ...(slot.partsByMessage[messageID] ?? []).map((pid) => slot.parts[pid]));
         for (const pid of slot.partsByMessage[messageID] ?? [])
           delete slot.parts[pid];
@@ -453,6 +457,7 @@ export function prependHistory(
     for (const part of parts) upsertPart(slot, part);
   }
   if (fresh.length > 0) slot.messageOrder = [...fresh, ...slot.messageOrder];
+  if (messages.length > 0) slot.messageRevision = (slot.messageRevision ?? 0) + 1;
 }
 
 export function pendingForSession(

@@ -1,10 +1,15 @@
 // @vitest-environment jsdom
-import {act,createElement,useSyncExternalStore} from 'react';
+import {act,createElement,useMemo,useSyncExternalStore} from 'react';
 import {createRoot} from 'react-dom/client';
 import {afterEach,expect,it,vi} from 'vitest';
-const fixture=vi.hoisted(()=>({state:null as any,listeners:new Set<()=>void>()}));
+import {selectedSnapshot,shallowEqual} from '../src/state/notifications';
+const fixture=vi.hoisted(()=>({state:null as any,listeners:new Set<()=>void>(),userRenders:0}));
 vi.mock('../src/state/store',()=>({
  useAppState:()=>useSyncExternalStore(cb=>{fixture.listeners.add(cb);return()=>fixture.listeners.delete(cb);},()=>fixture.state),
+ useAppSelector:(select:(state:any)=>object)=>{
+  const snapshot=useMemo(()=>selectedSnapshot(()=>fixture.state,select,shallowEqual),[select]);
+  return useSyncExternalStore(cb=>{fixture.listeners.add(cb);return()=>fixture.listeners.delete(cb);},snapshot);
+ },
  // Mirrors the actual store port ChatView uses (single runtime: engine tag 'pi';
  // isLegacySession decides whether live stream status applies).
  store:{get state(){return fixture.state;},pendingInteraction:()=>fixture.state?.pending??({permissions:[],questions:[]}),setConversationAtBottom:()=>{},engineIdFor:()=> 'pi',handoffOrigin:()=>null,isPiSession:()=>true,notSent:new Map(),dismissNotSent:()=>{},returnNotSent:async()=>{},
@@ -13,7 +18,7 @@ vi.mock('../src/state/store',()=>({
 }));
 vi.mock('../src/components/WorkspacePicker',()=>({WorkspacePicker:()=>null}));
 vi.mock('../src/components/render',()=>({
- UserMessageView:({message}:any)=>createElement('span',{'data-scroll-anchor':message.id},message.id),
+ UserMessageView:({message}:any)=>{fixture.userRenders++;return createElement('span',{'data-scroll-anchor':message.id},message.id);},
  AssistantTurnView:({messages,active}:any)=>createElement('span',{'data-active':active},messages.map((m:any)=>m.id).join(' ')),
  PermissionCard:()=>null,QuestionCard:()=>null,
 }));
@@ -25,6 +30,17 @@ function append(slot:SessionChatState,id:string){slot.messageOrder.push(id);slot
 function chat(prefix:string,n:number):SessionChatState{const slot={...emptySessionChat(),status:{type:'busy'} as const};for(let i=0;i<n;i++)append(slot,prefix+i);return slot;}
 let cleanup=()=>{};
 afterEach(()=>{cleanup();vi.unstubAllGlobals();document.body.innerHTML='';fixture.listeners.clear();});
+it('does not render visible rows for an unrelated chat delta',()=>{
+ vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);vi.stubGlobal('ResizeObserver',class{observe(){}disconnect(){}});
+ const visible=chat('visible',60),other=chat('other',4);
+ fixture.state={prefs:{endpoint:'test'},directory:'fixture',activeSessionId:'a',chat:{sessions:{a:visible,b:other}},ui:{},connection:{streamState:'open'},historyCursors:{},olderExhausted:{}};
+ const el=document.createElement('div');document.body.append(el);const root=createRoot(el);cleanup=()=>act(()=>root.unmount());
+ act(()=>root.render(createElement(ChatView)));
+ const before=fixture.userRenders;
+ act(()=>{append(other,'new');fixture.state={...fixture.state};for(const cb of fixture.listeners)cb();});
+ expect(fixture.userRenders).toBe(before);
+ expect(el.querySelectorAll('.history-message')).toHaveLength(60);
+});
 it('replaces the working spinner with an attention status while a user answer is pending',()=>{
  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);vi.stubGlobal('ResizeObserver',class{observe(){}disconnect(){}});
  fixture.state={prefs:{endpoint:'test'},directory:'fixture',activeSessionId:'a',chat:{sessions:{a:chat('a',3)}},ui:{},connection:{streamState:'open'},historyCursors:{},olderExhausted:{},pending:{permissions:[],questions:[{id:'q'}]}};

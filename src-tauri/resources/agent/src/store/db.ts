@@ -163,6 +163,10 @@ export class Database {
     this.db = new DatabaseSync(file);
     this.db.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;");
     this.migrate();
+    // The recent list reads the newest active roots across all directories.
+    // This additive index also applies on reopen of an existing schema-3 DB.
+    this.db.exec(`CREATE INDEX IF NOT EXISTS sessions_recent_active ON sessions(updated DESC)
+      WHERE deleted IS NULL AND parent_id IS NULL AND archived IS NULL`);
   }
 
   private migrate(): void {
