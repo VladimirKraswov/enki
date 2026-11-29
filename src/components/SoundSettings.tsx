@@ -4,11 +4,6 @@ import { store, useAppState } from "../state/store";
 import { BUNDLED_SOUNDS, SOUND_EVENTS, resolveEventSound, playSoundSource, type SoundEvent } from "../native/sound";
 import { Icon } from "./Icon";
 
-function assignmentFor(sounds: Partial<Record<string, string>> | undefined, event: SoundEvent): string {
-  const value = sounds?.[event];
-  return value ?? event; // default: the bundled sound with the same id
-}
-
 export function SoundSettings() {
   const s = useAppState();
   const [busy, setBusy] = useState<string | null>(null);
@@ -36,12 +31,12 @@ export function SoundSettings() {
   return <section className="sound-settings" aria-label="Звуки уведомлений">
     <p className="settings-note">Назначьте звук каждому событию или загрузите свой файл (wav/mp3/ogg).</p>
     {SOUND_EVENTS.map(({ id, label }) => {
-      const value = assignmentFor(s.prefs.sounds, id);
+      const value = s.prefs.sounds?.[id] ?? id;
       const isCustom = value.startsWith("custom:");
       return <div className="sound-row" key={id}>
         <div className="setting-label"><b>{label}</b><small>{isCustom ? value.slice("custom:".length) : BUNDLED_SOUNDS.find(b => b.id === value)?.label}</small></div>
         <div className="sound-controls">
-          <select aria-label={`Звук: ${label}`} value={isCustom ? "custom" : value} onChange={e => { if (e.target.value !== "custom") store.setEventSound(id, e.target.value || ""); }} disabled={!!busy}>
+          <select aria-label={`Звук: ${label}`} value={isCustom ? "custom" : value} onChange={e => { if (e.target.value !== "custom") store.setEventSound(id, e.target.value); }} disabled={!!busy}>
             {BUNDLED_SOUNDS.map(b => <option key={b.id} value={b.id}>{b.label}</option>)}
             {isCustom && <option value="custom">Свой файл…</option>}
             <option value="">Без звука</option>

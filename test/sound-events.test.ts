@@ -1,6 +1,6 @@
 // Sound assignments are per event and default to the bundled sound with the same id.
 import { expect, it } from "vitest";
-import { BUNDLED_SOUNDS, SOUND_EVENTS } from "../src/native/sound";
+import { BUNDLED_SOUNDS, SOUND_EVENTS, resolveEventSound } from "../src/native/sound";
 
 it("has a sound for every notification event", () => {
   const events = SOUND_EVENTS.map(e => e.id).sort();
@@ -9,5 +9,7 @@ it("has a sound for every notification event", () => {
 });
 
 it("resolves the default assignment from the event id", () => {
-  expect(BUNDLED_SOUNDS.find(s => s.id === "complete")?.url).toBe("/sounds/complete.wav");
+  expect(resolveEventSound({}, "complete")).toBe("/sounds/complete.wav");
+  expect(resolveEventSound({ complete: "attention" }, "complete")).toBe("/sounds/attention.wav");
+  expect(resolveEventSound({ complete: "" }, "complete")).toBeNull();
 });

@@ -107,6 +107,29 @@ it("tracks each background extension dialog using the runtime's nested request a
   expect(store.sessionNeedsAnswer("ses_a")).toBe(false);
 });
 
+it("routes completion and attention to their assigned sounds and does not substitute completion for an error", async () => {
+  await store.setDirectory("/work/a");
+  await store.setDirectory("/work/b");
+  const play = vi.spyOn(store, "playEventSound");
+  status("ses_a", "/work/a", "busy");
+  status("ses_a", "/work/a", "idle");
+  local.emitGlobal({ type: "question.asked", properties: { id: "q", sessionID: "ses_a" } }, "/work/a");
+  status("ses_a", "/work/a", "busy");
+  const error = { type: "session.error", properties: { sessionID: "ses_a", error: { message: "provider error" } } };
+  local.emitGlobal(error, "/work/a");
+  local.emitGlobal(error, "/work/a");
+  local.emitGlobal({ type: "session.idle", properties: { sessionID: "ses_a" } }, "/work/a");
+  expect(play.mock.calls.map(([event]) => event)).toEqual(["complete", "attention", "error"]);
+});
+
+it("retains an explicit mute after preferences are saved and loaded", async () => {
+  store.setEventSound("complete", "");
+  expect(store.state.prefs.sounds.complete).toBe("");
+  const { flushPrefs, loadPrefs } = await import("../src/state/prefs");
+  expect(flushPrefs()).toBe(true);
+  expect(loadPrefs().sounds.complete).toBe("");
+});
+
 it("clears unread when a project row restores an already visible completed session", async () => {
   await store.setDirectory("/work/a");
   await store.selectSession("ses_a");

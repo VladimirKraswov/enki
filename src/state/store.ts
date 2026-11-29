@@ -928,6 +928,7 @@ class Store {
     const gen = ++this.connectionGeneration;
     this.patchUi({ handoffSource: null, agentDialog: null });
     this.agentDialogs.clear();
+    this.errorSoundAt.clear();
     this.mutate({ projectSessionLists: {}, recentSessionList: emptyRecentList() });
     this.directoryGeneration++;
     this.streamAbort?.abort();
@@ -3236,10 +3237,8 @@ class Store {
   }
 
   /** Assign a sound (or none) to a notification event. */
-  setEventSound(event: string, sound: string): void {
-    const next = { ...(this.state.prefs.sounds ?? {}) };
-    if (sound) next[event] = sound; else delete next[event];
-    this.mutate(s => ({ prefs: { ...s.prefs, sounds: next } }));
+  setEventSound(event: SoundEvent, sound: string): void {
+    this.mutate(s => ({ prefs: { ...s.prefs, sounds: { ...s.prefs.sounds, [event]: sound } } }));
     this.persistPrefs();
   }
 
@@ -3817,7 +3816,9 @@ class Store {
     // Queue, dialog, schedule, notice and broker events never reach the chat reducer.
     if (routeRuntimeEvent(event, this.runtimeSync, this.agentDialogs)) return;
     this.indexSidebarEvent(event);
-    if ((event.type === "session.status" || event.type === "session.idle" || event.type === "session.error") &&
+    if (event.type === "session.error" && typeof event.properties?.sessionID === "string")
+      this.observeSessionError(event.properties.sessionID, this.state.directory ?? undefined);
+    if ((event.type === "session.status" || event.type === "session.idle") &&
         typeof event.properties?.sessionID === "string") {
       this.observeSessionStatus(
         event.properties.sessionID,
@@ -3977,6 +3978,7 @@ class Store {
    * A redelivered idle carries the same stamp, so it never announces twice —
    * even minutes later, after the person already read the result. */
   private announcedCompletion = new Map<string, { at: number; updated: number }>();
+  private errorSoundAt = new Map<string, number>();
 
   /** True while an interaction waits for this session's answer. */
   sessionNeedsAnswer(id: string): boolean {
@@ -3995,9 +3997,7 @@ class Store {
     this.mutate(() => ({}));
   }
 
-  /** Mark a chat that needs the person: unread dot plus one chime per event. */
-  private announceAttention(id: string, directory?: string): void {
-    if (!this.visibleActivity(id) || this.isViewing(id)) return;
+  private markActivityUnread(id: string, directory?: string): void {
     let unread = { ...this.state.prefs.unreadSessions, [id]: {
       time: Date.now(), directory: this.activityDirectories.get(id) ?? directory,
     } };
@@ -4005,10 +4005,16 @@ class Store {
       .sort((a, b) => a[1].time - b[1].time).slice(-500));
     this.mutate(s => ({ prefs: { ...s.prefs, unreadSessions: unread } }));
     this.persistPrefs();
-    this.playEventSound("complete");
   }
 
-  private finishActivity(id: string, _status: SessionStatus, directory?: string): void {
+  /** Mark a chat that needs the person: unread dot plus one chime per event. */
+  private announceAttention(id: string, directory?: string): void {
+    if (!this.visibleActivity(id) || this.isViewing(id)) return;
+    this.markActivityUnread(id, directory);
+    this.playEventSound("attention");
+  }
+
+  private finishActivity(id: string, directory?: string): void {
     if (!this.visibleActivity(id) || this.isViewing(id)) return;
     // Identity comparison of freshly built status objects never matched, so every
     // redelivered idle re-announced the same completion. The marker is keyed to
@@ -4018,14 +4024,16 @@ class Store {
     const previous = this.announcedCompletion.get(id);
     if (previous && now - previous.at < 2_000) return;
     this.announcedCompletion.set(id, { at: now, updated: Math.max(stamped, previous?.updated ?? 0) });
-    let unread = { ...this.state.prefs.unreadSessions, [id]: {
-      time: Date.now(), directory: this.activityDirectories.get(id) ?? directory,
-    } };
-    if (Object.keys(unread).length > 500) unread = Object.fromEntries(Object.entries(unread)
-      .sort((a, b) => a[1].time - b[1].time).slice(-500));
-    this.mutate(s => ({ prefs: { ...s.prefs, unreadSessions: unread } }));
-    this.persistPrefs();
-    this.playEventSound("attention");
+    this.markActivityUnread(id, directory);
+    if (!this.errorSoundAt.has(id)) this.playEventSound("complete");
+  }
+
+  private observeSessionError(id: string, directory?: string): void {
+    const now = Date.now(), previous = this.errorSoundAt.get(id);
+    if (previous !== undefined && now - previous < 5_000) return;
+    this.errorSoundAt.set(id, now);
+    this.observeSessionStatus(id, { type: "idle" }, directory, true);
+    this.playEventSound("error");
   }
 
   private observeSessionStatus(id: string, status: SessionStatus, directory?: string, completed = false): void {
@@ -4058,6 +4066,7 @@ class Store {
     if (running) {
       // A new turn resets the marker: its completion must notify again.
       this.announcedCompletion.delete(id);
+      if (!wasRunning) this.errorSoundAt.delete(id);
       this.clearUnread(id);
     }
     if (running || status.type === "waiting") this.ensureActivitySweep();
@@ -4066,12 +4075,12 @@ class Store {
       ?? this.state.prefs.projectlessSessions?.find(x => x.id === id);
     if (known) {
       this.rememberActivitySession(known);
-      if (finished) this.finishActivity(id, status, directory);
+      if (finished) this.finishActivity(id, directory);
     } else {
       const backend = this.backend, generation = this.connectionGeneration;
       void this.resolveActivitySession(id, directory).then(session => {
         if (session && finished && backend === this.backend && generation === this.connectionGeneration)
-          this.finishActivity(id, status, directory);
+          this.finishActivity(id, directory);
       });
     }
     if (finished && this.hubCatalogPending) queueMicrotask(() => void this.ensureHubModels().catch(() => {}));
@@ -4123,12 +4132,7 @@ class Store {
           return;
         }
         if (payload.type === "session.error") {
-          this.observeSessionStatus(id, { type: "idle" }, directory, false);
-          const lastError = this.announcedCompletion.get(id);
-          if (!lastError || Date.now() - lastError.at > 5_000) {
-            this.announcedCompletion.set(id, { at: Date.now(), updated: lastError?.updated ?? 0 });
-            this.playEventSound("error");
-          }
+          this.observeSessionError(id, directory);
           return;
         }
         if (payload.type === "session.status" || payload.type === "session.idle") {
@@ -4161,6 +4165,7 @@ class Store {
     this.activityDirectories.delete(id);
     this.activitySessions.delete(id);
     this.statusObservedAt.delete(id);
+    this.errorSoundAt.delete(id);
     this.activityRevisions.set(id, (this.activityRevisions.get(id) ?? 0) + 1);
     const unreadSessions = { ...this.state.prefs.unreadSessions };
     delete unreadSessions[id];

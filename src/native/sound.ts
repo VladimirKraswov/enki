@@ -22,8 +22,7 @@ let audio: HTMLAudioElement | null = null;
 
 /** Map a sound assignment ("bundled-id" or "custom:<path>") to a playable source. */
 export function resolveEventSound(sounds: Partial<Record<string, string>> | undefined, event: SoundEvent): string | null {
-  const assignment = sounds?.[event];
-  if (!assignment) return BUNDLED_SOUNDS.find(s => s.id === event)?.url ?? null;
+  const assignment = sounds?.[event] ?? event;
   if (assignment.startsWith("custom:")) return assignment.slice("custom:".length);
   const bundled = BUNDLED_SOUNDS.find(s => s.id === assignment);
   return bundled ? bundled.url : null;
@@ -44,7 +43,3 @@ export async function playSoundSource(src: string | null): Promise<void> {
   } catch { /* Sounds are decorative; never break a turn because of one. */ }
 }
 
-/** Play a source that is already resolved (bundled URL or custom path). */
-export async function playEventSoundFrom(src: string | null): Promise<void> {
-  return playSoundSource(src);
-}
