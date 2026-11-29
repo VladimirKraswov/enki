@@ -44,21 +44,46 @@ function isServerStatus(value: unknown): value is RuntimeServerStatus {
 /** Blocking extension dialogs in arrival order; the first one is shown. */
 export class AgentDialogs {
   private list: DialogRequestDTO[] = [];
+  private snapshots = new Set<Map<string, DialogRequestDTO | null>>();
 
   current(): DialogRequestDTO | null { return this.list[0] ?? null; }
   all(): readonly DialogRequestDTO[] { return this.list; }
 
   add(dialog: DialogRequestDTO): void {
+    for (const changes of this.snapshots) changes.set(dialog.id, dialog);
     if (!this.list.some(d => d.id === dialog.id)) this.list.push(dialog);
   }
   remove(id: string): boolean {
+    for (const changes of this.snapshots) changes.set(id, null);
     const before = this.list.length;
     this.list = this.list.filter(d => d.id !== id);
     return this.list.length !== before;
   }
   /** Authoritative list for `scope` (a directory snapshot); others are kept. */
   replace(dialogs: DialogRequestDTO[], scope: (dialog: DialogRequestDTO) => boolean): void {
-    this.list = [...this.list.filter(d => !scope(d)), ...dialogs];
+    const next = new Map(dialogs.filter(scope).map(dialog => [dialog.id, dialog]));
+    const retained = this.list.flatMap(dialog => {
+      if (!scope(dialog)) return [dialog];
+      const current = next.get(dialog.id);
+      next.delete(dialog.id);
+      return current ? [current] : [];
+    });
+    this.list = [...retained, ...next.values()];
+  }
+  trackSnapshot() {
+    const changes = new Map<string, DialogRequestDTO | null>();
+    this.snapshots.add(changes);
+    return {
+      merge: (dialogs: DialogRequestDTO[]) => {
+        const current = new Map(dialogs.map(dialog => [dialog.id, dialog]));
+        for (const [id, dialog] of changes) {
+          if (dialog) current.set(id, dialog);
+          else current.delete(id);
+        }
+        return [...current.values()];
+      },
+      release: () => { this.snapshots.delete(changes); },
+    };
   }
   clear(): void { this.list = []; }
 }

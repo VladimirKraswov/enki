@@ -380,6 +380,28 @@ it("two extension dialogs are shown in order, never overwritten or answered toge
   expect(store.state.ui.agentDialog ?? null).toBeNull();
 });
 
+it("reconciles a delayed dialog snapshot with newer events and an acknowledged answer", async () => {
+  const first = dialog("already-present"), expired = dialog("expired"), answered = dialog("answered");
+  const emit = (value: ReturnType<typeof dialog>) => fx.emit({ type: "dialog.asked", properties: { dialog: value } } as never, "/test/A");
+  await flush();
+  emit(answered);
+  let release!: (value: unknown) => void;
+  fx.on("GET", "/snapshot", () => new Promise(resolve => { release = resolve; }));
+  fx.on("POST", "/dialogs/:id/reply", () => undefined);
+  const restoring = store.restorePiRuntime("/test/A");
+  await vi.waitFor(() => expect(release).toBeTypeOf("function"));
+  await store.answerAgentDialog({ confirmed: true }, answered.id);
+  fx.emit({ type: "dialog.expired", properties: { sessionID: "ses_a", requestID: expired.id } } as never, "/test/A");
+  emit(dialog("arrived-during-snapshot"));
+  release({ ...fixture.emptySnapshot(), dialogs: [first, expired, answered] });
+  await restoring;
+  expect(store.state.ui.agentDialog?.id).toBe("arrived-during-snapshot");
+  await store.answerAgentDialog({ confirmed: true }, "arrived-during-snapshot");
+  expect(store.state.ui.agentDialog?.id).toBe(first.id);
+  await store.answerAgentDialog({ confirmed: true }, first.id);
+  expect(store.state.ui.agentDialog ?? null).toBeNull();
+});
+
 it("acknowledges dictation text and its receipt atomically and never appends it twice", () => {
   store.state.prefs.drafts = { voice: "Existing" };
   const workspace = store.state.prefs.workspaceKey;

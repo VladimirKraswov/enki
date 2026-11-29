@@ -622,11 +622,12 @@ class Store {
     const version = directory !== null && directory === this.state.directory ? ++this.interactionSnapshotVersion : null;
     const journal = version === null ? null : new HistoryJournal();
     if (journal) this.historyJournals.add(journal);
+    const dialogSnapshot = this.agentDialogs.trackSnapshot();
     try {
       const snapshot = await runtime.client.snapshot(directory);
       if (runtime !== this.runtime || generation !== this.connectionGeneration) return;
       const owns = (id: string) => directory !== null && Object.values(this.state.queues[id]?.items ?? []).some(item => item.directory === directory);
-      applySnapshot(snapshot, directory, owns, this.runtimeSync, this.agentDialogs);
+      applySnapshot({ ...snapshot, dialogs: dialogSnapshot.merge(snapshot.dialogs) }, directory, owns, this.runtimeSync, this.agentDialogs);
       // Both interaction kinds are authoritative. A completed answer and newer
       // stream events must never be revived by an earlier in-flight snapshot.
       if (version !== null && version === this.interactionSnapshotVersion && dirGeneration === this.directoryGeneration
@@ -637,7 +638,10 @@ class Store {
         for (const event of journal.events) if (event.type.startsWith("permission.") || event.type.startsWith("question.")) reduceEvent(chat, { ...event, id: undefined });
         this.mutate({ chat });
       }
-    } finally { if (journal) this.historyJournals.delete(journal); }
+    } finally {
+      dialogSnapshot.release();
+      if (journal) this.historyJournals.delete(journal);
+    }
   }
 
   /** Fallback refresh used only while the runtime-wide stream is not open. */
