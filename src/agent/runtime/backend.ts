@@ -21,6 +21,7 @@ import {
   type PromptRequest,
   type ProviderResponse,
   type QuestionRequest,
+  type RecentSessionCursor,
   type Session,
   type SessionStatus,
 } from "../../api/types";
@@ -104,7 +105,7 @@ export class RuntimeBackend implements AgentBackend {
     if (!directory) return [];
     return (await this.client.listSessions(directory, opts)).map(sessionOf);
   }
-  async recentSessions(archived = false, cursor?: number, filter: { search?: string; directory?: string } = {}) {
+  async recentSessions(archived = false, cursor?: RecentSessionCursor, filter: { search?: string; directory?: string } = {}) {
     const page = await this.client.recentSessions({ archived, cursor, limit: 20, ...filter });
     return { sessions: page.sessions.map(sessionOf), cursor: page.cursor };
   }

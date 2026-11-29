@@ -136,19 +136,23 @@ export class SessionCatalog {
     return this.db.all("SELECT * FROM sessions WHERE directory=? AND deleted IS NULL ORDER BY updated DESC LIMIT ?", directory, Math.max(1, Math.min(limit, 2000))).map(recordOf);
   }
 
-  /** Cross-directory listing, newest first, with an opaque numeric cursor. */
-  recent(options: { archived: boolean; cursor?: number; limit?: number; search?: string; directory?: string }): { records: SessionRecord[]; cursor: number | null } {
+  /** Cross-directory listing with an exact continuation and a legacy time cursor. */
+  recent(options: { archived: boolean; cursor?: number | { updated: number; id: string }; limit?: number; search?: string; directory?: string }):
+    { records: SessionRecord[]; cursor: number | null; nextCursor?: string } {
     const limit = Math.max(1, Math.min(options.limit ?? 20, 200));
     const params: Array<string | number> = [];
     let sql = "SELECT * FROM sessions WHERE deleted IS NULL AND parent_id IS NULL AND " + (options.archived ? "archived IS NOT NULL" : "archived IS NULL");
-    if (options.cursor !== undefined) { sql += " AND updated < ?"; params.push(options.cursor); }
+    if (typeof options.cursor === "number") { sql += " AND updated < ?"; params.push(options.cursor); }
+    else if (options.cursor) { sql += " AND (updated, id) < (?, ?)"; params.push(options.cursor.updated, options.cursor.id); }
     if (options.directory) { sql += " AND directory = ?"; params.push(options.directory); }
     if (options.search?.trim()) { sql += " AND title LIKE ? ESCAPE '\\'"; params.push(`%${options.search.trim().replace(/[\\%_]/g, (c) => `\\${c}`)}%`); }
-    sql += " ORDER BY updated DESC LIMIT ?";
+    sql += " ORDER BY updated DESC, id DESC LIMIT ?";
     params.push(limit + 1);
     const rows = this.db.all(sql, ...params).map(recordOf);
     const page = rows.slice(0, limit);
-    return { records: page, cursor: rows.length > limit ? page[page.length - 1].updated : null };
+    if (rows.length <= limit) return { records: page, cursor: null };
+    const last = page[page.length - 1];
+    return { records: page, cursor: last.updated, nextCursor: `${last.updated}:${last.id}` };
   }
 
   all(): SessionRecord[] {

@@ -22,6 +22,7 @@ import type {
   Project,
   ProviderResponse,
   QuestionRequest,
+  RecentSessionCursor,
   ServerEvent,
   Session,
   SessionStatus,
@@ -127,9 +128,9 @@ export interface AgentBackend {
   ): Promise<Session[]>;
   recentSessions(
     archived?: boolean,
-    cursor?: number,
+    cursor?: RecentSessionCursor,
     filter?: { search?: string; directory?: string },
-  ): Promise<{ sessions: Session[]; cursor: number | null }>;
+  ): Promise<{ sessions: Session[]; cursor: RecentSessionCursor | null }>;
   getSession(
     sessionID: string,
     directory: string | null,

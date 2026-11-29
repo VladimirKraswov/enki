@@ -48,6 +48,12 @@ export interface SessionDTO {
   time: { created: number; updated: number; archived?: number | null };
 }
 
+export interface RecentSessionsDTO {
+  sessions: SessionDTO[];
+  cursor: number | null;
+  nextCursor?: string;
+}
+
 export type { InferenceProgress } from './inference-progress.ts';
 export type SessionStatusDTO =
   | { type: "idle" }

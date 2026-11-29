@@ -1,4 +1,4 @@
-import type { Session } from "../api/types";
+import type { RecentSessionCursor, Session } from "../api/types";
 import type { ConnectionState } from "./types";
 
 /** Background work needs the runtime-wide stream. The selected folder can
@@ -35,7 +35,7 @@ export interface SidebarList {
 }
 export interface RecentList extends SidebarList {
   archived: boolean;
-  cursor: number | null;
+  cursor: RecentSessionCursor | null;
 }
 export const emptySidebarList = (): SidebarList => ({
   sessions: [], loading: false, loaded: false, error: null, limit: 50, hasMore: false,

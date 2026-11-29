@@ -1,4 +1,4 @@
-import type { Session } from "../api/types";
+import type { RecentSessionCursor, Session } from "../api/types";
 import type { RuntimeBackend } from "../agent/runtime/backend";
 import { store } from "../state/store";
 import type { UsageSource } from "./metrics";
@@ -7,8 +7,8 @@ import type { UsageSource } from "./metrics";
 async function runtimeSessions(backend: RuntimeBackend, signal: AbortSignal): Promise<Session[]> {
   const sessions = new Map<string, Session>();
   for (const archived of [false, true]) {
-    let cursor: number | undefined;
-    const cursors = new Set<number>();
+    let cursor: RecentSessionCursor | undefined;
+    const cursors = new Set<RecentSessionCursor>();
     do {
       signal.throwIfAborted();
       const page = await backend.recentSessions(archived, cursor);

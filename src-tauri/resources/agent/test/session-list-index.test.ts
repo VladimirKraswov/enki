@@ -23,8 +23,10 @@ it("indexes recent active roots on reopening an existing database without changi
     expect(first.records.map(row => row.id)).toEqual(["new"]);
     expect(catalog.recent({archived:false, limit:1, cursor:first.cursor!}).records.map(row => row.id)).toEqual(["old"]);
     expect(catalog.recent({archived:true}).records.map(row => row.id)).toEqual(["archived"]);
-    const plan = after.all("EXPLAIN QUERY PLAN SELECT * FROM sessions WHERE deleted IS NULL AND parent_id IS NULL AND archived IS NULL ORDER BY updated DESC LIMIT 21");
+    const plan = after.all(`EXPLAIN QUERY PLAN SELECT * FROM sessions WHERE deleted IS NULL AND parent_id IS NULL AND archived IS NULL
+      AND (updated, id) < (?, ?) ORDER BY updated DESC, id DESC LIMIT 21`, 10, "new");
     expect(plan.map(row => row.detail).join(" ")).toContain("sessions_recent_active");
+    expect(plan.map(row => row.detail).join(" ")).not.toContain("TEMP B-TREE");
     expect(after.get("SELECT count(*) AS n FROM sessions")?.n).toBe(5);
   } finally { after.close(); }
 });

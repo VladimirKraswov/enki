@@ -165,7 +165,7 @@ export class Database {
     this.migrate();
     // The recent list reads the newest active roots across all directories.
     // This additive index also applies on reopen of an existing schema-3 DB.
-    this.db.exec(`CREATE INDEX IF NOT EXISTS sessions_recent_active ON sessions(updated DESC)
+    this.db.exec(`CREATE INDEX IF NOT EXISTS sessions_recent_active ON sessions(updated DESC, id DESC)
       WHERE deleted IS NULL AND parent_id IS NULL AND archived IS NULL`);
   }
 

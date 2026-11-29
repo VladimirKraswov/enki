@@ -30,6 +30,8 @@ export interface PermissionRule {
   action: "allow" | "ask" | "deny";
 }
 
+export type RecentSessionCursor = string | number;
+
 export interface Session {
   permission?: PermissionRule[];
   id: string;

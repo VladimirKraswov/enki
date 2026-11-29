@@ -23,7 +23,7 @@ import { fileContent, listFiles } from "../platform/files.ts";
 import { validDirectory } from "../platform/paths.ts";
 import {
   API_PREFIX, CONTRACT_VERSION, EVENT_FRAME_CHARACTERS, SCHEMA_VERSION, SDK_VERSION, isId, isModelRef, isPromptPart, isReadOnlyOrigin, validateCommand,
-  type CapabilitiesDTO, type EventEnvelope, type HealthDTO, type ModelRef, type PermissionRule, type PromptPart, type SessionDTO,
+  type CapabilitiesDTO, type EventEnvelope, type HealthDTO, type ModelRef, type PermissionRule, type PromptPart, type RecentSessionsDTO, type SessionDTO,
 } from "../protocol.ts";
 import { refreshCatalog, refreshCredentialSnapshot, trustStore } from "../sdk/adapter.ts";
 import { MAX_MINUTES, type SchedulePatch } from "../schedule/scheduler.ts";
@@ -146,13 +146,20 @@ export function buildRoutes(runtime: Runtime, relay: ClientRelayBroker | null): 
     if (validDirectory(directory)) await runtime.registry.adopt(directory).catch(() => 0);
     return runtime.catalog.list(directory, int(request.query, "limit") ?? 200).map(sessionDTO);
   }, { mutation: true });
-  r("GET", "/sessions/recent", (request) => {
+  r("GET", "/sessions/recent", (request): RecentSessionsDTO => {
+    const compound = /^(-?\d+):(.+)$/.exec(str(request.query, "cursor") ?? "");
+    let cursor: Parameters<typeof runtime.catalog.recent>[0]["cursor"];
+    if (compound) {
+      const updated = Number(compound[1]), id = compound[2];
+      if (!Number.isSafeInteger(updated) || !isId(id)) throw new HttpError(400, "Некорректный параметр cursor.");
+      cursor = { updated, id };
+    } else cursor = int(request.query, "cursor");
     const page = runtime.catalog.recent({
-      archived: request.query.get("archived") === "true", cursor: int(request.query, "cursor"), limit: int(request.query, "limit"),
+      archived: request.query.get("archived") === "true", cursor, limit: int(request.query, "limit"),
       search: str(request.query, "search"), directory: str(request.query, "directory"),
     });
     if (page.cursor !== null) request.response.setHeader("X-Next-Cursor", String(page.cursor));
-    return { sessions: page.records.map(sessionDTO), cursor: page.cursor };
+    return { sessions: page.records.map(sessionDTO), cursor: page.cursor, nextCursor: page.nextCursor };
   });
   r("GET", "/sessions/status", (request) => runtime.statuses(str(request.query, "directory") ?? null));
   r("POST", "/sessions", (request): SessionDTO => {
