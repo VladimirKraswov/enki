@@ -18,6 +18,7 @@ import type {
   PromptPart,
   ProvidersDTO,
   QueueStateDTO,
+  RecentSessionsDTO,
   ScheduleDTO,
   SessionDTO,
   SessionStatusDTO,
@@ -27,7 +28,7 @@ import type { QuestionRequestDTO } from "../../../src-tauri/resources/agent/src/
 import type { UiInput, UiResize } from "../../../src-tauri/resources/agent/src/plugin-ui/protocol";
 import type { DraftResolution, DraftResult, DraftSnapshot, InputReceipt, SurfaceAttachment, UiSnapshot } from "./pluginUi/types";
 import { ApiError, ConnectionError, isAllowedBaseUrl } from "../../api/http";
-import type { FileEntry, Project, SessionDiffFile, VcsInfo } from "../../api/types";
+import type { FileEntry, Project, RecentSessionCursor, SessionDiffFile, VcsInfo } from "../../api/types";
 
 export interface RuntimeConnection {
   endpoint: string;
@@ -264,8 +265,10 @@ export class RuntimeClient {
   listSessions(directory: string, opts: { limit?: number; signal?: AbortSignal } = {}) {
     return this.request<SessionDTO[]>("GET", "/sessions", { query: { directory, limit: opts.limit }, signal: opts.signal });
   }
-  recentSessions(query: { archived?: boolean; cursor?: number; limit?: number; search?: string; directory?: string }, signal?: AbortSignal) {
-    return this.request<{ sessions: SessionDTO[]; cursor: number | null }>("GET", "/sessions/recent", { query: { ...query, archived: query.archived ? "true" : undefined }, signal });
+  async recentSessions(query: { archived?: boolean; cursor?: RecentSessionCursor; limit?: number; search?: string; directory?: string }, signal?: AbortSignal) {
+    const page = await this.request<RecentSessionsDTO>("GET", "/sessions/recent",
+      { query: { ...query, archived: query.archived ? "true" : undefined }, signal });
+    return { sessions: page.sessions, cursor: page.nextCursor ?? page.cursor };
   }
   sessionStatuses(directory: string | null, signal?: AbortSignal) {
     return this.request<Record<string, SessionStatusDTO>>("GET", "/sessions/status", { query: { directory }, signal });
@@ -366,6 +369,9 @@ export class RuntimeClient {
 
   // ------------------------------------------------------------ interaction
   permissions(directory: string | null, signal?: AbortSignal) { return this.request<PermissionRequestDTO[]>("GET", "/permissions", { query: { directory }, signal }); }
+  revokeAccessGrants(sessionID: string, directory: string) {
+    return this.request<{ revoked: number }>("DELETE", `/sessions/${encodeURIComponent(sessionID)}/permission-grants`, { query: { directory } });
+  }
   replyPermission(id: string, reply: "once" | "always" | "reject") {
     return this.request<void>("POST", `/permissions/${encodeURIComponent(id)}/reply`, { body: { reply }, empty: true });
   }
@@ -418,7 +424,7 @@ export class RuntimeClient {
   }
 
   // -------------------------------------------------------------- schedules
-  schedules(query: { directory?: string; session?: string } = {}) { return this.request<{ tasks: ScheduleDTO[] }>("GET", "/schedules", { query }); }
+  schedules(query: { directory?: string; session?: string } = {}) { return this.request<{ tasks: ScheduleDTO[]; skipped?: number }>("GET", "/schedules", { query }); }
   addSchedule(body: { directory: string; sessionID: string; title: string; prompt: string; minutes: number; mode: "once" | "repeat"; runAt?: number; requestKey?: string; model: ModelRef }) {
     return this.request<ScheduleDTO>("POST", "/schedules", { body });
   }

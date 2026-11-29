@@ -3,8 +3,18 @@ import {afterEach,expect,it,vi} from 'vitest';
 import {createElement,act} from 'react';
 import {createRoot,type Root} from 'react-dom/client';
 import type {AssistantMessage,MessagePart} from '../src/api/types';
-const data=vi.hoisted(()=>({parts:{} as Record<string,MessagePart>,partsByMessage:{} as Record<string,string[]>,messageOrder:[] as string[],status:"busy",connected:true}));
-vi.mock('../src/state/store',()=>({useAppState:()=>({chat:{sessions:{s:data}},connection:{phase:'connected',streamState:data.connected?'open':'closed',streamDownSince:data.downSince ?? null}}),useAppSelector:(select:any)=>select({chat:{sessions:{s:data}},connection:{phase:'connected',streamState:data.connected?'open':'closed',streamDownSince:data.downSince ?? null}}),store:{isRunning:()=>true,activityStatus:()=>({type:data.status}),isPiSession:()=>false,isLegacySession:(id:string)=>id==='archive'}}));
+const data=vi.hoisted(()=>({parts:{} as Record<string,MessagePart>,partsByMessage:{} as Record<string,string[]>,messageOrder:[] as string[],status:"busy",connected:true,downSince:undefined as number|undefined}));
+const updates=vi.hoisted(()=>({revision:0,listeners:new Set<()=>void>()}));
+vi.mock('../src/state/store',async()=>{
+ const {useSyncExternalStore}=await import('react');
+ const subscribe=(listener:()=>void)=>{updates.listeners.add(listener);return()=>{updates.listeners.delete(listener)}};
+ const getRevision=()=>updates.revision;
+ const state=()=>({chat:{sessions:{s:data}},connection:{phase:'connected',streamState:data.connected?'open':'closed',streamDownSince:data.downSince ?? null}});
+ return {useAppState:state,useAppSelector:(select:(state:ReturnType<typeof state>)=>unknown)=>{
+  useSyncExternalStore(subscribe,getRevision);
+  return select(state());
+ },store:{isRunning:()=>true,activityStatus:()=>({type:data.status}),isPiSession:()=>false,isLegacySession:(id:string)=>id==='archive'}};
+});
 import {AssistantTurnView,UserMessageView} from '../src/components/render';
 import {MessageEdit} from '../src/components/MessageEdit';
 let root:Root|undefined;
@@ -125,7 +135,11 @@ it('a correction renders as a labelled compact note, ordinary user messages stay
  const message={id:'u',sessionID:'s',role:'user' as const,time:{created:1000}};
  act(()=>root!.render(createElement(UserMessageView,{message})));
  expect(el.querySelector('.user-message-steering')).not.toBeNull();expect(el.textContent).toContain('Уточнение');expect(el.textContent).not.toContain('hidden guidance');
- parts('u',[{text:'Новая задача'}]);act(()=>root!.render(createElement(UserMessageView,{message})));
+ act(()=>{
+  parts('u',[{text:'Новая задача'}]);
+  updates.revision++;
+  for(const notify of updates.listeners)notify();
+ });
  expect(el.querySelector('.user-message-steering')).toBeNull();expect(el.textContent).not.toContain('Уточнение');
 });
 // Regression: the edit action was hidden for EVERY chat by a constant

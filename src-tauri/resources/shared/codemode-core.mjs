@@ -1,165 +1,312 @@
-// Code Mode core: a two-tool surface for in-house capabilities.
-//
-// The model writes a short JavaScript function body; this module runs it in a
-// `node:vm` sandbox that exposes a single `$` object (the capability SDK) and
-// nothing else. The purpose is ergonomics — one deterministic call for the weak
-// model instead of a multi-step tool dance — not a security boundary: the session
-// already has a `bash` tool with full machine access, so a determined model can
-// escape. We still bound time and output, and keep `process`/`require`/`eval` out
-// of the sandbox to prevent accidental damage.
-import vm from "node:vm";
+// Each Code Mode invocation runs in an expendable, credential-free process.
+// The host owns the image service; only bounded JSON for named SDK operations
+// crosses the process boundary. The VM receives realm-native functions.
+import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 
 export const CODE_MAX_BYTES = 8 * 1024;
-export const CODE_TIMEOUT_MS = 60_000;
+export const CODE_TIMEOUT_MS = 345_000;
 export const DRAW_TIMEOUT_MS = 5.5 * 60_000;
-export const DRAW_BALANCED_MS = 12 * 60_000;
-export const DRAW_BEST_MS = 40 * 60_000;
 export const RESULT_MAX_BYTES = 64 * 1024;
+const MAX_CALLS = 32;
+const CANCELLED = "Действие отменено.";
+const CODE_LIMIT = "Код слишком большой. Лимит — 8 КиБ UTF-8.";
+const RESULT_LIMIT = "Результат слишком большой. Верните краткий объект до 64 КиБ UTF-8.";
+const SERVICE_ERROR = "Сервис изображений не выполнил запрос. Проверьте связь и состояние задания.";
+const TIMEOUT = "Скрипт достиг лимита времени. Если задание принято, проверьте его через $.image.status.";
+const METHODS = ["draw", "generate", "edit", "status", "get", "cancel", "inputs"];
+const TERMINAL = new Set(["completed", "failed", "cancelled"]);
+const JOB_ID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+const stop = (signal) => { if (signal?.aborted) throw new PublicError(CANCELLED); };
+export class PublicError extends Error {}
 
-/** JSON-safe only: the bridge must never leak host-realm objects/functions back
- * into the sandbox, or their `.constructor` becomes a host `Function` escape. */
-export function jsonSafe(value) {
-  if (value === undefined) return null;
-  return JSON.parse(JSON.stringify(value));
+function sleep(ms, signal) {
+  stop(signal);
+  return new Promise((resolve, reject) => {
+    const abort = () => { clearTimeout(timer); reject(new PublicError(CANCELLED)); };
+    const timer = setTimeout(() => { signal?.removeEventListener("abort", abort); resolve(); }, ms);
+    signal?.addEventListener("abort", abort, { once: true });
+  });
 }
 
-const TERMINAL = ["completed", "failed", "cancelled"];
-const sleep = (ms, signal) => new Promise((resolve, reject) => {
-  if (signal?.aborted) return reject(new Error("Действие отменено"));
-  const timer = setTimeout(resolve, ms);
-  signal?.addEventListener("abort", () => { clearTimeout(timer); reject(new Error("Действие отменено")); }, { once: true });
-});
+const GENERATED_OPTIONS = ["quality", "width", "height", "seed", "variants", "request_key"];
+function optionsOf(input, keys) {
+  if (!input || typeof input !== "object" || Array.isArray(input) || Object.keys(input).some(key => !keys.includes(key)))
+    throw new PublicError("Некорректные параметры изображения. Сверьте сигнатуру через code_search.");
+  if (input.quality !== undefined && !["fast", "balanced", "best"].includes(input.quality))
+    throw new PublicError("quality должен быть fast, balanced или best.");
+  if (input.source !== undefined && !["latest", "attachment:1", "attachment:2", "attachment:3", "attachment:4"].includes(input.source))
+    throw new PublicError("Выберите исходник через $.image.inputs(): latest или attachment:1–4.");
+  return input;
+}
+function jobId(job) {
+  const id = typeof job === "string" ? job : job?.job_id ?? job?.id ?? job?.jobId;
+  if (typeof id !== "string" || !id.trim() || id.length > 128)
+    throw new PublicError("Нужен id задания: строка или объект с полем id, job_id или jobId.");
+  return id;
+}
 
-/**
- * Host-side image API over `run` (the createImages runner). `context` is the
- * session identity `{engine:'pi', sessionID}` injected by the runtime; it is
- * added to every image call so generate/edit/get/inputs work from any chat.
- */
-export function makeImageApi(run, context, signal) {
-  const call = (name, args) => run(name, { ...args, __enkiImageContext: context }, signal);
-  /** The model may pass a job as a string id or as `{id, mode}` — accept both. */
-  const jobId = (job) => (typeof job === "string" ? job : job?.job_id ?? job?.id ?? job?.jobId) || (() => { throw new Error("Нужен id задания (строка uuid или {id}/{job_id}/{jobId})"); })();
-  const withoutVision = (value) => {
-    if (value && typeof value === "object" && !Array.isArray(value)) {
-      const copy = { ...value };
-      delete copy.vision;
-      return copy;
-    }
-    return value;
+const PHASES = new Set(["queued", "prepare", "upload", "sampling", "done", "cancelled", "failed"]);
+const number = value => typeof value === "number" && Number.isFinite(value) ? value : undefined;
+export function imageProgress(value) {
+  const { id, state, mode, width, height, progress } = value ?? {};
+  if (typeof id !== "string" || typeof state !== "string") return null;
+  const phase = PHASES.has(progress?.phase) ? progress.phase : undefined;
+  return {
+    id, state, mode: typeof mode === "string" ? mode : undefined, width: number(width), height: number(height),
+    progress: progress ? { phase, step: number(progress.step), steps: number(progress.steps), percent: number(progress.percent) } : undefined,
   };
-  const key = (seed) => `cm-${Date.now()}-${seed ?? ""}`;
+}
+
+/** Trusted host-side SDK. Option checks precede requests and use the runtime's
+ * session identity, independent of any object constructed by the script. */
+export function makeImageApi(run, context, signal, onProgress, onVision) {
+  const report = (result) => {
+    const progress = imageProgress(result);
+    if (progress) onProgress?.(progress);
+  };
+  const call = async (name, args) => {
+    stop(signal);
+    let result;
+    try { result = await run(name, { ...args, __enkiImageContext: context }, signal, name === "image_status" ? report : undefined); }
+    catch (error) {
+      stop(signal);
+      const reason = String(error?.message ?? "");
+      if (/\b413\b|слишком (?:больш|велик)/i.test(reason))
+        throw new PublicError("Сервис отклонил размер запроса. Уменьшите исходное изображение или параметры запроса.");
+      if (reason.startsWith("Текущая модель не поддерживает Vision."))
+        throw new PublicError("Модель не поддерживает Vision. Запросите ссылки с includeVision=false.");
+      if (reason.startsWith("Достигнут предел"))
+        throw new PublicError("Достигнут предел попыток генерации для этой просьбы. Проверьте существующее задание.");
+      if (reason.startsWith("Некорректный идентификатор задания") || reason.startsWith("Задание не найдено"))
+        throw new PublicError("Задание не найдено. Проверьте id из generate или edit.");
+      throw new PublicError(SERVICE_ERROR);
+    }
+    stop(signal);
+    if (name !== "get_images" && name !== "image_inputs") report(result);
+    if (!result?.error) return result;
+    return { ...result, error: { message: "Сервис сообщил об ошибке задания. Проверьте состояние сервиса и параметры изображения." } };
+  };
   const api = {
     async generate(prompt, opts = {}) {
-      return call("generate_image", { prompt, request_key: opts.request_key ?? key("g"), ...opts });
+      opts = optionsOf(opts, GENERATED_OPTIONS);
+      return call("generate_image", { ...opts, prompt, request_key: opts.request_key ?? `cm-${randomUUID()}` });
     },
     async edit(instruction, opts = {}) {
-      return call("edit_image", { prompt: instruction, source: opts.source ?? "latest", request_key: opts.request_key ?? key("e"), ...opts });
+      opts = optionsOf(opts, [...GENERATED_OPTIONS, "source", "strength"]);
+      return call("edit_image", { ...opts, prompt: instruction, source: opts.source ?? "latest", request_key: opts.request_key ?? `cm-${randomUUID()}` });
     },
     async status(job, waitSeconds = 20) {
+      if (typeof waitSeconds !== "number" || !Number.isFinite(waitSeconds) || waitSeconds < 0 || waitSeconds > 20)
+        throw new PublicError("Ожидание статуса должно быть от 0 до 20 секунд.");
       return call("image_status", { job_id: jobId(job), wait_seconds: waitSeconds });
     },
     async get(job, includeVision = false) {
-      // Vision embeddings can blow past the result budget and hide the images the
-      // model actually needs. Return the files; the vision view stays optional.
-      const value = await call("get_images", { job_id: jobId(job), include_vision: includeVision });
-      return withoutVision(value);
+      if (typeof includeVision !== "boolean") throw new PublicError("includeVision должен быть true или false.");
+      const id = jobId(job);
+      const value = await call("get_images", { job_id: id, include_vision: includeVision });
+      if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+      const { vision, ...result } = value;
+      if (includeVision && Array.isArray(vision)) onVision?.(vision);
+      return typeof result.status === "string" ? { id, state: result.status, ...result } : result;
     },
-    async cancel(job) {
-      return call("cancel_image", { job_id: jobId(job) });
-    },
-    async inputs() {
-      return call("image_inputs", {});
-    },
-    /** Generate, poll to a terminal state (bounded), then fetch the files. */
+    async cancel(job) { return call("cancel_image", { job_id: jobId(job) }); },
+    async inputs() { return call("image_inputs", {}); },
     async draw(prompt, opts = {}) {
-      const job = await api.generate(prompt, opts);
-      if (!job?.id) throw new Error("Сервис не вернул задание");
-      // best is tens of minutes; a fast-style deadline aborted it as
-      // "не завершилась вовремя" and orphaned the job id.
-      const budget = opts.quality === "best" ? DRAW_BEST_MS : opts.quality === "balanced" ? DRAW_BALANCED_MS : DRAW_TIMEOUT_MS;
-      const deadline = Date.now() + budget;
-      let state;
-      for (;;) {
-        state = await api.status(job.id, 15);
-        if (!state || TERMINAL.includes(state.state) || Date.now() >= deadline) break;
+      opts = optionsOf(opts, [...GENERATED_OPTIONS, "include_vision"]);
+      const { include_vision, ...generation } = opts;
+      if (include_vision !== undefined && typeof include_vision !== "boolean") throw new PublicError("include_vision должен быть true или false.");
+      const job = await api.generate(prompt, generation);
+      if (!job?.id) throw new PublicError("Сервис не вернул задание.");
+      if (job.state === "completed") return api.get(job.id, include_vision === true);
+      if (TERMINAL.has(job.state)) return job;
+      const deadline = Date.now() + DRAW_TIMEOUT_MS;
+      while (Date.now() < deadline) {
+        const remaining = Math.max(0, (deadline - Date.now()) / 1000);
+        const state = await api.status(job.id, Math.min(15, remaining));
+        if (state?.state === "completed") return api.get(job.id, include_vision === true);
+        if (TERMINAL.has(state?.state)) return state;
         await sleep(1000, signal);
       }
-      if (!state || !TERMINAL.includes(state.state)) {
-        throw new Error("Генерация не завершилась вовремя; проверьте image_status по заданию " + job.id);
-      }
-      return api.get(job.id, opts.include_vision === true);
+      return { id: job.id, state: "pending", note: "Время ожидания истекло. Продолжите проверку через $.image.status(job)." };
     },
   };
   return api;
 }
 
-/** Build the sandbox `$` from a host api object; every method is created in the
- * sandbox realm so `.constructor` is not the host `Function`. */
-function makeSdk(api, realm) {
-  const factory = new vm.Script(
-    "(bridge) => Object.freeze({ image: Object.freeze({ " +
-    "  draw: (prompt, opts) => bridge('draw', prompt, opts ?? {}), " +
-    "  generate: (prompt, opts) => bridge('generate', prompt, opts ?? {}), " +
-    "  edit: (instruction, opts) => bridge('edit', instruction, opts ?? {}), " +
-    "  status: (job, waitSeconds) => bridge('status', job, waitSeconds), " +
-    "  get: (job, includeVision) => bridge('get', job, includeVision), " +
-    "  cancel: (job) => bridge('cancel', job), " +
-    "  inputs: () => bridge('inputs'), " +
-    "}) })",
-  );
-  const bridge = (name, ...args) => Promise.resolve(api[name](...args)).then(jsonSafe);
-  return factory.runInContext(realm, { timeout: 1000 })(bridge);
-}
-
-function createRealm() {
-  const sandbox = Object.create(null);
-  for (const key of ["Promise", "JSON", "Math", "Date", "Array", "Object", "Number", "String", "Boolean", "RegExp", "Error"]) {
-    sandbox[key] = globalThis[key];
-  }
-  const deny = () => { throw new Error("Недоступно в Code Mode"); };
-  for (const key of ["Function", "eval", "WebAssembly", "process", "require", "module", "Buffer", "fetch", "setTimeout", "setInterval"]) {
-    Object.defineProperty(sandbox, key, { value: deny, enumerable: false });
-  }
-  sandbox.console = { log: () => {}, error: () => {}, warn: () => {} };
-  return vm.createContext(sandbox, { codeGeneration: { strings: false, wasm: false } });
-}
-
-/**
- * Run model code. The code is wrapped as `(async () => { <code> })()`; its return
- * value is JSON-serialized (or a caught error). Returns `{ok, value|error}`.
- */
-export async function execute(code, run, context, signal) {
-  if (typeof code !== "string") return { ok: false, error: "Код должен быть строкой" };
-  const trimmed = code.trim();
-  if (!trimmed) return { ok: false, error: "Пустой код" };
-  if (Buffer.byteLength(trimmed, "utf8") > CODE_MAX_BYTES) return { ok: false, error: "Код слишком большой" };
-
-  const api = makeImageApi(run, context, signal);
-  const realm = createRealm();
-  realm.$ = makeSdk(api, realm);
-
-  let script;
-  try {
-    script = new vm.Script(`(async () => { ${trimmed} })()`, { filename: "codemode.js" });
-  } catch (error) {
-    return { ok: false, error: `Синтаксическая ошибка: ${error?.message ?? error}` };
-  }
-
-  try {
-    const value = await script.runInContext(realm, { timeout: CODE_TIMEOUT_MS });
-    const serialized = JSON.stringify(jsonSafe(value));
-    if (serialized && Buffer.byteLength(serialized, "utf8") > RESULT_MAX_BYTES) {
-      return { ok: false, error: "Результат слишком большой" };
+// The source of these functions is loaded in a fresh child process. Code in
+// the VM receives no objects or callable bridges from the child host realm.
+function sandbox(methods, maxCalls) {
+  const stringify = JSON.stringify.bind(JSON), parse = JSON.parse.bind(JSON);
+  const promises = new Map(), approvedErrors = new WeakSet(), calls = [];
+  let next = 0, result = null;
+  const image = {};
+  for (const method of methods) image[method] = (...args) => new Promise((resolve, reject) => {
+    if (next >= maxCalls) {
+      const error = new Error(`Лимит вызовов SDK за скрипт — ${maxCalls}. Разделите работу на несколько шагов.`);
+      approvedErrors.add(error);
+      reject(error);
+      return;
     }
-    return { ok: true, value: serialized ? JSON.parse(serialized) : null };
-  } catch (error) {
-    return { ok: false, error: error?.message || String(error) };
+    const input = stringify(args);
+    const id = ++next;
+    promises.set(id, { resolve, reject });
+    calls.push({ id, method, args: input });
+  });
+  // Binary data stays with the trusted service. Exclude the ordinary APIs
+  // that allocate large backing stores outside V8's bounded old-space.
+  for (const name of Object.getOwnPropertyNames(globalThis)) {
+    if (/^(?:ArrayBuffer|SharedArrayBuffer|DataView|WebAssembly|(?:Uint|Int|Float|BigInt|BigUint)\d+(?:Clamped)?Array)$/.test(name))
+      Object.defineProperty(globalThis, name, { value: undefined, configurable: false, writable: false });
   }
+  Object.defineProperty(globalThis, "$", { value: Object.freeze({ image: Object.freeze(image) }) });
+  Object.defineProperty(globalThis, "console", { value: Object.freeze({ log() {}, warn() {}, error() {} }) });
+  return {
+    async run(fn) {
+      try {
+        const value = await fn();
+        const output = stringify(value === undefined ? null : value);
+        result = output === undefined ? { error: "Верните значение, совместимое с JSON." } : { output };
+      } catch (error) {
+        result = { error: approvedErrors.has(error) ? error.message : "Ошибка скрипта. Проверьте выражения и сигнатуры в code_search." };
+      }
+    },
+    reply(raw) {
+      const answer = parse(raw), pending = promises.get(answer.id);
+      if (!pending) return;
+      promises.delete(answer.id);
+      if (answer.error) {
+        const error = new Error(answer.error); approvedErrors.add(error); pending.reject(error);
+      } else pending.resolve(parse(answer.output));
+    },
+    drain() { return stringify({ calls: calls.splice(0), result }); },
+  };
 }
 
-export const MANIFEST = `Code Mode: вызывай ОДИН инструмент code_execute с коротким async-скриптом на JavaScript. Доступен только объект $.
-  $.image.draw(prompt, {quality, width, height, seed, variants}) — нарисовать и дождаться готовых PNG (вернёт {status, images:[{name,url}]}). quality по умолчанию "fast" (~30 с); "balanced" ~1 мин; "best" — 40 шагов и несколько минут, выбирай только если пользователь явно согласился ждать.
-  $.image.generate(prompt, opts) — создать задание без ожидания; $.image.status(job, waitSeconds); $.image.get(job, includeVision). job — строка uuid или {id} (режим ожидания задаётся полем mode, если сервис его вернул).
-  $.image.edit(instruction, {source, strength, quality}) — отредактировать исходник (source='latest' или 'attachment:N'); сначала $.image.inputs(). edit возвращает задание сразу (как generate), а draw ждёт готовности сам: после edit опроси $.image.status(job), затем $.image.get(job).
-  $.image.cancel(job); $.image.inputs().
-  Возвращай из скрипта результат (объект/значение); изображения попадают в чат автоматически. Не обращайся к файловой системе, process или fetch.`;
+function isolatedWorker(setup, methods, maxBytes, maxCalls) {
+  const vm = require("node:vm");
+  const key = "__" + require("node:crypto").randomUUID().replaceAll("-", "");
+  const realm = vm.createContext(Object.create(null), { codeGeneration: { strings: false, wasm: false }, microtaskMode: "afterEvaluate" });
+  const evaluate = source => vm.runInContext(source, realm, { timeout: 1500, filename: "codemode.js" });
+  const tell = message => process.send?.(message, () => {});
+  let active = false;
+  evaluate(`const ${key} = (${setup.toString()})(${JSON.stringify(methods)}, ${maxCalls})`);
+  const drain = () => {
+    const raw = evaluate(`${key}.drain()`);
+    if (Buffer.byteLength(raw, "utf8") > maxBytes * 3) return tell({ type: "result", limit: true });
+    const { calls, result } = JSON.parse(raw);
+    if (result) {
+      if (typeof result.output === "string" && Buffer.byteLength(result.output, "utf8") > maxBytes)
+        return tell({ type: "result", limit: true });
+      return tell({ type: "result", ...result, pending: calls.length > 0 });
+    }
+    if (calls.length > maxCalls) return tell({ type: "result", limit: true });
+    for (const call of calls) tell({ type: "call", ...call });
+  };
+  process.on("message", message => {
+    try {
+      if (!active && message?.type === "start" && typeof message.code === "string") {
+        active = true;
+        let script;
+        try { script = new vm.Script(`${key}.run(async function () { "use strict";\n${message.code}\n})`); }
+        catch { tell({ type: "result", error: "Синтаксическая ошибка. Введите тело async-функции." }); return; }
+        script.runInContext(realm, { timeout: 1500 });
+      } else if (active && message?.type === "reply") {
+        evaluate(`${key}.reply(${JSON.stringify(JSON.stringify(message))})`);
+      } else return;
+      drain();
+    } catch (error) {
+      tell({ type: "result", error: error?.code === "ERR_SCRIPT_EXECUTION_TIMEOUT"
+        ? "Скрипт превысил лимит вычислений." : "Скрипт вернул недопустимый результат." });
+    }
+  });
+}
+const workerSource = `(${isolatedWorker.toString()})(${sandbox.toString()},${JSON.stringify(METHODS)},${RESULT_MAX_BYTES},${MAX_CALLS})`;
+
+export async function execute(code, run, context, signal, options = {}) {
+  if (typeof code !== "string") return { ok: false, error: "Код должен быть строкой." };
+  if (Buffer.byteLength(code, "utf8") > CODE_MAX_BYTES) return { ok: false, error: CODE_LIMIT };
+  if (!code.trim()) return { ok: false, error: "Пустой код." };
+  if (signal?.aborted) return { ok: false, error: CANCELLED };
+
+  const operation = new AbortController();
+  let lastJob;
+  const api = makeImageApi(run, context, operation.signal, status => {
+    if (JOB_ID.test(status.id)) lastJob = status.id;
+    options.onProgress?.(status);
+  }, options.onVision);
+  return new Promise(resolve => {
+    const child = spawn(process.execPath, ["--permission", "--max-old-space-size=64", "--max-semi-space-size=4",
+      "--input-type=commonjs", "--eval", workerSource], {
+      env: {}, windowsHide: true, stdio: ["ignore", "ignore", "ignore", "ipc"], serialization: "json",
+    });
+    let done = false, calls = 0, outstanding = 0;
+    const abort = () => finish({ ok: false, error: CANCELLED });
+    const timer = setTimeout(() => finish({ ok: false, error: lastJob ? `${TIMEOUT} Последнее задание: ${lastJob}.` : TIMEOUT }),
+      options.timeoutMs ?? CODE_TIMEOUT_MS);
+    function finish(result) {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", abort);
+      operation.abort();
+      if (child.connected) child.disconnect();
+      if (child.exitCode === null && child.signalCode === null) child.kill();
+      resolve(result);
+    }
+    const send = (message) => {
+      if (!done && child.connected) child.send(message, error => {
+        if (error) finish({ ok:false, error:"Не удалось связаться с процессом Code Mode." });
+      });
+    };
+    signal?.addEventListener("abort", abort, { once: true });
+    child.on("error", () => finish({ ok:false, error:"Не удалось запустить процесс Code Mode." }));
+    child.once("exit", () => finish({ ok:false, error:"Процесс Code Mode завершился. Упростите скрипт или проверьте лимит памяти." }));
+    child.on("message", message => {
+      if (done) return;
+      if (message?.type === "result") {
+        if (message.limit) finish({ ok:false,error:RESULT_LIMIT });
+        else if (message.error) finish({ ok:false,error:message.error });
+        else if (outstanding || message.pending) finish({ ok:false,error:"Дождитесь каждого вызова SDK с помощью await." });
+        else {
+          try {
+            if (typeof message.output !== "string" || Buffer.byteLength(message.output, "utf8") > RESULT_MAX_BYTES) throw Error();
+            finish({ ok:true,value:JSON.parse(message.output) });
+          } catch { finish({ ok:false,error:RESULT_LIMIT }); }
+        }
+        return;
+      }
+      if (message?.type !== "call" || !Number.isSafeInteger(message.id) || !METHODS.includes(message.method)
+          || typeof message.args !== "string" || Buffer.byteLength(message.args, "utf8") > CODE_MAX_BYTES || ++calls > MAX_CALLS) {
+        finish({ ok:false,error:"Код превысил лимит вызовов SDK или передал недопустимые аргументы." });
+        return;
+      }
+      const { id, method } = message;
+      ++outstanding;
+      void (async () => {
+        let reply;
+        try {
+          const args = JSON.parse(message.args);
+          if (!Array.isArray(args) || args.length > 2) throw new PublicError("Сверьте аргументы через code_search.");
+          if ((method === "draw" || method === "generate" || method === "edit") &&
+              (typeof args[0] !== "string" || !args[0].trim() || args[0].length > 2000))
+            throw new PublicError("Укажите текст запроса от 1 до 2000 символов.");
+          const output = JSON.stringify((await api[method](...args)) ?? null);
+          if (Buffer.byteLength(output, "utf8") > RESULT_MAX_BYTES) throw new PublicError(RESULT_LIMIT);
+          reply = { type:"reply", id, output };
+        } catch (error) {
+          reply = { type:"reply", id, error:error instanceof PublicError ? error.message : SERVICE_ERROR };
+        } finally { --outstanding; }
+        send(reply);
+      })();
+    });
+    if (signal?.aborted) abort();
+    else send({ type:"start", code });
+  });
+}
+
+export const MANIFEST = `Code Mode выполняет тело async-функции с SDK $.image. Лимит кода 8 КиБ UTF-8, результата 64 КиБ UTF-8.
+  await $.image.draw(prompt, {quality, width, height, seed, variants, request_key, include_vision}) — создать, дождаться и получить результат. Успех: {id,state:"completed",enkiImages:1,status:"completed",images:[{name,url,width,height}]}. Отказ или отмена возвращают состояние задания. При истечении ожидания в ответе остаётся id: проверьте его через status. Для долгой best-генерации сначала используйте generate, затем отдельные status и get.
+  await $.image.generate(prompt, {quality, width, height, seed, variants, request_key}) — создать задание. await $.image.edit(instruction, {source,strength,quality,width,height,seed,variants,request_key}) — создать правку. Оба возвращают {id,state}. source: "latest" или "attachment:N".
+  await $.image.status(job, waitSeconds) — состояние с progress.phase, progress.step, progress.steps и progress.percent, когда их сообщает сервис. waitSeconds: 0–20. await $.image.get(job, includeVision) — сохранить PNG и вернуть ссылки. includeVision: boolean, бинарный Vision доступен отдельно от JSON. await $.image.cancel(job) — отменить. await $.image.inputs() — доступные исходники.
+  job — id строкой или объект {id}, {job_id} или {jobId}. Явно ожидайте каждый вызов SDK и возвращайте только JSON-совместимое значение.`;

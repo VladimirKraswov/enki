@@ -5,20 +5,36 @@ const JOB_TOOLS = new Set(['generate_image', 'edit_image', 'generate_icon_pack',
 const JOB_ID = /^[a-f0-9-]{36}$/;
 const TERMINAL = new Set(['completed', 'failed', 'cancelled']);
 
-export interface ImageJobRef { id: string; state: string; mode?: string }
+export interface ImageJobProgressFields { phase?: string; step?: number; steps?: number; percent?: number }
+export interface ImageJobRef {
+  id: string; state: string; mode?: string; width?: number; height?: number; progress?: ImageJobProgressFields; live?: boolean;
+}
+
+export const codeImageTool = (tool?: string) => tool === 'code_execute' || tool === 'mesh_codemode_code_execute';
+const finite = (value: unknown) => typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 
 /** Latest known job state per id from the turn's image tool outputs. */
 export function imageJobRefs(parts: readonly MessagePart[]): ImageJobRef[] {
   const byId = new Map<string, ImageJobRef>();
   for (const part of parts) {
-    if (part.type !== 'tool' || !part.tool || !JOB_TOOLS.has(part.tool)) continue;
+    const codeMode = codeImageTool(part.tool);
+    if (part.type !== 'tool' || !part.tool || (!codeMode && !JOB_TOOLS.has(part.tool.replace(/^mesh_enki_images_/, '')))) continue;
     const output = part.state?.output;
     if (typeof output !== 'string' || output.length > 32768 || !output.includes('"id"')) continue;
-    let parsed: { id?: unknown; state?: unknown; mode?: unknown };
+    let parsed: { id?: unknown; state?: unknown; mode?: unknown; width?: unknown; height?: unknown; progress?: ImageJobProgressFields };
     try { parsed = JSON.parse(output); } catch { continue }
-    if (typeof parsed.id !== 'string' || !JOB_ID.test(parsed.id) || typeof parsed.state !== 'string') continue;
+    if (!parsed || typeof parsed.id !== 'string' || !JOB_ID.test(parsed.id) || typeof parsed.state !== 'string') continue;
+    const value: ImageJobRef = { id: parsed.id, state: parsed.state, ...(typeof parsed.mode === 'string' ? { mode: parsed.mode } : {}) };
+    if (codeMode) {
+      value.live = part.state?.status === 'running';
+      value.width = finite(parsed.width); value.height = finite(parsed.height);
+      if (parsed.progress && typeof parsed.progress === 'object') {
+        const { phase, step, steps, percent } = parsed.progress;
+        value.progress = { phase: typeof phase === 'string' ? phase : undefined, step: finite(step), steps: finite(steps), percent: finite(percent) };
+      }
+    }
     byId.delete(parsed.id);
-    byId.set(parsed.id, { id: parsed.id, state: parsed.state, ...(typeof parsed.mode === 'string' ? { mode: parsed.mode } : {}) });
+    byId.set(parsed.id, value);
   }
   return [...byId.values()];
 }

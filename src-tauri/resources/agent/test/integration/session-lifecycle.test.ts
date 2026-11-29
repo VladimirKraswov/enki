@@ -67,6 +67,22 @@ it("19: the session list is filtered by directory and shows app-owned titles, al
   expect(recent.body.sessions.map((s) => s.id)).toEqual([beta]);
 });
 
+it("continues across equal timestamps while preserving the numeric cursor for older clients", async () => {
+  const h = await start();
+  const directory = h.project("equal-recent-times");
+  const a = await newSession(h, directory), b = await newSession(h, directory);
+  h.runtime.db.run("UPDATE sessions SET updated=? WHERE id IN (?, ?)", 12345, a, b);
+  const url = `/sessions/recent?limit=1&directory=${encodeURIComponent(directory)}`;
+  type Page = { sessions: Array<{ id: string }>; cursor: number | null; nextCursor?: string };
+  const first = (await h.request<Page>("GET", url)).body;
+  expect(first.cursor).toBe(12345);
+  expect(first.nextCursor).toEqual(expect.any(String));
+  const second = (await h.request<Page>("GET", `${url}&cursor=${encodeURIComponent(first.nextCursor!)}`)).body;
+  expect(new Set([...first.sessions, ...second.sessions].map(session => session.id))).toEqual(new Set([a, b]));
+  expect(second.cursor).toBeNull();
+  expect((await h.request<Page>("GET", `${url}&cursor=12345`)).body.sessions).toEqual([]);
+});
+
 it("19b: a corrupt transcript in a folder does not hide the other copied Pi chats from the list", async () => {
   const h = await start();
   const dir = h.project("adopt-corrupt");

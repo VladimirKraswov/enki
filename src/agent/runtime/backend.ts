@@ -7,7 +7,6 @@ import type {
   ModelRef,
   PromptPart,
   QueueStateDTO,
-  ScheduleDTO,
   SessionDTO,
 } from "../../../src-tauri/resources/agent/src/protocol";
 import { ApiError, ConnectionError } from "../../api/http";
@@ -22,6 +21,7 @@ import {
   type PromptRequest,
   type ProviderResponse,
   type QuestionRequest,
+  type RecentSessionCursor,
   type Session,
   type SessionStatus,
 } from "../../api/types";
@@ -105,7 +105,7 @@ export class RuntimeBackend implements AgentBackend {
     if (!directory) return [];
     return (await this.client.listSessions(directory, opts)).map(sessionOf);
   }
-  async recentSessions(archived = false, cursor?: number, filter: { search?: string; directory?: string } = {}) {
+  async recentSessions(archived = false, cursor?: RecentSessionCursor, filter: { search?: string; directory?: string } = {}) {
     const page = await this.client.recentSessions({ archived, cursor, limit: 20, ...filter });
     return { sessions: page.sessions.map(sessionOf), cursor: page.cursor };
   }
@@ -200,7 +200,7 @@ export class RuntimeBackend implements AgentBackend {
   correctionAction(sessionID: string, directory: string, command: string, action: "cancel" | "close" | "retry") {
     return this.client.correctionAction(sessionID, directory, command, action);
   }
-  schedules(directory?: string): Promise<{ tasks: ScheduleDTO[] }> { return this.client.schedules(directory ? { directory } : {}); }
+  schedules(directory?: string) { return this.client.schedules(directory ? { directory } : {}); }
 
   // ---- events ----
   subscribeDirectory(directory: string, subscription: EventSubscription<import("../../api/types").ServerEvent>): void {

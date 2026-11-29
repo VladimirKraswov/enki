@@ -3,6 +3,8 @@ export interface BrowserFrame {
   tabs: { id?: string; index: number; url: string; title: string; active: boolean }[];
   url?: string; title?: string; image?: string; width?: number; height?: number;
   pageId?: string; revision?: number;
+  instanceId?: string;
+  geometryRevision?: number; scrollRevision?: number;
   scope?: { directory: string; engine: string; sessionID: string } | null;
   scopeKey?: string;
   cursor?: { x: number; y: number; owner: "agent" | "user"; action: string; at: number } | null;
@@ -12,7 +14,7 @@ export interface BrowserFrame {
   stale?: boolean;
   staleReason?: string;
 }
-export function parseFrame(value: unknown): BrowserFrame {
+export function parseFrame(value: unknown, validatedImage?: string): BrowserFrame {
   if (!value || typeof value !== "object") throw new Error("Некорректный кадр браузера.");
   const f = value as BrowserFrame;
   if (typeof f.browserOpen !== "boolean" || typeof f.busy !== "boolean" || !Array.isArray(f.tabs)
@@ -21,7 +23,7 @@ export function parseFrame(value: unknown): BrowserFrame {
     throw new Error("Некорректные вкладки браузера.");
   const ids = f.tabs.flatMap(t => t.id ? [t.id] : []);
   if (new Set(ids).size !== ids.length) throw new Error("Повторяющиеся страницы браузера.");
-  if (f.image !== undefined && (typeof f.image !== "string" || f.image.length > 8_000_000 || !/^[A-Za-z0-9+/=]+$/.test(f.image)
+  if (f.image !== undefined && (typeof f.image !== "string" || f.image.length > 8_000_000 || (f.image !== validatedImage && !/^[A-Za-z0-9+/=]+$/.test(f.image))
       || !Number.isFinite(f.width) || !Number.isFinite(f.height) || f.width! < 1 || f.width! > 1920 || f.height! < 1 || f.height! > 1200))
     throw new Error("Некорректное изображение браузера.");
   if (f.mode !== undefined && !["fast", "human"].includes(f.mode)) throw new Error("Некорректный режим браузера.");
@@ -31,12 +33,34 @@ export function parseFrame(value: unknown): BrowserFrame {
       || typeof f.scope.directory !== "string" || typeof f.scope.sessionID !== "string" || !/^[A-Za-z0-9_-]{1,200}$/.test(f.scope.sessionID))) throw new Error("Некорректная сессия браузера.");
   if (f.scopeKey !== undefined && (typeof f.scopeKey !== "string" || f.scopeKey.length > 10000)) throw new Error("Некорректная привязка браузера.");
   if (f.pageId !== undefined && (typeof f.pageId !== "string" || !Number.isSafeInteger(f.revision) || f.revision! < 0)) throw new Error("Некорректное состояние страницы.");
+  if (f.instanceId !== undefined && (typeof f.instanceId !== "string" || f.instanceId.length > 128)) throw new Error("Некорректный экземпляр браузера.");
+  if ((f.geometryRevision !== undefined || f.scrollRevision !== undefined)
+    && ![f.geometryRevision, f.scrollRevision].every(value => Number.isSafeInteger(value) && value! >= 0))
+    throw new Error("Некорректная геометрия браузера.");
   if (f.cursor && (!Number.isFinite(f.cursor.x) || !Number.isFinite(f.cursor.y) || !["agent", "user"].includes(f.cursor.owner)))
     throw new Error("Некорректный курсор.");
   if (f.blocked != null && (typeof f.blocked !== "object" || !["dialog", "crash"].includes(f.blocked.kind)
       || (f.blocked.type !== undefined && typeof f.blocked.type !== "string"))) throw new Error("Некорректное состояние страницы.");
   if (f.stale !== undefined && typeof f.stale !== "boolean") throw new Error("Некорректный признак устаревшего кадра.");
   return f;
+}
+
+export function olderBrowserFrame(next: BrowserFrame, previous?: BrowserFrame): boolean {
+  return !!previous && next.instanceId === previous.instanceId && next.scopeKey === previous.scopeKey
+    && next.revision !== undefined && previous.revision !== undefined && next.revision < previous.revision;
+}
+
+export function browserChrome(frame: BrowserFrame) {
+  const { image, revision: _revision, geometryRevision: _geometry, scrollRevision: _scroll, ...chrome } = frame;
+  if (chrome.staleReason === "paint") { delete chrome.stale; delete chrome.staleReason; }
+  return { ...chrome, hasImage: !!image };
+}
+
+export function browserInputTarget(frame?: BrowserFrame) {
+  if (!frame?.pageId) return undefined;
+  const { pageId, revision, url, width, height, instanceId, geometryRevision, scrollRevision } = frame;
+  return { pageId, revision, url, width, height, ...(instanceId !== undefined ? { instanceId } : {}),
+    ...(geometryRevision !== undefined ? { geometryRevision, scrollRevision } : {}) };
 }
 export function browserPoint(clientX: number, clientY: number, rect: { left: number; top: number; width: number; height: number }, frame: BrowserFrame) {
   if (!frame.width || !frame.height || rect.width <= 0 || rect.height <= 0) return null;

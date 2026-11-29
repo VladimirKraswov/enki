@@ -16,11 +16,12 @@ export const SAFE_ERROR = "Общий MCP недоступен. Проверьт
 
 export interface McpTool { name: string; description?: string; inputSchema?: { type?: string; [key: string]: unknown } }
 export interface McpResult { content: Array<{ type: string; [key: string]: unknown }>; isError?: boolean; structuredContent?: unknown }
+export type McpProgress = (message: string) => void;
 
 /** One live MCP connection, shared between sessions by the pool. */
 export interface SharedConnection {
   tools(signal: AbortSignal): Promise<McpTool[]>;
-  call(name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<McpResult>;
+  call(name: string, args: Record<string, unknown>, signal?: AbortSignal, progress?: McpProgress): Promise<McpResult>;
 }
 
 /** Registry scope ("global" or "project-<fnv>") and the native proxy executable. */
@@ -146,7 +147,7 @@ export function attachShared(pi: ExtensionAPI, options: SharedOptions): void {
               label: `${spec.name} · ${tool.name}`,
               description: tool.description || "Shared MCP tool",
               parameters: tool.inputSchema as TSchema,
-              async execute(_id, params, signal, _update, executionContext) {
+              async execute(_id, params, signal, update, executionContext) {
                 if (generation !== epoch || signal?.aborted) throw new Error(SAFE_ERROR);
                 const active = (await options.registry()).servers.find((s) => s.id === spec.id && s.enabled);
                 // The lease may have been released while the registry was read.
@@ -162,8 +163,18 @@ export function attachShared(pi: ExtensionAPI, options: SharedOptions): void {
                   args.__enkiImageContext = { engine: "pi", sessionID };
                 }
                 let result: McpResult;
-                try { result = await lease.connection.call(tool.name, args, signal); }
+                let acceptingProgress = true;
+                const progress: McpProgress = message => {
+                  if (!acceptingProgress || generation !== epoch || signal?.aborted || message.length > 4096) return;
+                  update?.({ content: [{ type: "text", text: message }], details: null });
+                };
+                try {
+                  result = update && spec.id === "codemode" && tool.name === "code_execute"
+                    ? await lease.connection.call(tool.name, args, signal, progress)
+                    : await lease.connection.call(tool.name, args, signal);
+                }
                 catch { throw new Error(signal?.aborted ? "Действие MCP отменено." : SAFE_ERROR); }
+                finally { acceptingProgress = false; }
                 // The server's own explanation (attempt limits, missing Vision,
                 // provider failures with retryAt) is what the model must act on.
                 if (result.isError) throw new Error(mcpErrorText(result));

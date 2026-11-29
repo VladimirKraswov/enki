@@ -1,4 +1,4 @@
-export interface GeneratedImage {name:string;url:string}
+export interface GeneratedImage {name:string;url:string;width?:number;height?:number}
 export interface ImageResult {enkiImages:1;status:string;images:GeneratedImage[]}
 const generated=/\/\.enki\/generated-images\/[a-f0-9-]{36}\/image-\d{2}\.png$/;
 export function generatedFileUrl(value:unknown):value is string{

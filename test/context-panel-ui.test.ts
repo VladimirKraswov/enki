@@ -15,7 +15,7 @@ import { registerComposer } from "../src/attachments/composerBridge";
 import { attachmentScope } from "../src/attachments/drafts";
 import { runtimeFixture, type RuntimeFixture } from "./helpers/runtime-fixture";
 const fake=vi.hoisted(()=>({state:{} as any,draft:"user draft",setDraft:vi.fn(),setUi:vi.fn(),openChat:vi.fn(),loadOlder:vi.fn(),scheduler:null as any,backend:null as any}));
-vi.mock("../src/state/store",()=>({useAppState:()=>fake.state,store:{currentHost:()=>null,loadOlderMessages:fake.loadOlder,engineIdFor:()=>"pi",getModelChoice:()=>({providerID:"p",modelID:"m",variant:"medium"}),getAgentChoice:()=>null,getDraft:()=>fake.draft,setDraft:fake.setDraft,setUi:fake.setUi,openChat:fake.openChat,maybeBackend:()=>fake.backend}}));
+vi.mock("../src/state/store",()=>({useAppState:()=>fake.state,useAppSelector:(select:(state:typeof fake.state)=>unknown)=>select(fake.state),store:{currentHost:()=>null,loadOlderMessages:fake.loadOlder,engineIdFor:()=>"pi",getModelChoice:()=>({providerID:"p",modelID:"m",variant:"medium"}),getAgentChoice:()=>null,getDraft:()=>fake.draft,setDraft:fake.setDraft,setUi:fake.setUi,openChat:fake.openChat,maybeBackend:()=>fake.backend}}));
 vi.mock("../src/schedules/tasks",async original=>({...await original<object>(),taskScheduler:()=>fake.scheduler}));
 import { ContextPanel } from "../src/components/ContextPanel";
 let root:Root,fx:RuntimeFixture,children:(c:{params:Record<string,string>;signal?:AbortSignal})=>unknown;

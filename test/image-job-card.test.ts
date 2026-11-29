@@ -52,3 +52,23 @@ it('shows the service error instead of a fake success',async()=>{
  expect(node.textContent).toContain('ComfyUI вернул ошибку генерации');
  expect(Array.from(node.querySelectorAll('button')).some(b=>b.textContent==='Отменить')).toBe(false);
 });
+it('waits for an outstanding status request and stops all polling once images are shown',async()=>{
+ vi.useFakeTimers();
+ let release!:(value:unknown)=>void;
+ calls.invoke.mockImplementation(()=>new Promise(resolve=>{release=resolve}));
+ await render({hasImages:false});
+ await act(async()=>vi.advanceTimersByTimeAsync(6000));
+ expect(calls.invoke).toHaveBeenCalledTimes(1);
+ await act(async()=>release({id:ID,state:'running'}));
+ await render({hasImages:true});
+ await act(async()=>vi.advanceTimersByTimeAsync(6000));
+ expect(calls.invoke).toHaveBeenCalledTimes(1);
+});
+it('uses live Code Mode progress without a duplicate native poll',async()=>{
+ await render({hasImages:false,knownState:'running',liveJob:{id:ID,state:'running',live:true,width:640,height:480,progress:{phase:'sampling',step:2,steps:4,percent:50}}});
+ expect(node.textContent).toContain('Рисую 2 из 4');
+ expect(node.querySelector('[role=progressbar]')?.getAttribute('aria-valuenow')).toBe('50');
+ expect(calls.invoke).not.toHaveBeenCalled();
+ await render({hasImages:true,knownState:'completed'});
+ expect(node.textContent).toBe('');
+});

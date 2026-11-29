@@ -10,7 +10,7 @@ vi.mock("../src/agent/registry", async (original) => ({ ...(await original<typeo
   connectRuntime: vi.fn(async (target: { kind: string; host?: { id: string } }) => hosts.backends[target.kind === "local" ? "local" : target.host!.id]) }));
 vi.mock("../src/native/sound", () => ({ completionChime: vi.fn(async () => {}) }));
 let store: any, local: RuntimeFixture, other: RuntimeFixture;
-let lists: Record<string, unknown[]>, recent: Array<{ sessions: unknown[]; cursor: number | null }>;
+let lists: Record<string, unknown[]>, recent: Array<{ sessions: unknown[]; cursor: number | null; nextCursor?: string }>;
 const session = (id: string, directory = "/work/a", updated = 1) => ({ id, directory, title: id, projectID: "fixture", time: { created: 1, updated } });
 function deferred<T>() { let resolve!: (value: T) => void; const promise = new Promise<T>((r) => { resolve = r; }); return { promise, resolve }; }
 beforeEach(async () => {
@@ -85,6 +85,13 @@ it("paginates recent sessions across projects and projectless directories withou
   expect(local.made("GET", "/sessions/recent").at(-1)!.query).toEqual({ cursor: "2", limit: "20" });
   expect(store.state.recentSessionList.sessions.map((s: { id: string }) => s.id)).toEqual(["b", "chat", "a"]);
   expect(store.state.recentSessionList.hasMore).toBe(false);
+});
+
+it("uses the continuation that identifies the exact last session when available", async () => {
+  recent = [{ sessions: [session("b", "/work/b", 2)], cursor: 2, nextCursor: "2:b" }, { sessions: [session("a", "/work/a", 2)], cursor: null }];
+  await store.loadRecentSessions(); await store.loadRecentSessions(false, true);
+  expect(local.made("GET", "/sessions/recent").at(-1)!.query).toEqual({ cursor: "2:b", limit: "20" });
+  expect(store.state.recentSessionList.sessions.map((s: { id: string }) => s.id)).toEqual(["a", "b"]);
 });
 
 it("updates rename/archive/restore/delete on a non-active project and in recent sessions", async () => {

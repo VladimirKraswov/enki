@@ -25,3 +25,10 @@ it('does not claim a tool-wide grant for an older runtime or another tool',async
  await act(async()=>root.render(createElement(PermissionCard,{req:{...req,metadata:{tool:'bash',matching:'exact'}},onReply:vi.fn()})));
  expect(always()).toBeUndefined();expect(document.body.textContent).toContain('Запомнить это действие');
 });
+it('allows a focused keyboard rejection without issuing any approval',async()=>{
+ const reply=vi.fn();await act(async()=>root.render(createElement(PermissionCard,{req,onReply:reply})));
+ const reject=[...document.querySelectorAll('button')].find(b=>b.textContent?.includes('Отклонить'))!;
+ reject.focus();
+ await act(async()=>reject.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true})));
+ expect(reply.mock.calls).toEqual([['reject']]);
+});

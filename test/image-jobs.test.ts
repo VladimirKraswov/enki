@@ -21,3 +21,11 @@ it('knows when the turn already shows the job images and how to name a phase',()
  expect(jobPhaseLabel({phase:'queued'})).toBe('В очереди');
  expect(jobPhaseLabel(null)).toBe('Запускаю');
 });
+
+it('keeps live Code Mode phase and step from the registered Pi tool name',()=>{
+ const output=state({width:640,height:480});
+ const part=tool('mesh_codemode_code_execute',output);
+ part.state!.status='running';
+ expect(imageJobRefs([part])).toEqual([{...output,live:true}]);
+ expect(imageJobRefs([tool('mesh_enki_images_image_status',output)])).toEqual([{id:ID,state:'running',mode:'text-to-image'}]);
+});

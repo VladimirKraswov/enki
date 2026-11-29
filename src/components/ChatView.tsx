@@ -1,7 +1,8 @@
 import { conversationWindow } from '../chat/window';
 import { WorkspacePicker } from './WorkspacePicker';
-import { useLayoutEffect, useRef, useState } from 'react';
-import { store, useAppState } from '../state/store';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { store, useAppSelector } from '../state/store';
+import type { AppState } from '../state/types';
 import { AssistantTurnView, PermissionCard, QuestionCard, UserMessageView } from './render';
 import { ChatScrollController, type ReadingPosition } from '../chat/scroll';
 import { useStreamStalled } from './useStreamStalled';
@@ -13,14 +14,50 @@ import { sessionBannerError } from '../chat/errors';
 import { InferenceStatus } from './InferenceStatus';
 
 const positions = new Map<string, { position: ReadingPosition; first?: string; progress?: Record<string, boolean> }>();
+const emptyOrder: readonly string[] = [];
+const selectScope = (s: AppState) => ({
+  workspace: s.prefs.workspaceKey ?? s.prefs.endpoint, directory: s.directory, sessionId: s.activeSessionId,
+});
+const selectConversation = (s: AppState) => {
+  const { workspace, directory, sessionId } = selectScope(s);
+  const slot = sessionId ? s.chat.sessions[sessionId] : undefined;
+  const order = slot?.messageOrder ?? emptyOrder;
+  const last = slot?.messages[order[order.length - 1] ?? ""];
+  let activeTool: string | undefined;
+  if (last?.role === "assistant" && (!last.time.completed || last.finish === "tool-calls" || last.finish === "tool_calls")) {
+    for (const id of slot?.partsByMessage[last.id] ?? []) {
+      const part = slot!.parts[id];
+      if (part?.type === "tool" && part.state?.status === "running") { activeTool = part.tool ?? "инструмент"; break; }
+    }
+  }
+  const pending = sessionId ? store.pendingInteraction(sessionId) : null;
+  const reveal = s.ui.revealMessage;
+  const originRecord = sessionId && s.prefs.handoffOrigins?.[sessionId];
+  const legacySource = sessionId && s.prefs.piSessions?.[sessionId]?.handoffFrom;
+  return {
+    sessionId, directory, slot, order, count: order.length, metadata: slot?.messageRevision,
+    status: slot?.status, lastError: slot?.lastError, activeTool,
+    permission: pending?.permissions[0], question: pending?.questions[0],
+    reveal: reveal && reveal.sessionID === sessionId && reveal.directory === directory && reveal.server === workspace ? reveal : null,
+    more: !!sessionId && !!s.historyCursors[sessionId] && !s.olderExhausted[sessionId],
+    historyLoading: s.ui.historyLoading, historyError: s.ui.historyError,
+    streamState: s.connection.streamState, streamDownSince: s.connection.streamDownSince, statusError: s.connection.statusError,
+    live: !!sessionId && !store.isLegacySession(sessionId),
+    sources: originRecord || legacySource ? s.sessions : undefined,
+    archivedSources: originRecord || legacySource ? s.archivedSessions : undefined,
+    originRecord, legacySource,
+    notSent: sessionId ? store.notSent.get(sessionId) : undefined,
+  };
+};
+
 export function ChatView() {
-  const s = useAppState();
-  const key = JSON.stringify([s.prefs.workspaceKey ?? s.prefs.endpoint, s.directory, s.activeSessionId]);
+  const { workspace, directory, sessionId } = useAppSelector(selectScope);
+  const key = JSON.stringify([workspace, directory, sessionId]);
   return <Conversation key={key} cacheKey={key} />;
 }
 function Conversation({ cacheKey }: { cacheKey: string }) {
-  const s = useAppState(), sessionId = s.activeSessionId;
-  const slot = sessionId ? s.chat.sessions[sessionId] : undefined;
+  const { sessionId, directory, slot, order, metadata, status, lastError, activeTool, permission, question, reveal, more,
+    historyLoading, historyError, streamState, streamDownSince, statusError, live, notSent } = useAppSelector(selectConversation);
   const scrollRef = useRef<HTMLDivElement>(null), contentRef = useRef<HTMLDivElement>(null);
   const progressState = useRef<Record<string, boolean>>(positions.get(cacheKey)?.progress ?? {});
   const controller = useRef<ChatScrollController | null>(null);
@@ -29,12 +66,6 @@ function Conversation({ cacheKey }: { cacheKey: string }) {
   const tail = useRef(true), jump = useRef(false);
   const first = useRef<string | undefined>(following.current ? undefined : positions.get(cacheKey)?.first);
   const [, redraw] = useState(0);
-  const order = slot?.messageOrder ?? [];
-  const lastMessage = slot?.messages[order[order.length - 1] ?? ""];
-  const activeTool = lastMessage?.role === 'assistant' && (!lastMessage.time.completed || ['tool-calls', 'tool_calls'].includes(lastMessage.finish ?? ''))
-    ? (slot?.partsByMessage[lastMessage.id] ?? []).map(id => slot!.parts[id]).find(part => part?.type === 'tool' && part.state?.status === 'running') : null;
-  const reveal = s.ui.revealMessage?.sessionID === sessionId && s.ui.revealMessage.directory === s.directory
-    && s.ui.revealMessage.server === (s.prefs.workspaceKey ?? s.prefs.endpoint) ? s.ui.revealMessage : null;
   if (reveal && order.includes(reveal.messageID)) {
     following.current = false;
     const range = conversationWindow(order, first.current, false), index = order.indexOf(reveal.messageID);
@@ -42,17 +73,14 @@ function Conversation({ cacheKey }: { cacheKey: string }) {
   }
   const {start, end} = conversationWindow(order, first.current, following.current);
   first.current = order[start]; tail.current = end === order.length;
-  const messages = order.slice(start,end).map(id => slot!.messages[id]).filter(Boolean);
+  const messages = useMemo(() => order.slice(start, end).map(id => slot!.messages[id]).filter(Boolean), [slot, order, start, end, metadata]);
   // A live busy/retry status is newer than any terminal banner from an earlier
   // step. Showing both "Ответ остановлен" and "Выполняется команда" is a
   // contradiction; the active status wins until it settles or a new error arrives.
-  const bannerError = slot && (slot.status.type === "busy" || slot.status.type === "retry")
+  const bannerError = status?.type === "busy" || status?.type === "retry"
     ? null
-    : sessionBannerError(slot?.lastError, order.slice(-60).map(id => slot!.messages[id]).filter(Boolean));
-  const visibleRows = groupConversation(messages);
-  const pending = sessionId ? store.pendingInteraction(sessionId) : { permissions: [], questions: [] };
-  const permission = pending.permissions[0], question = pending.questions[0];
-  const more = !!sessionId && !!s.historyCursors[sessionId] && !s.olderExhausted[sessionId];
+    : sessionBannerError(lastError, order.slice(-60).map(id => slot!.messages[id]).filter(Boolean));
+  const visibleRows = useMemo(() => groupConversation(messages), [messages]);
 
   useLayoutEffect(() => {
     const el = scrollRef.current!, content = contentRef.current!;
@@ -107,12 +135,10 @@ function Conversation({ cacheKey }: { cacheKey: string }) {
     };
   }, [cacheKey]);
   // Before paint, preserve anchors for React updates; ResizeObserver handles async height changes.
-  // Every AppState change re-renders this view (e.g. another chat streaming in
-  // the background); geometry is read/written only when what THIS view renders
-  // changed. The reducer replaces changed message/part objects, so identity
-  // comparison of the bounded visible window is exact and cheap.
+  // The layout watches structural changes here and asynchronous text growth
+  // through ResizeObserver, independently of the rows' token subscriptions.
   const layoutInputs = useRef<readonly unknown[]>([]);
-  const inputs: unknown[] = [start, end, permission, question, bannerError, more, s.ui.historyLoading, s.ui.historyError];
+  const inputs: unknown[] = [start, end, permission, question, bannerError, more, historyLoading, historyError];
   for (const message of messages) {
     inputs.push(message);
     for (const id of slot?.partsByMessage[message.id] ?? []) inputs.push(slot!.parts[id]);
@@ -135,7 +161,7 @@ function Conversation({ cacheKey }: { cacheKey: string }) {
       // Keyboard and screen-reader users land on the revealed message, not back on the toolbar.
       row.tabIndex = -1; row.focus({ preventScroll: true });
       store.setUi({ revealMessage: null });
-    } else if (slot && !s.ui.historyLoading && !order.includes(reveal.messageID)) {
+    } else if (slot && !historyLoading && !order.includes(reveal.messageID)) {
       // The message left the loaded history (reload, deletion): drop the stale request
       // instead of jumping unexpectedly when it reappears later.
       store.setUi({ revealMessage: null });
@@ -166,18 +192,17 @@ function Conversation({ cacheKey }: { cacheKey: string }) {
   };
   // The runtime's event stream is the only source of live status: while it is
   // down, running/idle is not confirmed (a read-only archive has no live state).
-  const live = !!sessionId && !store.isLegacySession(sessionId);
   // A short reconnect is not an outage: only a stalled stream reports itself.
-  const stalled = useStreamStalled(s.connection.streamState, s.connection.streamDownSince);
+  const stalled = useStreamStalled(streamState, streamDownSince);
   const broken = live && stalled;
-  const unconfirmed = broken || (live && !!s.connection.statusError);
+  const unconfirmed = broken || (live && !!statusError);
   // Provenance must be visible: a handed-over chat never pretends the earlier
   // turns were its own.
   const origin = store.handoffOrigin(sessionId);
   return <div className="chat-viewport">
     <div className="chat-scroll" ref={scrollRef} onScroll={() => controller.current?.onScroll()} tabIndex={0} aria-label="История чата">
       <div className="chat-inner" ref={contentRef}>
-        {!sessionId && !s.ui.historyLoading && <div className="welcome">
+        {!sessionId && !historyLoading && <div className="welcome">
           <div className="welcome-mark"><span>⌁</span></div><h1>С чего начнём?</h1><WorkspacePicker />
           <p className="welcome-context">{store.isProjectless() ? 'Задайте вопрос или поручите любую задачу' : 'Работа с файлами выбранного проекта'}</p>
         </div>}
@@ -188,11 +213,11 @@ function Conversation({ cacheKey }: { cacheKey: string }) {
             {origin.session && <button className="btn small ghost" onClick={() => void store.openChat(origin.session!)}>Открыть исходный чат</button>}
           </p></details>
         </div>}
-        {sessionId && s.ui.historyLoading && !slot && <div className="empty-hint">Загрузка истории…</div>}
-        {sessionId && s.ui.historyError && <div className="msg-error" role="alert">{s.ui.historyError}{' '}
-          <button className="btn small ghost" onClick={() => void store.loadHistory(sessionId, s.directory!)}>Повторить</button></div>}
-        {(start > 0 || more) && <button className="history-more" disabled={s.ui.historyLoading} onClick={() => void older()}>
-          {s.ui.historyLoading ? 'Загрузка…' : start ? `${start} предыдущих сообщений` : 'Загрузить более ранние сообщения'}<Icon name="chevron" size={16} />
+        {sessionId && historyLoading && !slot && <div className="empty-hint">Загрузка истории…</div>}
+        {sessionId && historyError && <div className="msg-error" role="alert">{historyError}{' '}
+          <button className="btn small ghost" onClick={() => void store.loadHistory(sessionId, directory!)}>Повторить</button></div>}
+        {(start > 0 || more) && <button className="history-more" disabled={historyLoading} onClick={() => void older()}>
+          {historyLoading ? 'Загрузка…' : start ? `${start} предыдущих сообщений` : 'Загрузить более ранние сообщения'}<Icon name="chevron" size={16} />
         </button>}
         {visibleRows.map((row, index) => {
           const shown = row.kind === 'assistant' ? row.messages : [];
@@ -208,7 +233,7 @@ function Conversation({ cacheKey }: { cacheKey: string }) {
           </div>;
         })}
         {end < order.length && <button className="history-more" onClick={newer}>Следующие сообщения · {order.length - end}<Icon name="chevron" size={16}/></button>}
-        {sessionId && (store.notSent.get(sessionId) ?? []).map(n => (
+        {sessionId && (notSent ?? []).map(n => (
           <div className="history-message" key={`not-sent-${n.id}`}>
             <div className="msg-user"><div className="msg-body"><div className="msg-text">{n.text.length > 4000 ? `${n.text.slice(0, 4000)}…` : n.text}</div></div></div>
             <div className="status-line" role="alert">
@@ -222,16 +247,16 @@ function Conversation({ cacheKey }: { cacheKey: string }) {
         {/* Without a live stream the alert below replaces the spinner: running is unconfirmed. */}
         {!unconfirmed && (question || permission) && <div className="status-line waiting-for-user" role="status">{permission ? 'Ожидает вашего разрешения' : 'Ожидает вашего ответа'}</div>}
         {!unconfirmed && !question && !permission && slot?.status.type === 'busy' && !activeTool && slot.status.inference && <InferenceStatus progress={slot.status.inference} />}
-        {!unconfirmed && !question && !permission && slot?.status.type === 'busy' && (activeTool || !slot.status.inference) && <div className="status-line" role="status"><span className="tool-spinner" aria-hidden />{activeTool?.tool === 'bash'
-          ? 'Выполняется команда. Агент ждёт её результат.' : activeTool ? `Выполняется инструмент: ${activeTool.tool ?? 'инструмент'}` : 'Агент работает…'}</div>}
+        {!unconfirmed && !question && !permission && slot?.status.type === 'busy' && (activeTool || !slot.status.inference) && <div className="status-line" role="status"><span className="tool-spinner" aria-hidden />{activeTool === 'bash'
+          ? 'Выполняется команда. Агент ждёт её результат.' : activeTool ? `Выполняется инструмент: ${activeTool}` : 'Агент работает…'}</div>}
         {!unconfirmed && !question && !permission && slot?.status.type === 'retry' && <div className="status-line" role="status"><span className="tool-spinner" aria-hidden />{slot.status.message ?? 'Повтор подключения…'}</div>}
         {!unconfirmed && !question && !permission && slot?.status.type === 'waiting' && <div className="status-line" role="status">{slot.status.message ?? 'Ожидание следующего шага'}</div>}
         {permission && <PermissionCard key={permission.id} req={permission} onReply={r => store.replyPermission(permission, r)} />}
         {question && <QuestionCard key={question.id} req={question} onReply={(a, files) => store.replyQuestion(question, a, files)} onReject={() => void store.rejectQuestion(question)} />}
         {unconfirmed && <div className="status-line" role="alert">
-          {s.connection.statusError ? `Не удалось проверить состояние чата: ${s.connection.statusError}` : "Нет свежих событий. Выполнение не подтверждено; история сохранена."}
-          <button className="btn" onClick={() => void (s.connection.statusError ? store.retryProjectAccess() : store.retryConnection())}>{s.connection.statusError ? "Проверить доступ к проекту" : "Проверить соединение"}</button>
-          {s.connection.statusError && platform() === "macos" && <a className="btn" href="https://support.apple.com/guide/mac-help/control-access-to-files-and-folders-on-mac-mchld5a35146/mac" target="_blank" rel="noreferrer">Восстановление доступа</a>}
+          {statusError ? `Не удалось проверить состояние чата: ${statusError}` : "Нет свежих событий. Выполнение не подтверждено; история сохранена."}
+          <button className="btn" onClick={() => void (statusError ? store.retryProjectAccess() : store.retryConnection())}>{statusError ? "Проверить доступ к проекту" : "Проверить соединение"}</button>
+          {statusError && platform() === "macos" && <a className="btn" href="https://support.apple.com/guide/mac-help/control-access-to-files-and-folders-on-mac-mchld5a35146/mac" target="_blank" rel="noreferrer">Восстановление доступа</a>}
         </div>}
       </div>
     </div>

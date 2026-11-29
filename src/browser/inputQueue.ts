@@ -1,3 +1,5 @@
+import type { browserInputTarget } from "./view";
+
 export interface BrowserInput { action: string; args: Record<string, unknown> }
 
 /** Native limits (src-tauri/src/browser.rs `panel_tool`). */
@@ -6,7 +8,16 @@ export const WHEEL_LIMIT = 2000;
 const QUEUE_LIMIT = 32;
 
 export const textBytes = (text: string) => new TextEncoder().encode(text).length;
-const sameTarget = (a: BrowserInput, b: BrowserInput) => JSON.stringify(a.args.expected) === JSON.stringify(b.args.expected);
+type InputTarget = ReturnType<typeof browserInputTarget>;
+const target = (input: BrowserInput) => input.args.expected as InputTarget;
+function sameTarget(a: BrowserInput, b: BrowserInput) {
+  if (a.args.scopeKey !== b.args.scopeKey) return false;
+  const first = target(a), next = target(b);
+  if (a.action === "wheel" && first?.geometryRevision !== undefined && next?.geometryRevision !== undefined)
+    return first.geometryRevision === next.geometryRevision && first.instanceId === next.instanceId
+      && first.pageId === next.pageId && first.url === next.url && first.width === next.width && first.height === next.height;
+  return JSON.stringify(first) === JSON.stringify(next);
+}
 
 /**
  * Manual panel input, executed strictly in order and never retried. Typing or
@@ -18,7 +29,8 @@ export class InputQueue {
   private waiting: BrowserInput[] = [];
   private running = false;
 
-  constructor(private run: (input: BrowserInput) => Promise<void>, private limit = QUEUE_LIMIT) {}
+  constructor(private run: (input: BrowserInput) => Promise<void>, private limit = QUEUE_LIMIT,
+    private wheelBatchMs = 0) {}
 
   /** False when the input was refused because too much is already waiting. */
   push(input: BrowserInput): boolean {
@@ -42,11 +54,18 @@ export class InputQueue {
   /** Drop everything not yet started (connection or page context changed). */
   clear() { this.waiting = []; }
 
+  hasWaiting(action: string) { return this.waiting.some(input => input.action === action); }
+
   private async drain() {
     if (this.running) return;
     this.running = true;
     try {
       while (this.waiting.length) {
+        const head = this.waiting[0];
+        if (this.wheelBatchMs && head.action === "wheel" && target(head)?.geometryRevision !== undefined) {
+          await new Promise(resolve => setTimeout(resolve, this.wheelBatchMs));
+          if (this.waiting[0] !== head) continue;
+        }
         const input = this.waiting.shift()!;
         try { await this.run(input); } catch { /* `run` reports its own errors; a failed action is never replayed */ }
       }

@@ -154,7 +154,9 @@ select {
 .browser-scroll { flex: 1; min-height: 0; overflow: auto; background: var(--code-bg); }
 .browser-screen { touch-action: none; position: relative; width: 100%; background: var(--bg); color: var(--text-dim); overflow: hidden; outline-offset: -2px; }
 .browser-screen img { display: block; width: 100%; height: 100%; user-select: none; }
-.browser-screen.stale img { opacity: .6; }
+.browser-pixels { aspect-ratio: 8/5; }
+.browser-pixels:empty, .browser-pixels img[hidden] { display: none; }
+.browser-screen[data-pressed="true"] { outline: 2px solid var(--accent); }
 .browser-screen > p { padding: 28px; font-size: 13px; text-align: center; }
 @container browser (max-width: 440px) {
   .browser-address { flex-wrap: wrap; }
@@ -3238,7 +3240,7 @@ button.message-file{display:inline-flex;align-items:center;gap:10px;color:var(--
 .attachment-preview-toolbar>span{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .attachment-preview-meta{color:var(--text-dim);font-size:12px}
 .attachment-preview-content{flex:1;min-height:0;overflow:auto;padding:12px;display:flex;align-items:center;justify-content:center}
-.attachment-preview-content.image{align-items:flex-start;justify-content:flex-start}.attachment-preview-content.image img{margin:auto;object-fit:contain;border-radius:8px;flex:none}
+.attachment-preview-content.image{align-items:flex-start;justify-content:flex-start}.attachment-preview-content.image img{margin:auto;height:auto;object-fit:contain;border-radius:8px;flex:none}.attachment-preview-content.can-pan{cursor:grab;touch-action:none}.attachment-preview-content.can-pan:active{cursor:grabbing}
 .attachment-preview-content.text{display:block}.attachment-preview-content pre{white-space:pre-wrap;overflow-wrap:anywhere}
 .attachment-preview-content video{max-width:100%;max-height:100%}.attachment-preview-content audio{width:100%}
 .attachment-preview-empty{margin:auto;padding:24px;text-align:center}
@@ -3386,7 +3388,15 @@ button.message-file{display:inline-flex;align-items:center;gap:10px;color:var(--
 
 .generated-images>.btn{margin-top:8px}.generated-images>p[role=status]{margin:6px 0 0;color:var(--text-dim);font-size:.857143rem;overflow-wrap:anywhere}
 .pi-settings ul[aria-label="Диагностика пакета"]{margin:6px 0 0;padding-left:18px;text-align:left}
-.generated-images{margin:12px 0;max-width:760px}.generated-images-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px}.generated-image-preview{display:flex;flex-direction:column;align-items:center;gap:8px;padding:8px;background:var(--panel);color:var(--text);border:1px solid var(--border);border-radius:12px;min-height:160px;cursor:pointer}.generated-image-preview img{width:100%;max-width:256px;aspect-ratio:1;object-fit:contain;border-radius:8px}.generated-images>small{display:block;margin-top:8px;color:var(--text-dim)}
+.generated-images{margin:12px 0;max-width:760px}
+.generated-images-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px}
+.generated-image-preview{display:flex;width:100%;flex-direction:column;align-items:center;gap:8px;padding:8px;background:var(--panel);color:var(--text);border:1px solid var(--border);border-radius:12px;cursor:pointer}
+.generated-image-frame{display:grid;place-items:center;width:min(100%,256px);max-height:256px;background:var(--border);border-radius:8px;overflow:hidden}
+.generated-image-frame img{width:100%;height:100%;object-fit:contain}
+.generated-images>small{display:block;margin-top:8px;color:var(--text-dim)}
+.markdown-image-frame{display:inline-grid;place-items:center;width:min(100%,320px);aspect-ratio:4/3;overflow:hidden;border:0;border-radius:8px;background:var(--panel);color:var(--text)}
+.markdown-image-frame img{width:100%;height:100%;object-fit:contain}
+.markdown-image-open{width:100%;height:100%;min-height:0;padding:0;border:0;background:none;cursor:zoom-in}
 
 .image-generation-settings .setting-control>input[type=checkbox]{width:auto}
 

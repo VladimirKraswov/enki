@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { hubRemoteTool } from "../src-tauri/resources/agent/src/extensions/hub-remote";
+import { hubRemoteTool } from "../src/extensions/hub-remote.ts";
 
 function fakeBroker(overview: unknown) {
   const calls: Array<{ method: string; params: Record<string, unknown> }> = [];

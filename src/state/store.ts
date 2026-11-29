@@ -559,9 +559,20 @@ class Store {
   private runtimeSync: RuntimeSyncHost = {
     queue: queue => this.promptQueue.apply(queue),
     replaceQueues: (queues, scope) => this.promptQueue.replaceAll(queues, scope),
-    dialog: current => { if (this.state.ui.agentDialog?.id !== current?.id) this.patchUi({ agentDialog: current }); },
+    dialog: current => {
+      if (this.state.ui.agentDialog?.id !== current?.id) this.patchUi({ agentDialog: current });
+      else this.mutate({}); // Other entries in the dialog list affect their sidebar rows.
+    },
+    dialogOpened: ({ id, sessionID, directory }) => {
+      if (this.pendingAsks.has(sessionID) || this.agentDialogs.all().some(dialog => dialog.sessionID === sessionID && dialog.id !== id)) return;
+      this.announceAttention(sessionID, directory);
+    },
     schedule: (sessionID, task, id) => {
-      taskScheduler().observe(task ? { type: "schedule.updated", properties: { sessionID, task } } : { type: "schedule.removed", properties: { sessionID, id } });
+      const scheduler = taskScheduler();
+      const previous = task?.state === "sent" ? scheduler.snapshot().find(item => item.id === id) : undefined;
+      scheduler.observe(task ? { type: "schedule.updated", properties: { sessionID, task } } : { type: "schedule.removed", properties: { sessionID, id } });
+      if (previous?.state === "dispatching" && task?.lastAt !== undefined && task.lastAt !== previous.lastAt)
+        this.playEventSound("timer");
       this.mutate({});
     },
     mcp: (sessionID, servers, error) => {
@@ -622,11 +633,12 @@ class Store {
     const version = directory !== null && directory === this.state.directory ? ++this.interactionSnapshotVersion : null;
     const journal = version === null ? null : new HistoryJournal();
     if (journal) this.historyJournals.add(journal);
+    const dialogSnapshot = this.agentDialogs.trackSnapshot();
     try {
       const snapshot = await runtime.client.snapshot(directory);
       if (runtime !== this.runtime || generation !== this.connectionGeneration) return;
       const owns = (id: string) => directory !== null && Object.values(this.state.queues[id]?.items ?? []).some(item => item.directory === directory);
-      applySnapshot(snapshot, directory, owns, this.runtimeSync, this.agentDialogs);
+      applySnapshot({ ...snapshot, dialogs: dialogSnapshot.merge(snapshot.dialogs) }, directory, owns, this.runtimeSync, this.agentDialogs);
       // Both interaction kinds are authoritative. A completed answer and newer
       // stream events must never be revived by an earlier in-flight snapshot.
       if (version !== null && version === this.interactionSnapshotVersion && dirGeneration === this.directoryGeneration
@@ -637,7 +649,10 @@ class Store {
         for (const event of journal.events) if (event.type.startsWith("permission.") || event.type.startsWith("question.")) reduceEvent(chat, { ...event, id: undefined });
         this.mutate({ chat });
       }
-    } finally { if (journal) this.historyJournals.delete(journal); }
+    } finally {
+      dialogSnapshot.release();
+      if (journal) this.historyJournals.delete(journal);
+    }
   }
 
   /** Fallback refresh used only while the runtime-wide stream is not open. */
@@ -917,6 +932,7 @@ class Store {
     const gen = ++this.connectionGeneration;
     this.patchUi({ handoffSource: null, agentDialog: null });
     this.agentDialogs.clear();
+    this.errorSoundAt.clear();
     this.mutate({ projectSessionLists: {}, recentSessionList: emptyRecentList() });
     this.directoryGeneration++;
     this.streamAbort?.abort();
@@ -3225,10 +3241,8 @@ class Store {
   }
 
   /** Assign a sound (or none) to a notification event. */
-  setEventSound(event: string, sound: string): void {
-    const next = { ...(this.state.prefs.sounds ?? {}) };
-    if (sound) next[event] = sound; else delete next[event];
-    this.mutate(s => ({ prefs: { ...s.prefs, sounds: next } }));
+  setEventSound(event: SoundEvent, sound: string): void {
+    this.mutate(s => ({ prefs: { ...s.prefs, sounds: { ...s.prefs.sounds, [event]: sound } } }));
     this.persistPrefs();
   }
 
@@ -3241,9 +3255,6 @@ class Store {
   }
 
   async setAccessMode(mode: AccessMode) {
-    // Computer control follows the same switch: "Полный доступ" unlocks
-    // foreground/desktop automation, anything narrower keeps the safe default.
-    void this.syncComputerPolicy(mode);
     if (!this.accessChangeAllowed()) {
       this.patchUi({ toast: "Остановите ответ, чтобы изменить режим доступа." });
       return;
@@ -3268,12 +3279,26 @@ class Store {
         this.mutate((s) => ({
           sessions: s.sessions.map((x) => (x.id === id ? updated : x)),
         }));
+        if (this.state.activeSessionId === id && !this.currentHost()) void this.syncComputerPolicy(accessMode(updated.permission));
         if (directory) await this.refreshPermissionSnapshot(backend, generation, directory);
       }
     } catch (e) {
       this.patchUi({ toast: `Не удалось изменить доступ: ${errText(e)}` });
     } finally {
       this.accessChanging = false;
+    }
+  }
+
+  async revokeAccessGrants() {
+    const id = this.state.activeSessionId, directory = this.state.directory, backend = this.runtime;
+    const generation = this.connectionGeneration;
+    if (!id || !directory || !backend) return;
+    const current = () => generation === this.connectionGeneration && id === this.state.activeSessionId && directory === this.state.directory;
+    try {
+      const { revoked } = await backend.client.revokeAccessGrants(id, directory);
+      if (current()) this.patchUi({ toast: revoked ? `Отозвано разрешений: ${revoked}` : "В этом чате нет запомненных разрешений." });
+    } catch (error) {
+      if (current()) this.patchUi({ toast: `Не удалось отозвать разрешения: ${errText(error)}` });
     }
   }
 
@@ -3806,7 +3831,9 @@ class Store {
     // Queue, dialog, schedule, notice and broker events never reach the chat reducer.
     if (routeRuntimeEvent(event, this.runtimeSync, this.agentDialogs)) return;
     this.indexSidebarEvent(event);
-    if ((event.type === "session.status" || event.type === "session.idle" || event.type === "session.error") &&
+    if (typeof event.properties?.sessionID === "string")
+      this.observeActivityFailure(event, event.properties.sessionID, this.state.directory ?? undefined);
+    if ((event.type === "session.status" || event.type === "session.idle") &&
         typeof event.properties?.sessionID === "string") {
       this.observeSessionStatus(
         event.properties.sessionID,
@@ -3966,10 +3993,11 @@ class Store {
    * A redelivered idle carries the same stamp, so it never announces twice —
    * even minutes later, after the person already read the result. */
   private announcedCompletion = new Map<string, { at: number; updated: number }>();
+  private errorSoundAt = new Map<string, number>();
 
   /** True while an interaction waits for this session's answer. */
   sessionNeedsAnswer(id: string): boolean {
-    return (this.pendingAsks.get(id)?.size ?? 0) > 0;
+    return this.pendingAsks.has(id) || this.agentDialogs.all().some(dialog => dialog.sessionID === id);
   }
 
   private observePendingAsk(id: string, requestID: string, open: boolean, directory?: string): void {
@@ -3984,9 +4012,7 @@ class Store {
     this.mutate(() => ({}));
   }
 
-  /** Mark a chat that needs the person: unread dot plus one chime per event. */
-  private announceAttention(id: string, directory?: string): void {
-    if (!this.visibleActivity(id) || this.isViewing(id)) return;
+  private markActivityUnread(id: string, directory?: string): void {
     let unread = { ...this.state.prefs.unreadSessions, [id]: {
       time: Date.now(), directory: this.activityDirectories.get(id) ?? directory,
     } };
@@ -3994,10 +4020,16 @@ class Store {
       .sort((a, b) => a[1].time - b[1].time).slice(-500));
     this.mutate(s => ({ prefs: { ...s.prefs, unreadSessions: unread } }));
     this.persistPrefs();
-    this.playEventSound("complete");
   }
 
-  private finishActivity(id: string, _status: SessionStatus, directory?: string): void {
+  /** Mark a chat that needs the person: unread dot plus one chime per event. */
+  private announceAttention(id: string, directory?: string): void {
+    if (!this.visibleActivity(id) || this.isViewing(id)) return;
+    this.markActivityUnread(id, directory);
+    this.playEventSound("attention");
+  }
+
+  private finishActivity(id: string, directory?: string): void {
     if (!this.visibleActivity(id) || this.isViewing(id)) return;
     // Identity comparison of freshly built status objects never matched, so every
     // redelivered idle re-announced the same completion. The marker is keyed to
@@ -4007,14 +4039,20 @@ class Store {
     const previous = this.announcedCompletion.get(id);
     if (previous && now - previous.at < 2_000) return;
     this.announcedCompletion.set(id, { at: now, updated: Math.max(stamped, previous?.updated ?? 0) });
-    let unread = { ...this.state.prefs.unreadSessions, [id]: {
-      time: Date.now(), directory: this.activityDirectories.get(id) ?? directory,
-    } };
-    if (Object.keys(unread).length > 500) unread = Object.fromEntries(Object.entries(unread)
-      .sort((a, b) => a[1].time - b[1].time).slice(-500));
-    this.mutate(s => ({ prefs: { ...s.prefs, unreadSessions: unread } }));
-    this.persistPrefs();
-    this.playEventSound("attention");
+    this.markActivityUnread(id, directory);
+    if (!this.errorSoundAt.has(id)) this.playEventSound("complete");
+  }
+
+  private observeActivityFailure(event: ServerEvent, id: string, directory?: string): boolean {
+    if (event.type !== "session.error" && (event.type !== "session.outcome"
+        || (event.properties?.state !== "failed" && event.properties?.state !== "cancelled"))) return false;
+    const now = Date.now(), previous = this.errorSoundAt.get(id);
+    if (previous === undefined || now - previous >= 5_000) {
+      this.errorSoundAt.set(id, now);
+      this.observeSessionStatus(id, { type: "idle" }, directory, true);
+      this.playEventSound("error");
+    }
+    return true;
   }
 
   private observeSessionStatus(id: string, status: SessionStatus, directory?: string, completed = false): void {
@@ -4047,6 +4085,7 @@ class Store {
     if (running) {
       // A new turn resets the marker: its completion must notify again.
       this.announcedCompletion.delete(id);
+      if (!wasRunning) this.errorSoundAt.delete(id);
       this.clearUnread(id);
     }
     if (running || status.type === "waiting") this.ensureActivitySweep();
@@ -4055,12 +4094,12 @@ class Store {
       ?? this.state.prefs.projectlessSessions?.find(x => x.id === id);
     if (known) {
       this.rememberActivitySession(known);
-      if (finished) this.finishActivity(id, status, directory);
+      if (finished) this.finishActivity(id, directory);
     } else {
       const backend = this.backend, generation = this.connectionGeneration;
       void this.resolveActivitySession(id, directory).then(session => {
         if (session && finished && backend === this.backend && generation === this.connectionGeneration)
-          this.finishActivity(id, status, directory);
+          this.finishActivity(id, directory);
       });
     }
     if (finished && this.hubCatalogPending) queueMicrotask(() => void this.ensureHubModels().catch(() => {}));
@@ -4101,7 +4140,7 @@ class Store {
           this.forgetActivity(id);
           return;
         }
-        if (payload.type === "question.asked" || payload.type === "permission.asked" || payload.type === "dialog.asked") {
+        if (payload.type === "question.asked" || payload.type === "permission.asked") {
           const request = (payload.properties as { id?: unknown }).id;
           if (typeof request === "string" && request) this.observePendingAsk(id, request, true, directory);
           return;
@@ -4111,15 +4150,7 @@ class Store {
           if (typeof request === "string" && request) this.observePendingAsk(id, request, false, directory);
           return;
         }
-        if (payload.type === "session.error") {
-          this.observeSessionStatus(id, { type: "idle" }, directory, false);
-          const lastError = this.announcedCompletion.get(id);
-          if (!lastError || Date.now() - lastError.at > 5_000) {
-            this.announcedCompletion.set(id, { at: Date.now(), updated: lastError?.updated ?? 0 });
-            this.playEventSound("error");
-          }
-          return;
-        }
+        if (this.observeActivityFailure(payload, id, directory)) return;
         if (payload.type === "session.status" || payload.type === "session.idle") {
           this.observeSessionStatus(id,
             payload.type === "session.status"
@@ -4150,6 +4181,7 @@ class Store {
     this.activityDirectories.delete(id);
     this.activitySessions.delete(id);
     this.statusObservedAt.delete(id);
+    this.errorSoundAt.delete(id);
     this.activityRevisions.set(id, (this.activityRevisions.get(id) ?? 0) + 1);
     const unreadSessions = { ...this.state.prefs.unreadSessions };
     delete unreadSessions[id];

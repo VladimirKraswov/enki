@@ -2,7 +2,8 @@ import { useStreamStalled } from "./useStreamStalled";
 import {turnImageResults} from "../images/results";
 import {imageJobRefs} from "../images/jobs";
 import { imageReference } from '../../src-tauri/resources/agent/src/policy/image-reference';
-import { partsPresentation } from '../chat/presentation';
+import { partsPresentation, selectedMessageParts } from '../chat/presentation';
+import type { AppState } from '../state/types';
 import { groupToolActivities } from '../chat/activity';
 import { toolActivitySummary } from '../chat/activity';
 import { executionEvidence, executionLabel, type ExecutionEvidence } from '../chat/execution';
@@ -112,7 +113,7 @@ export const ToolPartView = memo(function ToolPartView({
         : dur ? <span className="tool-duration">{dur}</span> : undefined}
       defaultOpen={st.status === "error"}
     >
-      <ImageProgress state={st} tool={part.tool} />
+      {imageJobRefs([part]).length === 0 && <ImageProgress state={st} tool={part.tool} />}
       <ToolDetails state={st} />
     </Fold>
 
@@ -203,9 +204,10 @@ export function PartView({ part, evidence }: { part: MessagePart; evidence?: Exe
 
 /** Connection state through the same selector the rest of the render uses, so a
  * short reconnect does not repaint tool statuses as unconfirmed. */
+const selectStreamHealth = (s: AppState) => ({ state: s.connection.streamState, since: s.connection.streamDownSince });
 function useConnectionStalled(): boolean {
-  const connection = useAppSelector(s => s.connection);
-  return useStreamStalled(connection.streamState, connection.streamDownSince);
+  const { state, since } = useAppSelector(selectStreamHealth);
+  return useStreamStalled(state, since);
 }
 
 function usePartsPresentation(sessionId: string, messageIds: readonly string[], stalled: boolean) {
@@ -374,10 +376,13 @@ function MessageAttachmentViewer({sessionId, initialKey, onClose}: {sessionId:st
   return <AttachmentViewer files={stable.current} initialKey={initialKey} onClose={onClose}/>;
 }
 
-export function UserMessageView({ message }: { message: UserMessage }) {
+export const UserMessageView = memo(function UserMessageView({ message }: { message: UserMessage }) {
   const [viewedFile,setViewedFile] = useState<string|null>(null);
-  const ids = useMemo(() => [message.id], [message.id]);
-  const allParts = usePartsPresentation(message.sessionID, ids, useConnectionStalled()).parts;
+  const select = useMemo(() => {
+    const parts = selectedMessageParts(message.sessionID, [message.id]);
+    return (s: AppState) => ({ parts: parts(s) });
+  }, [message.id, message.sessionID]);
+  const { parts: allParts } = useAppSelector(select);
   const parts = allParts.filter(
     (p) => p.type === "text" && !p.synthetic && !p.ignored,
   );
@@ -402,7 +407,7 @@ export function UserMessageView({ message }: { message: UserMessage }) {
     {viewedFile && <MessageAttachmentViewer sessionId={message.sessionID} initialKey={viewedFile} onClose={()=>setViewedFile(null)}/>}
     <div className="message-footer"><MessageTimestamp value={message.time.created}/><CopyButton text={text} label="Копировать сообщение" compact/><MessageEdit message={message} text={text}/></div>
   </div>;
-}
+});
 
 export function PermissionCard({
   req,
@@ -427,12 +432,19 @@ export function PermissionCard({
       role="alertdialog"
       aria-busy={sending}
       aria-label="Запрос разрешения"
+      onKeyDown={event => {
+        if (event.key !== "Escape") return;
+        event.preventDefault();
+        event.stopPropagation();
+        void answer("reject");
+      }}
     >
       <div className="caption">Нужно разрешение</div>
       <div className="body">
         Агент просит разрешение <b>{req.permission}</b>
         {req.tool?.callID ? " для вызова инструмента" : ""}.
       </div>
+      {typeof req.metadata?.title === "string" && <p>{req.metadata.title}</p>}
       {req.patterns && req.patterns.length > 0 && (
         <div className="patterns">{req.patterns.join("\n")}</div>
       )}

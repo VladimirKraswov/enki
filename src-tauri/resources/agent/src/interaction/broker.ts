@@ -110,8 +110,16 @@ export class InteractionBroker {
     this.attachments?.release(`question:${sessionID}`);
   }
 
+  revokeGrants(sessionID: string, directory: string): number {
+    return this.db.transaction(() => {
+      const { changes } = this.db.run("DELETE FROM permission_grants WHERE session_id=?", sessionID);
+      this.journal.append(directory, sessionID, { type: "permission.grants_revoked", properties: { sessionID, count: changes, by: "user" } });
+      return changes;
+    });
+  }
+
   private start<T extends RequestScope, A>(map: Map<string, Pending<T, A>>, request: T, directory: string,
-    options: { signal?: AbortSignal; timeout: number; cancelled: A; asked: ServerEventDTO;
+    options: { signal?: AbortSignal; timeout: number; cancelled: A; asked: ServerEventDTO; audit?: ServerEventDTO;
       replied(answer: A, by: By): ServerEventDTO; commit?(answer: A): void }): Promise<A> {
     if (options.signal?.aborted) return Promise.resolve(options.cancelled);
     return new Promise<A>((resolve, reject) => {
@@ -161,7 +169,8 @@ export class InteractionBroker {
         this.db.transaction(() => {
           this.db.afterRollback(() => { storageFailure("request", requestCause ?? new Error("Enclosing permission-request transaction rolled back.")); });
           try {
-            this.journal.append(directory, request.sessionID, options.asked);
+            if (options.audit) this.journal.append(directory, request.sessionID, options.audit);
+            this.journal.append(directory, request.sessionID, options.asked, !!options.audit);
             this.db.afterCommit(() => { askedCommitted = true; });
           } catch (cause) { requestCause = cause; throw cause; }
         });
@@ -175,7 +184,7 @@ export class InteractionBroker {
   }
 
   askPermission(ask: PermissionAsk): Promise<PermissionReply> {
-    const preview = permissionPreview(ask.pattern);
+    const preview = permissionPreview(ask.pattern).slice(0, 4000);
     const request: PermissionRequestDTO = {
       id: `perm_${randomUUID()}`, sessionID: ask.sessionID, permission: ask.permission,
       patterns: [preview], always: [preview],
@@ -188,6 +197,7 @@ export class InteractionBroker {
     return this.start<PermissionRequestDTO, PermissionReply>(this.permissions, request, ask.directory, {
       signal: ask.signal, timeout: this.timeout(), cancelled: "reject",
       asked: { type: "permission.asked", properties: { ...request } },
+      audit: { type: "permission.requested", properties: { sessionID: ask.sessionID, requestID: request.id, permission: ask.permission } },
       replied: (reply, by) => ({ type: "permission.replied", properties: { sessionID: ask.sessionID, requestID: request.id, reply, by } }),
       commit: reply => {
         if (reply !== "always") return;

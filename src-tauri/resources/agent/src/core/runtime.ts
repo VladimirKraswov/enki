@@ -468,7 +468,7 @@ export class Runtime {
       extensions: [
         ...enkiExtensions({
           sessionID: record.id, directory: record.directory,
-          rules: () => this.catalog.get(record.id)?.permission ?? [],
+          rules: () => this.catalog.toolRules(record.id, record.directory),
           workshop: () => this.catalog.get(record.id)?.workshop ?? false,
         }, { broker: this.interactions, journal: this.journal, pool: this.pool, scheduler: this.scheduler, defaultPolicy: () => this.settings().defaultPolicy, capabilities: caps,
           projectContext: directory => this.projectContext(directory),

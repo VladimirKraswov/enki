@@ -2,12 +2,13 @@ import { afterEach, expect, it, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { decide, outsideDirectory } from "../src/interaction/access.ts";
+import { decide, evaluate, outsideDirectory } from "../src/interaction/access.ts";
 import { exactIdentity, permissionPreview, storedGrant } from "../src/interaction/grants.ts";
 import { prepareToolPaths, normalizeToolPath } from "../src/interaction/access-paths.ts";
 import { InteractionBroker } from "../src/interaction/broker.ts";
 import { Database } from "../src/store/db.ts";
 import { EventJournal } from "../src/store/events.ts";
+import { SessionCatalog } from "../src/sessions/catalog.ts";
 
 const fixtures: Array<() => void> = [];
 afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); for (const close of fixtures.splice(0)) close(); });
@@ -21,6 +22,56 @@ function fixture() {
   return { root, project, external, db, events, broker };
 }
 const denyExternal = [{ permission: "external_directory", pattern: "*", action: "deny" as const }];
+
+it("only an absent stored policy inherits the runtime mode", () => {
+  const f = fixture(), catalog = new SessionCatalog(f.db, f.events);
+  catalog.insert({ id: "fixture-session", directory: f.project, title: "Policy", created: 1, updated: 1,
+    permission: null, archived: null, parentId: null, sessionFile: null, origin: { kind: "pi" }, workshop: false, model: null });
+  expect(catalog.get("fixture-session")?.permission).toBeNull();
+  expect(catalog.toolRules("missing", f.project)).toEqual([{ permission: "*", pattern: "*", action: "deny" }]);
+  for (const stored of ["{", '{"action":"allow"}']) {
+    f.db.run("UPDATE sessions SET permission=? WHERE id=?", stored, "fixture-session");
+    expect(catalog.get("fixture-session")?.permission).toEqual([{ permission: "*", pattern: "*", action: "deny" }]);
+    catalog.update("fixture-session", { title: "Renamed" });
+    expect(f.db.get("SELECT permission FROM sessions WHERE id=?", "fixture-session")?.permission).toBe(stored);
+  }
+});
+
+it("records the permission decision without persisting live tool arguments", async () => {
+  const f = fixture(), argument = "fixture confidential command argument";
+  const pending = f.broker.askPermission({ sessionID: "fixture-session", directory: f.project, permission: "edit",
+    pattern: argument, tool: "write", callID: "c", title: "Write", summary: argument });
+  const req = f.broker.pendingPermissions()[0];
+  expect(req.patterns).toEqual([argument]);
+  expect(f.broker.replyPermission(req.id, "reject")).toBe(true);
+  await expect(pending).resolves.toBe("reject");
+  const rows = f.db.all("SELECT payload,time FROM events ORDER BY seq");
+  expect(JSON.stringify(rows)).not.toContain(argument);
+  expect(rows.map(row => JSON.parse(String(row.payload)))).toEqual([
+    expect.objectContaining({ type: "permission.requested", properties: expect.objectContaining({ requestID: req.id }) }),
+    expect.objectContaining({ type: "permission.replied", properties: expect.objectContaining({ requestID: req.id, reply: "reject", by: "user" }) }),
+  ]);
+});
+
+it("revokes remembered grants for just the requested session and records the decision", async () => {
+  const f = fixture(), row = storedGrant({ permission: "edit", identity: exactIdentity("edit", "fixture") });
+  for (const id of ["fixture-session", "another-session"]) f.db.run(
+    "INSERT INTO permission_grants(session_id,permission,pattern,created) VALUES(?,?,?,?)", id, row.permission, row.pattern, 1);
+  expect(f.broker.revokeGrants("fixture-session", f.project)).toBe(1);
+  expect(f.broker.grants("fixture-session")).toEqual([]);
+  expect(f.broker.grants("another-session")).toHaveLength(1);
+  expect(f.db.all("SELECT payload FROM events WHERE type='permission.grants_revoked'")).toHaveLength(1);
+});
+
+it("treats Windows separators as literals and uses the last matching rule", () => {
+  const rules = [
+    { permission: "edit", pattern: "C:\\work\\*.txt", action: "allow" as const },
+    { permission: "edit", pattern: "C:\\work\\account?.txt", action: "deny" as const },
+  ];
+  expect(evaluate(rules, "edit", "C:\\work\\note.txt")).toBe("allow");
+  expect(evaluate(rules, "edit", "C:\\work\\account1.txt")).toBe("deny");
+  expect(evaluate(rules, "edit", "C:\\elsewhere\\note.txt")).toBeNull();
+});
 
 it("keeps the recap of completed work in the question event sent to the client", async () => {
   const f = fixture();

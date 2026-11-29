@@ -2,6 +2,7 @@
 // real step/percent line when the service reports it. A clock is not progress,
 // so only actual step/percent/stage numbers are shown as numbers.
 import type { ToolState } from "../api/types";
+import { codeImageTool } from "../images/jobs";
 
 const IMAGE_TOOLS = new Set(["generate_image", "edit_image", "generate_icon_pack", "image_status"]);
 
@@ -26,11 +27,11 @@ function parseProgress(state: ToolState): Progress | null {
 }
 
 export function imageTool(tool?: string): boolean {
-  return !!tool && IMAGE_TOOLS.has(tool);
+  return !!tool && IMAGE_TOOLS.has(tool.replace(/^mesh_enki_images_/, ""));
 }
 
 export function ImageProgress({ state, tool }: { state: ToolState; tool?: string }) {
-  if (tool === "code_execute") {
+  if (codeImageTool(tool)) {
     const code = typeof state.input === "object" && state.input ? (state.input as { code?: unknown }).code : null;
     const drawing = typeof code === "string" && /\$\.image\.(draw|generate|edit)/.test(code);
     if (!drawing) return null;

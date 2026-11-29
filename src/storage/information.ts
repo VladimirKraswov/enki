@@ -1,4 +1,4 @@
-import type {Session} from '../api/types';
+import type {RecentSessionCursor,Session} from '../api/types';
 export interface SessionStorage {path:string;bytes:number;messages?:number;kind:'file'|'payload'}
 export interface InformationRow {session:Session;engine:'OpenCode'|'Pi';storage?:SessionStorage}
 export function formatBytes(bytes:number):string {
@@ -9,10 +9,10 @@ export function formatBytes(bytes:number):string {
 export function informationTotals(rows:InformationRow[]){
  const known=rows.filter(row=>row.storage);return {bytes:known.reduce((sum,row)=>sum+row.storage!.bytes,0),known:known.length,total:rows.length};
 }
-export async function projectSessionIndex(directory:string,signal:AbortSignal,page:(archived:boolean,cursor:number|undefined,signal:AbortSignal,directory:string)=>Promise<{sessions:Session[];cursor:number|null}>):Promise<Session[]> {
+export async function projectSessionIndex(directory:string,signal:AbortSignal,page:(archived:boolean,cursor:RecentSessionCursor|undefined,signal:AbortSignal,directory:string)=>Promise<{sessions:Session[];cursor:RecentSessionCursor|null}>):Promise<Session[]> {
  const rows=new Map<string,Session>();
  for(const archived of [false,true]){
-  let cursor:number|undefined;const seen=new Set<number>();
+  let cursor:RecentSessionCursor|undefined;const seen=new Set<RecentSessionCursor>();
   for(let count=0;count<100;count++){
    signal.throwIfAborted();const result=await page(archived,cursor,signal,directory);
    for(const session of result.sessions)if(session.directory===directory)rows.set(session.id,session);

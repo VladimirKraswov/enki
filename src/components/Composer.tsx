@@ -398,8 +398,12 @@ export function Composer() {
               options={[
                 ...accessOptions,
                 ...(store.getAccessMode() === "custom" ? [{value: "custom", label: "Свои разрешения", detail: "Правила этой сессии"}] : []),
+                ...(s.activeSessionId && s.directory ? [{value: "revoke", label: "Отозвать запомненные разрешения", detail: "Только для этого чата"}] : []),
               ]}
-              onChange={(mode) => mode !== "custom" && void store.setAccessMode(mode as AccessMode)}
+              onChange={(mode) => {
+                if (mode === "revoke") void store.revokeAccessGrants();
+                else if (mode !== "custom") void store.setAccessMode(mode as AccessMode);
+              }}
             />
           </div>
           <div className="composer-controls-right">

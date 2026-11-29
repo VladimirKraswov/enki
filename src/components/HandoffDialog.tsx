@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { Session } from "../api/types";
+import type { RecentSessionCursor, Session } from "../api/types";
 import { store, useAppState } from "../state/store";
 import { deliverHandoff, handoffConnection, handoffText, prepareHandoff, recipientProfile,
   type HandoffConnection, type HandoffSource, type DeliveryReceipt } from "../state/handoff";
@@ -26,7 +26,7 @@ function HandoffForm({ session }: { session: Session }) {
   const [directory, setDirectory] = useState("");
   const [search, setSearch] = useState("");
   const [sessions, setSessions] = useState<Session[]>([]);
-  const [cursor, setCursor] = useState<number | null>(null);
+  const [cursor, setCursor] = useState<RecentSessionCursor | null>(null);
   const [selected, setSelected] = useState<Session | null>(null);
   const [context, setContext] = useState("");
   const [instruction, setInstruction] = useState("");
