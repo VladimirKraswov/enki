@@ -307,7 +307,11 @@ const server = http.createServer(async (req, res) => {
       const queueMs = performance.now() - queuedAt;
       if (requestSignal.aborted) throw new Error('Cancelled');
       if (manual && key !== selectedKey) throw new Error('Selected chat changed; no input sent');
-      if (request.expected) currentSession().view.assertCurrent(request.expected);
+      if (request.expected) {
+        if (request.expected.instanceId !== undefined && request.expected.instanceId !== instanceId)
+          throw new Error('Browser restarted; inspect a fresh frame before manual input');
+        currentSession().view.assertCurrent(request.expected, request.method);
+      }
       if (request.method === 'desktop/mode') {
         currentSession().view.setMode(request.mode);
         await fs.writeFile(path.join(root, 'interaction.json'), JSON.stringify({ mode: request.mode }), { mode: 0o600 });
@@ -417,47 +421,50 @@ const server = http.createServer(async (req, res) => {
   }
 });
 async function captureFrame(observedPageId) {
-  const key = selectedKey, scope = selectedScope, owned = sessions.get(key);
-  if (!owned?.context) return { browserOpen: false, busy: false, tabs: [], scope };
-  // One latest-wins capture at a time. A second observer (panel vs monitor)
-  // waits for the capture already in flight instead of recursing into its own.
-  if (owned.frameFlight) {
-    await owned.frameFlight.catch(() => {});
-    if (owned.frameFlightPageId === observedPageId) {
-      const shared = await owned.frameFlight.catch(() => null);
-      if (shared) return { ...shared, scope: selectedScope, scopeKey: selectedKey };
-      return { browserOpen: false, busy: false, tabs: [], scope: selectedScope };
-    }
+  const key = selectedKey, scope = selectedScope, selection = selectionRevision;
+  const owned = sessions.get(key), context = owned?.context;
+  const empty = () => ({ browserOpen: false, busy: false, tabs: [], scope: selectedScope, instanceId });
+  const current = () => selection === selectionRevision && key === selectedKey && owned?.context === context;
+  if (!context) return empty();
+  let flight = owned.frameFlight;
+  // Capture is shared only by observers of the same tab and selection.
+  const sameFlight = value => value.pageId === observedPageId && value.context === context && value.selection === selection;
+  if (flight && !sameFlight(flight)) {
+    await flight.work.catch(() => {});
+    if (!current()) return empty();
+    flight = owned.frameFlight;
+    if (flight && !sameFlight(flight))
+      throw new Error('Another browser view is being captured');
   }
-  if (!owned.frameFlight) {
-    owned.frameFlightPageId = observedPageId;
-    owned.frameFlight = (async () => {
-      try { return await owned.view.frame(owned.context, observedPageId); }
-      catch (error) {
-        if (error.frameChanged) return owned.view.frame(owned.context, observedPageId);
+  if (!flight) {
+    const capture = { pageId: observedPageId, context, selection, work: undefined };
+    capture.work = (async () => {
+      try {
+        const frame = await owned.view.frame(context, observedPageId);
+        if (!frame.stale || frame.staleReason === 'paint') {
+          owned.captureFailures = 0;
+          owned.lastFrameError = null;
+        } else await recordCaptureFailure(owned, context, frame.staleReason);
+        return frame;
+      } catch (error) {
+        if (!error.frameChanged) await recordCaptureFailure(owned, context, String(error?.message || 'capture').slice(0, 120));
         throw error;
       }
-    })().finally(() => { owned.frameFlight = undefined; });
+    })().finally(() => { if (owned.frameFlight === capture) owned.frameFlight = undefined; });
+    owned.frameFlight = flight = capture;
   }
-  let frame;
-  try {
-    frame = await owned.frameFlight;
+  const frame = await flight.work;
+  if (!current()) return empty();
+  return { ...frame, scope, scopeKey: key, instanceId };
+}
+async function recordCaptureFailure(owned, context, reason) {
+  if (owned.context !== context) return;
+  owned.captureFailures = (owned.captureFailures || 0) + 1;
+  owned.lastFrameError = reason;
+  if (owned.captureFailures >= 3) {
     owned.captureFailures = 0;
-    owned.lastFrameError = null;
-  } catch (error) {
-    // A projection that keeps failing means the shared browser itself is gone
-    // (crash, killed process, lost connection). Verify once instead of
-    // retrying a dead context forever: the next call then launches a fresh one.
-    owned.captureFailures = (owned.captureFailures || 0) + 1;
-    owned.lastFrameError = String(error?.message || 'capture').slice(0, 120);
-    if (owned.captureFailures >= 3) {
-      owned.captureFailures = 0;
-      await recoverContext(owned);
-    }
-    throw error;
+    await recoverContext(owned);
   }
-  if (selectedKey !== key) return { browserOpen: false, busy: false, tabs: [], scope: selectedScope };
-  return { ...frame, scope, scopeKey: key };
 }
 /** Drop a browser context whose process no longer answers, so the next action
  * starts a healthy browser. It never closes a browser that is still connected. */

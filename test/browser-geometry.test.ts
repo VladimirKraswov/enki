@@ -75,6 +75,64 @@ it("a scroll during capture cannot publish old pixels as fresh", async () => {
   f.view.failed();release(Buffer.from("old pixels"));
   await expect(pending).rejects.toMatchObject({frameChanged:true});
 });
+
+it("manual wheel batches retain their target while clicks still require the scrolled pixels", async () => {
+  const f = fixture();
+  f.page.mouse = { wheel: vi.fn() };
+  const initial = await f.view.frame(f.context);
+  await f.view.manual("desktop/wheel", { dy: 80 });
+  expect(() => f.view.assertCurrent(initial, "desktop/wheel")).not.toThrow();
+  expect(() => f.view.assertCurrent(initial, "desktop/click")).toThrow("Page changed");
+  await f.view.resize(640, 480);
+  expect(() => f.view.assertCurrent(initial, "desktop/wheel")).toThrow("Page changed");
+});
+
+it("a warm cast keeps its actual scroll revision and avoids a screenshot while awaiting a paint", async () => {
+  const f = fixture();
+  let emit!: (event: { data: string; sessionId: number }) => void;
+  f.context.newCDPSession = async () => ({ send: vi.fn(async () => {}), detach: vi.fn(), on: (name: string, listener: typeof emit) => {
+    if (name === "Page.screencastFrame") emit = listener;
+  } });
+  f.page.mouse = { wheel: vi.fn() };
+  await f.view.frame(f.context);
+  emit({ data: "Zml4dHVyZTE=", sessionId: 1 });
+  const initial = await f.view.frame(f.context);
+  f.page.screenshot.mockClear();
+  await f.view.manual("desktop/wheel", { dy: 80 });
+  const held = await f.view.frame(f.context);
+  expect(held.image).toBe(initial.image);
+  expect(held.revision).toBe(initial.revision);
+  expect(held.stale).toBe(true);
+  expect(f.page.screenshot).not.toHaveBeenCalled();
+  emit({ data: "Zml4dHVyZTI=", sessionId: 2 });
+  const fresh = await f.view.frame(f.context);
+  expect(fresh.revision).toBeGreaterThan(initial.revision);
+  expect(fresh.image).not.toBe(initial.image);
+});
+
+it("a failed capture for a different tab cannot reuse pixels from the previous tab", async () => {
+  const f = fixture();
+  const second = { ...f.page, url: () => "http://other/", screenshot: vi.fn(async () => { throw Error("unavailable"); }) };
+  await f.view.page();
+  f.context.pages = () => [f.page, second];
+  const initial = await f.view.frame(f.context);
+  const other = initial.tabs.find(tab => tab.url === "http://other/")!;
+  expect(other.id).not.toBe(initial.pageId);
+  await expect(f.view.frame(f.context, other.id)).rejects.toThrow("unavailable");
+});
+
+it("a passive tab navigation does not invalidate the coordinates of the active tab", async () => {
+  const f = fixture();
+  const mainFrame = {};
+  const other = { ...f.page, url: () => "http://background/", on: vi.fn(), mainFrame: () => mainFrame };
+  await f.view.page();
+  f.context.pages = () => [f.page, other];
+  const initial = await f.view.frame(f.context);
+  await f.view.frame(f.context, initial.tabs.find(tab => !tab.active)!.id);
+  other.on.mock.calls.find(([name]) => name === "framenavigated")![1](mainFrame);
+  expect(f.view.state().revision).toBeGreaterThan(initial.revision!);
+  expect(() => f.view.assertCurrent(initial, "desktop/click")).not.toThrow();
+});
 it("continuous manual keyboard entry retains the panel revision", async () => {
   const f=fixture();await f.observe();const old=await f.view.frame(f.context);
   await f.view.before(f.client,{name:"browser_keyboard_type",arguments:{text:"a"}},"user");f.view.failed();

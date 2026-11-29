@@ -6,6 +6,9 @@ export function createView(getContext) {
   let busy = false;
   let attached;
   let revision = 0;
+  let geometryRevision = 0;
+  let scrollRevision = 0;
+  let changedAt = 0;
   let observationEpoch = 0;
   let interruptionEpoch = 0;
   let navigationEpoch = 0;
@@ -26,10 +29,13 @@ const FRAME_BUDGET_MS = 1600;
 // poll, no cost at all while the page is static, and frames appear as soon as
 // something changes. A screenshot stays as the fallback path.
 const CAST_IDLE_MS = 6000;
+const CAST_PAINT_GRACE_MS = 180;
 // Pages with a live screencast. A Set (not a WeakMap) because idle shutdown
 // must be able to iterate them; entries are removed on close, resize and stop.
 const casts = new WeakMap();
 const castPages = new Set();
+const castStarts = new WeakMap();
+const castEpochs = new WeakMap();
   const watched = new WeakSet();
   let mode = 'fast';
   let size = { width: 1280, height: 800 };
@@ -40,6 +46,12 @@ const castPages = new Set();
   const humanTools = new Set([...reads, 'browser_close', 'browser_navigate', 'browser_navigate_back', 'browser_tabs',
     'browser_press_key', 'browser_keyboard_type', 'browser_mouse_down', 'browser_mouse_up', 'browser_mouse_wheel', 'browser_file_upload', 'browser_handle_dialog', 'browser_wait_for', 'browser_resize',
     'browser_mouse_click_xy', 'browser_mouse_move_xy', 'browser_mouse_drag_xy']);
+  function geometryChanged() { revision++; geometryRevision++; changedAt = Date.now(); }
+  function scrolled() { scrollRevision = ++revision; changedAt = Date.now(); cursor = undefined; }
+  function pageChanged(value) {
+    if (value === active) geometryChanged();
+    else { revision++; changedAt = Date.now(); }
+  }
   function policy(params, owner = 'agent') {
     if (owner !== 'agent' || mode !== 'human') return;
     if (!humanTools.has(params.name))
@@ -57,7 +69,7 @@ const castPages = new Set();
     if (!Number.isInteger(width) || !Number.isInteger(height) || width < 320 || width > 1920 || height < 240 || height > 1200)
       throw new Error('Invalid viewport');
     if (width === size.width && height === size.height) return;
-    size = { width, height }; revision++; cursor = undefined;
+    size = { width, height }; geometryChanged(); cursor = undefined;
     if (active && !active.isClosed()) {
       // The screencast encodes at the old size: restart it after the reflow.
       await stopCast(active);
@@ -65,7 +77,7 @@ const castPages = new Set();
     }
   }
   function setMode(value) {    if (!['fast', 'human'].includes(value)) throw new Error('Invalid browser mode');
-    if (mode !== value) { mode = value; revision++; cursor = undefined; }
+    if (mode !== value) { mode = value; geometryChanged(); cursor = undefined; }
   }
   const state = () => ({ mode, viewport: { ...size }, revision, blocked: blockState(active) });
   let nextPageId = 0;
@@ -93,9 +105,12 @@ const castPages = new Set();
     watched.add(value);
     pageId(value);
     value.on('framenavigated', frame => {
-      if (frame === value.mainFrame()) { titles.delete(value); blocked.delete(value); revision++; navigationEpoch++; }
+      if (frame === value.mainFrame()) {
+        titles.delete(value); blocked.delete(value); pageChanged(value);
+        if (value === active) navigationEpoch++;
+      }
     });
-    value.on('crash', () => { blocked.set(value, { kind: 'crash' }); revision++; });
+    value.on('crash', () => { blocked.set(value, { kind: 'crash' }); pageChanged(value); });
     // Page-level transport errors are reported, never fatal.
     value.on('error', () => {});
     value.on('close', () => { titles.delete(value); blocked.delete(value); void stopCast(value); });
@@ -103,7 +118,7 @@ const castPages = new Set();
       // The official backend owns dialog handling. Never dismiss here: keep the
       // handle for an explicit decision and report only the safe state.
       blocked.set(value, { kind: 'dialog', type: dialog.type(), dialog });
-      revision++;
+      pageChanged(value);
     });
   }
   // Only plain data may reach the frame payload: a dialog handle is native.
@@ -113,6 +128,8 @@ const castPages = new Set();
   };
   let castIdle;
   async function stopCast(value) {
+    if (!value) return;
+    castEpochs.set(value, (castEpochs.get(value) || 0) + 1);
     const cast = value && casts.get(value);
     if (!cast) return;
     casts.delete(value);
@@ -134,24 +151,35 @@ const castPages = new Set();
     const existing = casts.get(value);
     if (existing && existing.width === size.width && existing.height === size.height) return existing;
     if (existing) await stopCast(value);
+    const epoch = castEpochs.get(value);
+    let session;
     try {
-      const session = await value.context().newCDPSession(value);
+      session = await value.context().newCDPSession(value);
       // A CDP session emits 'error' when the browser dies; an EventEmitter
       // 'error' without a listener is fatal for the whole daemon.
       session.on('error', () => {});
-      const record = { session, width: size.width, height: size.height, image: '', at: 0 };
+      const record = { session, width: size.width, height: size.height, paint: undefined };
       session.on('Page.screencastFrame', event => {
         if (!event || typeof event.data !== 'string') return;
-        record.image = event.data;
-        record.at = Date.now();
+        // CDP can deliver a frame already in flight when a wheel, navigation
+        // or resize invalidates the coordinates. Preserve the paint's identity.
+        if (castEpochs.get(value) === epoch && (!event.metadata?.timestamp || event.metadata.timestamp * 1000 >= changedAt))
+          record.paint = { image: event.data, revision, url: value.url() };
         void session.send('Page.screencastFrameAck', { sessionId: event.sessionId }).catch(() => {});
       });
       await session.send('Page.startScreencast', { format: 'jpeg', quality: 65,
         maxWidth: size.width, maxHeight: size.height, everyNthFrame: 1 });
+      if (value.isClosed() || castEpochs.get(value) !== epoch) { await session.detach().catch(() => {}); return; }
       casts.set(value, record);
       castPages.add(value);
       return record;
-    } catch { return undefined; }
+    } catch { await session?.detach().catch(() => {}); }
+  }
+  function startCast(value, size) {
+    if (castStarts.has(value)) return;
+    const start = cast(value, size).finally(() => castStarts.delete(value));
+    castStarts.set(value, start);
+    void bounded(start, 600).catch(() => {});
   }
   /** Title of one page, cached and bounded: an unresponsive renderer never
    * blocks the frame for longer than TITLE_TIMEOUT_MS. */
@@ -169,11 +197,13 @@ const castPages = new Set();
     const context = await getContext();
     if (attached !== context) {
       attached = context;
-      context.on('page', value => { active = value; watchPage(value); revision++; });
+      context.on('page', value => {
+        if (attached === context) { active = value; watchPage(value); geometryChanged(); }
+      });
     }
     if (!active || active.isClosed()) active = context.pages().at(-1) || await context.newPage();
     watchPage(active);
-    if (JSON.stringify(active.viewportSize()) !== JSON.stringify(size)) { revision++; cursor = undefined; await active.setViewportSize(size); }
+    if (JSON.stringify(active.viewportSize()) !== JSON.stringify(size)) { geometryChanged(); cursor = undefined; await active.setViewportSize(size); }
     return active;
   }
   async function before(client, params, owner = 'agent', signal) {
@@ -182,13 +212,13 @@ const castPages = new Set();
     signal?.throwIfAborted();
     guard(client, params, owner);
     if (!reads.has(params.name) && !['browser_mouse_move_xy', 'browser_mouse_down', 'browser_wait_for'].includes(params.name) && !(params.name === 'browser_tabs' && params.arguments?.action === 'list')) {
-      if (owner === 'agent') revision++;
+      if (owner === 'agent') geometryChanged();
       else {
         observationEpoch++;
         // A manual wheel changes every screen coordinate. Invalidate old
         // panel frames as well as agent observations, without invalidating
         // each character of an otherwise continuous manual typing burst.
-        if (params.name === 'browser_mouse_wheel') { revision++; cursor = undefined; }
+        if (params.name === 'browser_mouse_wheel') scrolled();
       }
     }
     if (selected.get(client) !== current) {
@@ -226,8 +256,10 @@ const castPages = new Set();
     const pages = context.pages();
     const text = result?.content?.filter(block => block.type === 'text').map(block => block.text).join('\n') || '';
     const url = text.match(/^- Page URL: (.+)$/m)?.[1];
+    const previous = active;
     if (params.name === 'browser_tabs' && params.arguments?.action === 'select') active = pages[params.arguments.index];
     else if (url) active = pages.find(value => value.url() === url) || active;
+    if (active !== previous) geometryChanged();
     if (active && !active.isClosed()) {
       selected.set(client, active);
       // Coordinates are meaningful only after observing the current viewport.
@@ -235,11 +267,11 @@ const castPages = new Set();
       if (params.name === 'browser_resize') { size = active.viewportSize() || size; cursor = undefined; }
     }
   }
-  let lastFrame;
+  const lastFrames = new WeakMap();
   async function frame(context, observedPageId) {
     if (!context) return { browserOpen: false, tabs: [], busy: false, mode, blocked: null };
     const pages = context.pages();
-    if (!active || active.isClosed()) active = pages.at(-1);
+    if (!active || active.isClosed() || !pages.includes(active)) active = pages.at(-1);
     if (!active) return { browserOpen: true, tabs: [], busy, mode, blocked: null };
     const agentPage = active;
     const current = (observedPageId && pages.find(value => pageId(value) === observedPageId)) || active;
@@ -247,12 +279,19 @@ const castPages = new Set();
     const viewport = current.viewportSize() || { width: 1280, height: 800 };
     const size = { width: Math.min(viewport.width, 1920), height: Math.min(viewport.height, 1200) };
     const capturedRevision = revision, capturedUrl = current.url();
+    const lastFrame = lastFrames.get(current);
+    const retained = reason => ({ ...lastFrame, stale: true, staleReason: reason, busy, mode, blocked: blockState(current),
+      cursor: lastFrame.cursor && Date.now() - lastFrame.cursor.at < 8000 ? lastFrame.cursor : null });
     idle();
     // A warm screencast answers synchronously; a cold one is started in the
     // background so this frame is never delayed by stream setup.
     const warm = casts.get(current);
-    const streaming = warm && warm.image && warm.width === size.width && warm.height === size.height ? warm : undefined;
-    if (!streaming) void bounded(cast(current, size), 600).catch(() => undefined);
+    const matchingCast = warm && warm.width === size.width && warm.height === size.height;
+    const paint = matchingCast ? warm.paint : undefined;
+    const streaming = paint?.revision === capturedRevision && paint.url === capturedUrl ? paint : undefined;
+    const verified = matchingCast && lastFrame?.revision === capturedRevision && lastFrame.url === capturedUrl
+      && lastFrame.width === size.width && lastFrame.height === size.height ? lastFrame : undefined;
+    if (!matchingCast) startCast(current, size);
     const capture = (async () => {
       // A cached screencast frame from a browser that has died would look fresh
       // forever. A lost connection is a failed capture, so the panel shows the
@@ -260,9 +299,10 @@ const castPages = new Set();
       let lost = false;
       try { const handle = context.browser?.(); if (handle) lost = handle.isConnected?.() === false; } catch { lost = true; }
       if (lost) throw new Error('Browser connection lost');
+      if (!streaming && matchingCast && lastFrame && Date.now() - changedAt < CAST_PAINT_GRACE_MS) return retained('paint');
       // A screencast frame is the page's own pixels; only ask for a screenshot
       // when the stream has not delivered anything yet.
-      const image = streaming?.image
+      const image = streaming?.image || verified?.image
         || (await current.screenshot({ type: 'jpeg', quality: 65, timeout: 1000, scale: 'css', clip: { x: 0, y: 0, ...size } })).toString('base64');
       const tabs = await Promise.all(pages.map(async (value, index) => ({ index, id: pageId(value), url: value.url(), title: await titleOf(value), active: value === agentPage })));
       const id = pageId(current);
@@ -270,28 +310,28 @@ const castPages = new Set();
       const title = tabs.find(value => value.id === id)?.title ?? await titleOf(current);
       if (capturedRevision !== revision || capturedUrl !== current.url() || active !== agentPage || current.isClosed()) throw Object.assign(new Error('Frame changed during capture'), { frameChanged: true });
       return { browserOpen: true, mode, tabs, url: capturedUrl, title,
-        pageId: pageId(current), revision: capturedRevision,
+        pageId: pageId(current), revision: capturedRevision, geometryRevision, scrollRevision,
         width: size.width, height: size.height, image, busy,
         blocked: blockState(current),
         cursor: current === agentPage && cursor && Date.now() - cursor.at < 8000 ? cursor : null };
     })();
     try {
       const fresh = await bounded(capture, FRAME_BUDGET_MS);
-      lastFrame = fresh;
+      if (!fresh.stale) lastFrames.set(current, fresh);
       return fresh;
     } catch (error) {
       if (error.frameChanged && !error.deadline) throw error;
       // A slow or wedged renderer must not blank the projection: keep the last
       // painted frame, mark it stale and let the daemon retry on its own cadence.
       if (!lastFrame) throw error;
-      return { ...lastFrame, stale: true, staleReason: error.deadline ? 'deadline' : 'capture',
-        busy, mode, blocked: blockState(current),
-        cursor: lastFrame.cursor && Date.now() - lastFrame.cursor.at < 8000 ? lastFrame.cursor : null };
+      return retained(error.deadline ? 'deadline' : 'capture');
     }
   }
-  function assertCurrent(expected) {
+  function assertCurrent(expected, method) {
+    const current = expected?.geometryRevision === undefined ? expected?.revision === revision
+      : expected.geometryRevision === geometryRevision && (['desktop/wheel', 'desktop/type', 'desktop/key', 'desktop/copy'].includes(method) || expected.scrollRevision === scrollRevision);
     if (busy || !active || active.isClosed() || !expected || expected.pageId !== pageId(active)
-        || expected.url !== active.url() || expected.revision !== revision
+        || expected.url !== active.url() || !current
         || (expected.width !== undefined && (expected.width !== active.viewportSize()?.width || expected.height !== active.viewportSize()?.height)))
       throw new Error('Page changed; inspect a fresh frame before manual input');
   }
@@ -318,8 +358,9 @@ const castPages = new Set();
       }
     } else if (method === 'desktop/wheel') {
       if (!Number.isFinite(args.dy) || Math.abs(args.dy) > 2000) throw new Error('Invalid wheel');
-      observationEpoch++; revision++; cursor = undefined;
+      observationEpoch++; scrolled();
       await current.mouse.wheel(0, args.dy);
+      return { applied: true, revision, scrollRevision };
     } else if (method === 'desktop/key') {
       if (!['Enter','Tab','Backspace','Delete','Escape','ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End','PageUp','PageDown','ControlOrMeta+a'].includes(args.key)) throw new Error('Invalid key');
       observationEpoch++;
@@ -329,7 +370,7 @@ const castPages = new Set();
       if (!pending?.dialog) throw new Error('No blocking dialog');
       if (typeof args.accept !== 'boolean') throw new Error('Invalid dialog decision');
       const text = typeof args.promptText === 'string' ? args.promptText.slice(0, 1024) : undefined;
-      observationEpoch++; revision++;
+      observationEpoch++; geometryChanged();
       blocked.delete(current);
       if (args.accept) await pending.dialog.accept(text);
       else await pending.dialog.dismiss();
