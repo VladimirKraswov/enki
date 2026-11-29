@@ -55,6 +55,7 @@ export class TaskScheduler {
   private listeners = new Set<() => void>();
   private backend: RuntimeBackend | null = null;
   private server = "";
+  private bindingGeneration = 0;
 
   snapshot = () => this.tasks;
   status = () => this.info;
@@ -62,22 +63,25 @@ export class TaskScheduler {
 
   /** Bind to the connected runtime (null while disconnected). */
   attach(backend: RuntimeBackend | null, server: string): void {
+    if (this.backend === backend && this.server === server) return;
+    ++this.bindingGeneration;
     this.backend = backend;
     this.server = server;
-    if (!backend) { this.tasks = []; this.setInfo({ storage: "unavailable" }); return; }
-    void this.refresh();
+    this.tasks = [];
+    this.setInfo({ storage: "unavailable", skipped: 0, pending: {}, flight: null });
+    if (backend) void this.refresh();
   }
 
   async refresh(): Promise<void> {
-    const backend = this.backend;
+    const backend = this.backend, generation = this.bindingGeneration;
     if (!backend) return;
     try {
       const { tasks } = await backend.schedules();
-      if (backend !== this.backend) return;
+      if (generation !== this.bindingGeneration) return;
       this.tasks = tasks.map(t => taskOf(t, this.server));
       this.setInfo({ storage: "ok" });
     } catch {
-      if (backend === this.backend) this.setInfo({ storage: "unavailable" });
+      if (generation === this.bindingGeneration) this.setInfo({ storage: "unavailable" });
     }
   }
 
@@ -105,14 +109,14 @@ export class TaskScheduler {
   async add(input: NewScheduledTask): Promise<ScheduledTask> {
     if (this.tasks.length >= TASK_LIMIT && !this.tasks.some(t => t.requestKey && t.requestKey === input.requestKey))
       throw new Error(`Можно сохранить до ${TASK_LIMIT} заданий. Удалите ненужные.`);
-    const created = await this.connected().client.addSchedule({
+    const backend = this.connected(), generation = this.bindingGeneration, server = this.server;
+    const created = await backend.client.addSchedule({
       directory: input.directory, sessionID: input.sessionID, title: input.title, prompt: input.prompt, minutes: input.minutes,
       mode: input.mode ?? "repeat", ...(input.runAt !== undefined ? { runAt: input.runAt } : {}),
       ...(input.requestKey ? { requestKey: input.requestKey } : {}), model: input.model,
     });
-    const task = taskOf(created, this.server);
-    this.observe({ type: "schedule.updated", properties: { task: created } });
-    return task;
+    if (generation === this.bindingGeneration) this.observe({ type: "schedule.updated", properties: { task: created } });
+    return taskOf(created, server);
   }
 
   /**
@@ -123,26 +127,31 @@ export class TaskScheduler {
   async update(id: string, patch: { title?: string; prompt?: string; minutes?: number; mode?: "once" | "repeat"; runAt?: number | null; model?: ScheduledTask["model"] }): Promise<ScheduledTask> {
     const task = this.tasks.find(t => t.id === id);
     if (!task) throw new Error("Таймер не найден в этом чате.");
-    const updated = await this.connected().client.updateSchedule(id, patch);
-    this.observe({ type: "schedule.updated", properties: { task: updated } });
-    return taskOf(updated, this.server);
+    const backend = this.connected(), generation = this.bindingGeneration, server = this.server;
+    const updated = await backend.client.updateSchedule(id, patch);
+    if (generation === this.bindingGeneration) this.observe({ type: "schedule.updated", properties: { task: updated } });
+    return taskOf(updated, server);
   }
 
   /** Pause or resume. Resuming starts a full interval from now; nothing is sent immediately. */
   async toggle(id: string): Promise<void> {
     const task = this.tasks.find(t => t.id === id);
     if (!task) return;
+    const backend = this.connected(), generation = this.bindingGeneration;
     this.setInfo({ pending: { ...this.info.pending, [id]: "pause" } });
-    try { this.observe({ type: "schedule.updated", properties: { task: await this.connected().client.toggleSchedule(id, !task.enabled) } }); }
-    finally { const pending = { ...this.info.pending }; delete pending[id]; this.setInfo({ pending }); }
+    try {
+      const updated = await backend.client.toggleSchedule(id, !task.enabled);
+      if (generation === this.bindingGeneration) this.observe({ type: "schedule.updated", properties: { task: updated } });
+    } finally { this.clearPending(id, generation); }
   }
 
   async remove(id: string): Promise<void> {
+    const backend = this.connected(), generation = this.bindingGeneration;
     this.setInfo({ pending: { ...this.info.pending, [id]: "remove" } });
     try {
-      await this.connected().client.removeSchedule(id);
-      this.observe({ type: "schedule.removed", properties: { id } });
-    } finally { const pending = { ...this.info.pending }; delete pending[id]; this.setInfo({ pending }); }
+      await backend.client.removeSchedule(id);
+      if (generation === this.bindingGeneration) this.observe({ type: "schedule.removed", properties: { id } });
+    } finally { this.clearPending(id, generation); }
   }
 
   /**
@@ -189,6 +198,12 @@ export class TaskScheduler {
     return { accepted: done.size, quarantined, pending: receipts.length - done.size - quarantined.length, invalid, ...(backupRetained ? { backupRetained } : {}) };
   }
 
+  private clearPending(id: string, generation: number): void {
+    if (generation !== this.bindingGeneration) return;
+    const pending = { ...this.info.pending };
+    delete pending[id];
+    this.setInfo({ pending });
+  }
   private setInfo(patch: Partial<SchedulerStatus>) { this.info = { ...this.info, ...patch }; this.notify(); }
   private notify() { this.listeners.forEach(listener => listener()); }
 }

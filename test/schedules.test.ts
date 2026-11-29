@@ -119,6 +119,48 @@ it("while disconnected nothing is invented: edits fail with the runtime explanat
   expect(scheduler.snapshot().map(t => t.id)).toEqual(["t1"]);
 });
 
+it("late timer edits cannot change the list or pending state of another workspace", async () => {
+  const local = runtimeFixture();
+  const remote = runtimeFixture({ connection: { endpoint: "http://127.0.0.1:43124" }, workspace: "ssh:remote:22" });
+  local.on("GET", "/schedules", () => ({ tasks: [dto("edit"), dto("toggle"), dto("remove")] }));
+  remote.on("GET", "/schedules", () => ({ tasks: [dto("edit"), dto("toggle"), dto("remove")] }));
+  const releases: Array<() => void> = [];
+  const defer = (value: unknown) => new Promise(resolve => releases.push(() => resolve(value)));
+  local.on("POST", "/schedules", () => defer(dto("local-only")));
+  local.on("PATCH", "/schedules/:id", c => defer(dto(c.params.id, { title: "local edit", enabled: false })));
+  local.on("DELETE", "/schedules/:id", () => defer(undefined));
+  const scheduler = await connect(local);
+  const writes = [scheduler.add(input), scheduler.update("edit", { title: "local edit" }), scheduler.toggle("toggle"), scheduler.remove("remove")];
+  await vi.waitFor(() => expect(releases).toHaveLength(4));
+
+  scheduler.attach(remote.backend, "ssh:remote:22");
+  expect(scheduler.snapshot()).toEqual([]);
+  expect(scheduler.status().pending).toEqual({});
+  await vi.waitFor(() => expect(scheduler.snapshot()).toHaveLength(3));
+  const remoteSnapshot = scheduler.snapshot();
+  for (const release of releases) release();
+  const [added, edited] = await Promise.all(writes);
+  expect(added).toMatchObject({ id: "local-only", server: "local" });
+  expect(edited).toMatchObject({ id: "edit", server: "local", title: "local edit" });
+  expect(scheduler.snapshot()).toEqual(remoteSnapshot);
+});
+
+it("a response from before an away-and-back switch cannot overwrite the newly loaded mirror", async () => {
+  const fx = runtimeFixture();
+  fx.on("GET", "/schedules", () => ({ tasks: [dto("t", { title: "authoritative" })] }));
+  let release!: (value: ScheduleDTO) => void;
+  fx.on("PATCH", "/schedules/:id", () => new Promise<ScheduleDTO>(resolve => { release = resolve; }));
+  const scheduler = await connect(fx);
+  const writing = scheduler.update("t", { title: "stale" });
+  await vi.waitFor(() => expect(release).toBeTypeOf("function"));
+  scheduler.attach(null, "ssh:elsewhere");
+  scheduler.attach(fx.backend, "local");
+  await vi.waitFor(() => expect(scheduler.snapshot()[0]?.title).toBe("authoritative"));
+  release(dto("t", { title: "stale" }));
+  await writing;
+  expect(scheduler.snapshot()[0]?.title).toBe("authoritative");
+});
+
 it("moves old window-owned timers into the runtime once; in-flight or failed ones arrive paused and the old record stays as backup", async () => {
   const KEY = "ocdesktop.scheduled-prompts.v1";
   const old = (id: string, extra: Record<string, unknown> = {}) => ({ ...input, id, enabled: true, nextAt: 1, state: "ready", ...extra });
