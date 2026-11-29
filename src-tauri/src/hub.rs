@@ -379,7 +379,9 @@ fn request(c: &Config, path: &str, body: Option<Value>) -> Result<Value, String>
             let _ = response.take(4096).read_to_string(&mut body);
             return Err(errors::http(status.as_u16(), &body));
         }
-        if memory_path(path) {
+        // Workshop and memory failures are diagnostics: keeping the Hub's own
+        // text is what makes a 400 explainable instead of a bare status code.
+        if memory_path(path) || path.starts_with("workshop/") {
             let mut text = String::new();
             if response.take(4096).read_to_string(&mut text).is_ok() {
                 if let Ok(value) = serde_json::from_str::<Value>(&text) {
