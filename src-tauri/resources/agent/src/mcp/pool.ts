@@ -10,12 +10,12 @@
 import path from "node:path";
 import { canonicalJson } from "../protocol.ts";
 import { profileEnvironment, signature, type SharedServerSpec } from "../../../shared/registry.mjs";
-import type { McpResult, McpTool, SharedConnection, SharedPool, SharedScope } from "../../../shared/pi-extension.ts";
+import type { McpProgress, McpResult, McpTool, SharedConnection, SharedPool, SharedScope } from "../../../shared/pi-extension.ts";
 
 export interface McpClientLike {
   connect(signal: AbortSignal): Promise<void>;
   listTools(signal: AbortSignal, cursor?: string): Promise<{ tools: McpTool[]; nextCursor?: string }>;
-  callTool(name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<McpResult>;
+  callTool(name: string, args: Record<string, unknown>, signal?: AbortSignal, progress?: McpProgress): Promise<McpResult>;
   close(): Promise<void>;
   onClose(handler: () => void): void;
 }
@@ -52,9 +52,11 @@ export const officialClient: McpClientFactory = async (command, argv, cwd) => {
         nextCursor: listed.nextCursor,
       };
     },
-    callTool: async (name, args, signal) => {
+    callTool: async (name, args, signal, progress) => {
       const timeout = callTimeout(argv);
-      const result = await client.callTool({ name, arguments: args }, undefined, { signal, timeout });
+      const result = await client.callTool({ name, arguments: args }, undefined, {
+        signal, timeout, onprogress: progress ? ({ message }) => { if (message !== undefined) progress(message); } : undefined,
+      });
       const content = "content" in result && Array.isArray(result.content) ? result.content.filter(isBlock) : [];
       return {
         content,
@@ -200,7 +202,7 @@ export class McpPool implements SharedPool {
       };
       return { connection: {
         tools: async toolSignal => (await ensure(toolSignal)).ready.tools,
-        call: async (name, args, callSignal) => {
+        call: async (name, args, callSignal, progress) => {
           const { entry, ready } = await ensure(callSignal);
           if (released || !this.admission || this.closed || entry.dead || callSignal?.aborted) throw cancelled();
           if (!ready.tools.some(tool => tool.name === name)) throw new Error("Инструмент MCP не найден в проверенном списке.");
@@ -208,7 +210,7 @@ export class McpPool implements SharedPool {
           try {
             // Exactly ONE send. A rejected/uncertain call is never replayed.
             // Only a later, distinct invocation may reconnect a dead transport.
-            return await ready.client.callTool(name, args, callSignal);
+            return progress ? await ready.client.callTool(name, args, callSignal, progress) : await ready.client.callTool(name, args, callSignal);
           } finally { entry.inFlight--; if (entry.closeFinished && !entry.inFlight) this.live.delete(entry); this.idle(entry); }
         },
       }, release };

@@ -64,3 +64,11 @@ it('waits for an outstanding status request and stops all polling once images ar
  await act(async()=>vi.advanceTimersByTimeAsync(6000));
  expect(calls.invoke).toHaveBeenCalledTimes(1);
 });
+it('uses live Code Mode progress without a duplicate native poll',async()=>{
+ await render({hasImages:false,knownState:'running',liveJob:{id:ID,state:'running',live:true,width:640,height:480,progress:{phase:'sampling',step:2,steps:4,percent:50}}});
+ expect(node.textContent).toContain('Рисую 2 из 4');
+ expect(node.querySelector('[role=progressbar]')?.getAttribute('aria-valuenow')).toBe('50');
+ expect(calls.invoke).not.toHaveBeenCalled();
+ await render({hasImages:true,knownState:'completed'});
+ expect(node.textContent).toBe('');
+});

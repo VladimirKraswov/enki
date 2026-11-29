@@ -87,7 +87,7 @@ export function createImages({configFile,cwd=process.cwd(),fetcher=fetch,token=(
   }
   throw Error('Запрос мог быть отправлен, но подтверждение потеряно, а подходящей задачи в очереди нет. Создайте задание с новым request_key только если готовы к дублю.');
  };
- return async(name,args={},signal)=>{
+ return async(name,args={},signal,onStatus)=>{
   const order=nextRequestOrder();
   const c=await config();
   const context=args.__enkiImageContext&&name!=='image_status'&&name!=='cancel_image'?await imageContext(configFile,cwd,args.__enkiImageContext):null;
@@ -126,7 +126,7 @@ export function createImages({configFile,cwd=process.cwd(),fetcher=fetch,token=(
    if(!/^[a-f0-9-]{36}$/.test(args.job_id))throw Error('Некорректный идентификатор задания');
    const end=Date.now()+Math.max(0,Math.min(20,Number(args.wait_seconds??20)))*1000;
    let state;
-   do {state=await request(c,'/jobs/'+args.job_id,{signal});if(!state||TERMINAL.includes(state.state)||Date.now()>=end)break;await wait(1000,signal);}while(Date.now()<=end);
+   do {state=await request(c,'/jobs/'+args.job_id,{signal});onStatus?.(state);if(!state||TERMINAL.includes(state.state)||Date.now()>=end)break;await wait(1000,signal);}while(Date.now()<=end);
    return state;
   }
   if(name==='cancel_image'){

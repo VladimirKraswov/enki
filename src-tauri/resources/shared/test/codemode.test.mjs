@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execute, makeImageApi, CODE_MAX_BYTES } from "../codemode-core.mjs";
+import { execute, makeImageApi, CODE_MAX_BYTES, RESULT_MAX_BYTES } from "../codemode-core.mjs";
 import { stdioEnvironment } from "../registry.mjs";
 
 const CTX = { engine: "pi", sessionID: "s-test" };
@@ -59,6 +59,94 @@ test("oversized code is rejected before execution", async () => {
   const r = await execute(`return "${"a".repeat(CODE_MAX_BYTES + 100)}";`, run, CTX);
   assert.equal(r.ok, false);
   assert.match(r.error, /слишком большой/i);
+});
+
+test("counts surrounding whitespace toward the wire code limit", async () => {
+  const { run, calls } = fakeRun();
+  const result = await execute(" ".repeat(CODE_MAX_BYTES) + 'return await $.image.inputs();', run, CTX);
+  assert.equal(result.ok, false);
+  assert.deepEqual(calls, []);
+});
+
+test("enforces cancellation without returning a late tool result", async () => {
+  const controller = new AbortController();
+  let started;
+  const dispatch = new Promise(resolve => { started = resolve; });
+  let received;
+  const answer = execute('return await $.image.inputs();', async (_name, _args, signal) => {
+    received = signal; started(); return new Promise(() => {});
+  }, CTX, controller.signal);
+  await dispatch;
+  controller.abort();
+  const outcome = await Promise.race([answer, new Promise(resolve => setTimeout(() => resolve("hung"), 250))]);
+  assert.deepEqual(outcome, {ok:false,error:"Действие отменено."});
+  assert.equal(received.aborted, true);
+});
+
+test("keeps host errors private and uses a strict receiver", async () => {
+  const { run } = fakeRun();
+  assert.deepEqual(await execute('return this === undefined;', run, CTX), {ok:true,value:true});
+  const failure = await execute('return await $.image.inputs();', async () => { throw Error("fixture private internal location"); }, CTX);
+  assert.equal(failure.ok, false);
+  assert.doesNotMatch(failure.error, /private internal location/);
+  assert.match(failure.error, /сервис изображений/i);
+});
+
+test("blocks dynamic code and module loading and discards changes to realm prototypes", async () => {
+  const { run, calls } = fakeRun();
+  const result = await execute(`
+    let indirectCode = false, moduleLoaded = false;
+    try { eval('1 + 1'); indirectCode = true; } catch {}
+    try { await import('node:path'); moduleLoaded = true; } catch {}
+    Object.prototype.fixtureMarker = true;
+    return [indirectCode, moduleLoaded, typeof process, typeof fetch, ({}).fixtureMarker,
+      typeof ArrayBuffer, typeof SharedArrayBuffer, typeof Uint8Array, typeof WebAssembly];
+  `, run, CTX);
+  assert.deepEqual(result, { ok: true, value: [false, false, "undefined", "undefined", true, "undefined", "undefined", "undefined", "undefined"] });
+  assert.deepEqual(await execute("return typeof ({}).fixtureMarker;", run, CTX), { ok: true, value: "undefined" });
+  assert.equal({}.fixtureMarker, undefined);
+  assert.deepEqual(calls, []);
+});
+
+test("gives a bounded error for compute time, waiting deadline, and oversized UTF-8 JSON", async () => {
+  const { run } = fakeRun();
+  const compute = await execute("for (;;) {}", run, CTX);
+  assert.match(compute.error, /лимит вычислений/);
+  const stopWaiting = await execute("return await new Promise(() => {});", run, CTX, undefined, { timeoutMs: 200 });
+  assert.match(stopWaiting.error, /лимита времени/);
+  const exact = await execute(`return 'a'.repeat(${RESULT_MAX_BYTES - 2});`, run, CTX);
+  assert.equal(Buffer.byteLength(JSON.stringify(exact.value)), RESULT_MAX_BYTES);
+  const tooBig = await execute(`return 'я'.repeat(${RESULT_MAX_BYTES / 2});`, run, CTX);
+  assert.match(tooBig.error, /Результат слишком большой/);
+  const serviceTooBig = await execute("return await $.image.inputs();", async () => ({ value: "x".repeat(RESULT_MAX_BYTES) }), CTX);
+  assert.match(serviceTooBig.error, /Результат слишком большой/);
+});
+
+test("forwards the service's step, percent and phase while draw waits", async () => {
+  const observed = [];
+  const api = makeImageApi(async name => {
+    if (name === "generate_image") return { id: "job-1", state: "queued" };
+    if (name === "image_status") return { id: "job-1", state: "completed", progress: { phase: "done", step: 4, steps: 4, percent: 100 } };
+    return { status: "completed", images: [] };
+  }, CTX, undefined, event => observed.push(event));
+  await api.draw("fixture");
+  assert.equal(observed.length, 2);
+  assert.deepEqual(observed[1].progress, { phase:"done", step:4, steps:4, percent:100 });
+});
+
+test("delivers every distinct phase inside the long poll and keeps Vision outside script data", async () => {
+  const observed = [], vision = [];
+  const api = makeImageApi(async (name, _args, _signal, onStatus) => {
+    if (name === "generate_image") return { id: "job-1", state: "queued" };
+    if (name === "image_status") {
+      onStatus({ id: "job-1", state: "running", progress: { phase: "sampling", step: 2, steps: 4, percent: 50 } });
+      return { id: "job-1", state: "completed", progress: { phase: "done", step: 4, steps: 4, percent: 100 } };
+    }
+    return { status: "completed", images: [], vision: ["fixture"] };
+  }, CTX, undefined, event => observed.push(event), images => vision.push(...images));
+  assert.equal((await api.draw("fixture", { include_vision: true })).vision, undefined);
+  assert.deepEqual(observed[1].progress, { phase: "sampling", step: 2, steps: 4, percent: 50 });
+  assert.deepEqual(vision, ["fixture"]);
 });
 
 test("a thrown SDK error is reported as an error", async () => {

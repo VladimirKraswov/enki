@@ -14,16 +14,19 @@ interface JobView {
 const POLL_MS = 1500;
 function failureMessage(error: unknown) { return error instanceof Error ? error.message : String(error); }
 
-export default function ImageJobProgress({ jobId, directory, hasImages, knownState }: {
-  jobId: string; directory?: string | null; hasImages: boolean; knownState?: string;
+export default function ImageJobProgress({ jobId, directory, hasImages, knownState, liveJob }: {
+  jobId: string; directory?: string | null; hasImages: boolean; knownState?: string; liveJob?: ImageJobRef;
 }) {
   const [job, setJob] = useState<JobView | null>(null), [pollError, setPollError] = useState("");
   const [result, setResult] = useState<ImageResult | null>(null), [resultError, setResultError] = useState("");
   const [fetching, setFetching] = useState(false), [cancelling, setCancelling] = useState(false);
   const [refresh, setRefresh] = useState(0), [retryResult, setRetryResult] = useState(0);
   const pollGeneration = useRef(0);
+  const receivingProgress = liveJob?.live === true;
+  const knownTerminal = !!knownState && !jobActive(knownState);
+  const nativeTerminal = !!job && !jobActive(job.state);
   useEffect(() => {
-    if (hasImages) return;
+    if (hasImages || receivingProgress || cancelling || nativeTerminal) return;
     const generation = ++pollGeneration.current;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const current = () => pollGeneration.current === generation;
@@ -32,14 +35,15 @@ export default function ImageJobProgress({ jobId, directory, hasImages, knownSta
         const value = await capabilityNative<JobView>("image_job", { jobId });
         if (!current()) return;
         setPollError(""); setJob(value);
-        if (jobActive(value.state) && (!knownState || jobActive(knownState))) timer = setTimeout(() => void read(), POLL_MS);
+        if (jobActive(value.state) && !knownTerminal) timer = setTimeout(() => void read(), POLL_MS);
       } catch (error) { if (current()) setPollError(failureMessage(error)); }
     };
     void read();
     return () => { ++pollGeneration.current; clearTimeout(timer); };
-  }, [jobId, hasImages, knownState, refresh]);
+  }, [jobId, hasImages, receivingProgress, knownTerminal, nativeTerminal, cancelling, refresh]);
 
-  const state = knownState && !jobActive(knownState) && (!job || jobActive(job.state)) ? knownState : job?.state ?? knownState ?? "queued";
+  const currentJob = receivingProgress && (!job || jobActive(job.state)) ? liveJob : job;
+  const state = knownTerminal && (!currentJob || jobActive(currentJob.state)) ? knownState! : currentJob?.state ?? knownState ?? "queued";
   useEffect(() => {
     if (state !== "completed" || hasImages || result || !directory) return;
     let current = true;
@@ -66,13 +70,13 @@ export default function ImageJobProgress({ jobId, directory, hasImages, knownSta
     finally { setCancelling(false); }
   };
   const active = jobActive(state), running = active && !pollError;
-  const reported = job?.progress?.percent;
+  const reported = currentJob?.progress?.percent;
   const percent = typeof reported === "number" && Number.isFinite(reported) ? Math.max(0, Math.min(100, reported)) : undefined;
   const failed = state === "failed";
-  const label = pollError && active ? "Не удалось проверить задание" : active ? jobPhaseLabel(job?.progress)
+  const label = pollError && active ? "Не удалось проверить задание" : active ? jobPhaseLabel(currentJob?.progress)
     : failed ? "Генерация не удалась" : state === "cancelled" ? "Генерация отменена" : "Генерация завершена";
   return <div className={`image-job-card${failed ? " failed" : ""}`} aria-live="polite">
-    {running && <div className="image-skeleton" style={{ aspectRatio: imageRatio(job?.width, job?.height) }} aria-hidden>
+    {running && <div className="image-skeleton" style={{ aspectRatio: imageRatio(currentJob?.width, currentJob?.height) }} aria-hidden>
       <span className="image-skeleton-shimmer" />
     </div>}
     <p className="image-job-head">
@@ -96,5 +100,5 @@ export default function ImageJobProgress({ jobId, directory, hasImages, knownSta
 export function ImageJobs({ jobs, imageUrls }: { jobs: readonly ImageJobRef[]; imageUrls: readonly string[] }) {
   const { directory } = useAppSelector(s => ({ directory: s.directory }));
   return <div className="image-jobs">{jobs.map(job => <ImageJobProgress key={job.id} jobId={job.id}
-    directory={directory} hasImages={jobHasImages(job.id, imageUrls)} knownState={job.state} />)}</div>;
+    directory={directory} hasImages={jobHasImages(job.id, imageUrls)} knownState={job.state} liveJob={job} />)}</div>;
 }
