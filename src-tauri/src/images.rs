@@ -725,7 +725,10 @@ mod key_file_tests {
         let d = std::env::temp_dir().join(format!(
             "enki-image-key-{}-{}",
             std::process::id(),
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
         ));
         fs::create_dir_all(&d).unwrap();
         d
@@ -740,7 +743,10 @@ mod key_file_tests {
             use std::os::unix::fs::PermissionsExt;
             assert_eq!(fs::metadata(&p).unwrap().permissions().mode() & 0o077, 0);
         }
-        assert_eq!(read_key_file(&p).as_deref(), Some("secret-value-1234567890abcdef"));
+        assert_eq!(
+            read_key_file(&p).as_deref(),
+            Some("secret-value-1234567890abcdef")
+        );
         // A world-readable file is never trusted, even if the content is right.
         #[cfg(unix)]
         {
