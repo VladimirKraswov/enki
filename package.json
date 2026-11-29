@@ -25,7 +25,7 @@
     "build:windows": "npm run runtime:prepare -- --platform win32-x64 && tauri build --bundles nsis --config src-tauri/tauri.runtime.conf.json",
     "build:macos": "npm run runtime:prepare -- --platform darwin-arm64 && tauri build --bundles app,dmg --config src-tauri/tauri.runtime.conf.json --config '{\"bundle\":{\"macOS\":{\"signingIdentity\":\"-\"}}}'",
     "check:linux-prereqs": "./scripts/check-linux-prereqs.sh",
-    "test:faults": "vitest run test/recovery-faults.test.ts test/attachments.test.ts test/runtime-client.test.ts test/backup-recovery.test.ts test/skill-quality.test.ts test/update-feed.test.ts",
+    "test:faults": "vitest run test/recovery-faults.test.ts test/attachments.test.ts test/runtime-client-transport.test.ts test/runtime-stream-framing.test.ts test/runtime-stream-liveness.test.ts test/backup-recovery.test.ts test/skill-quality.test.ts test/update-feed.test.ts",
     "check:bundle": "node scripts/check-bundle-budget.mjs",
     "release": "npm run release:hub --",
     "release:hub": "node scripts/releases/publish.mjs",
