@@ -5,7 +5,7 @@ import type { SdkExtension } from "../sdk/adapter.ts";
 const parameters = Type.Object({
   action: Type.Union([Type.Literal("status"), Type.Literal("inbox"), Type.Literal("sent"), Type.Literal("send"),
     Type.Literal("ack"), Type.Literal("logs"), Type.Literal("log"), Type.Literal("changes"), Type.Literal("change"),
-    Type.Literal("create-session"), Type.Literal("prompt"), Type.Literal("overview"), Type.Literal("command")]),
+    Type.Literal("create-session"), Type.Literal("prompt"), Type.Literal("overview"), Type.Literal("command"), Type.Literal("workshop")]),
   requestId: Type.Optional(Type.String({ maxLength: 160, description: "Reuse the exact ID only to retry the same mutation after a lost response." })),
   recipient: Type.Optional(Type.String({ maxLength: 160, description: "Exact Hub device ID from status." })),
   recipientSession: Type.Optional(Type.String({ maxLength: 160, description: "Exact destination session from status.agents." })),
@@ -92,6 +92,29 @@ export function hubExchangeTool(broker: Broker, session: string) {
               ...(input.model ? { model: JSON.parse(input.model) } : {}) } }; break;
         case "overview":
           path = "remote/overview"; break;
+        case "workshop": {
+          // "Закинь проблему в Мастерскую": find the workshop session on any of
+          // the owner's devices and dispatch the text into it. The receiving
+          // Runtime executes it through its own dispatcher; nothing here is a
+          // second agent loop.
+          if (!input.text) throw new Error("Нужен текст для Мастерской.");
+          path = "remote/overview";
+          const overview = await request(path) as { devices?: Array<{ id: string; name: string; overview?: { sessions?: Array<{ id: string; title?: string; model?: { providerID?: string; modelID?: string } }> } }> };
+          let target: { device: string; session: string; model?: { providerID?: string; modelID?: string } } | null = null;
+          for (const device of overview.devices ?? []) {
+            for (const session of device.overview?.sessions ?? []) {
+              if (/мастерск/i.test(session.title ?? "")) { target = { device: device.id, session: session.id, model: session.model }; break; }
+            }
+            if (target) break;
+          }
+          if (!target) throw new Error("Сессия Мастерской не найдена на устройствах Hub. Откройте её, чтобы она появилась в overview.");
+          const commandId = input.requestId ?? call;
+          path = "remote/command";
+          body = { id: commandId, device: target.device, session: target.session,
+            kind: "prompt", payload: { text: input.text,
+              ...(target.model?.providerID && target.model?.modelID ? { model: { providerID: target.model.providerID, modelID: target.model.modelID, variant: null } } : {}) } };
+          break;
+        }
         case "command":
           if (!input.id) throw new Error("Нужен ID команды.");
           path = "remote/command?id="+encodeURIComponent(input.id); break;

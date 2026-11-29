@@ -35,6 +35,16 @@ const sleep = (ms, signal) => new Promise((resolve, reject) => {
  */
 export function makeImageApi(run, context, signal) {
   const call = (name, args) => run(name, { ...args, __enkiImageContext: context }, signal);
+  /** The model may pass a job as a string id or as `{id, mode}` — accept both. */
+  const jobId = (job) => (typeof job === "string" ? job : job?.job_id ?? job?.id) || (() => { throw new Error("Нужен id задания"); })();
+  const withoutVision = (value) => {
+    if (value && typeof value === "object" && !Array.isArray(value)) {
+      const copy = { ...value };
+      delete copy.vision;
+      return copy;
+    }
+    return value;
+  };
   const key = (seed) => `cm-${Date.now()}-${seed ?? ""}`;
   const api = {
     async generate(prompt, opts = {}) {
@@ -44,13 +54,16 @@ export function makeImageApi(run, context, signal) {
       return call("edit_image", { prompt: instruction, source: opts.source ?? "latest", request_key: opts.request_key ?? key("e"), ...opts });
     },
     async status(job, waitSeconds = 20) {
-      return call("image_status", { job_id: job, wait_seconds: waitSeconds });
+      return call("image_status", { job_id: jobId(job), wait_seconds: waitSeconds });
     },
     async get(job, includeVision = false) {
-      return call("get_images", { job_id: job, include_vision: includeVision });
+      // Vision embeddings can blow past the result budget and hide the images the
+      // model actually needs. Return the files; the vision view stays optional.
+      const value = await call("get_images", { job_id: jobId(job), include_vision: includeVision });
+      return withoutVision(value);
     },
     async cancel(job) {
-      return call("cancel_image", { job_id: job });
+      return call("cancel_image", { job_id: jobId(job) });
     },
     async inputs() {
       return call("image_inputs", {});
@@ -141,7 +154,7 @@ export async function execute(code, run, context, signal) {
 
 export const MANIFEST = `Code Mode: вызывай ОДИН инструмент code_execute с коротким async-скриптом на JavaScript. Доступен только объект $.
   $.image.draw(prompt, {quality, width, height, seed, variants}) — нарисовать и дождаться готовых PNG (вернёт {status, images:[{name,url}]}). quality по умолчанию "fast" (~30 с); "balanced" ~1 мин; "best" — 40 шагов и несколько минут, выбирай только если пользователь явно согласился ждать.
-  $.image.generate(prompt, opts) — создать задание без ожидания; $.image.status(job, waitSeconds); $.image.get(job, includeVision).
-  $.image.edit(instruction, {source, strength, quality}) — отредактировать исходник (source='latest' или 'attachment:N'); сначала $.image.inputs().
+  $.image.generate(prompt, opts) — создать задание без ожидания; $.image.status(job, waitSeconds); $.image.get(job, includeVision). job — строка uuid или {id} (режим ожидания задаётся полем mode, если сервис его вернул).
+  $.image.edit(instruction, {source, strength, quality}) — отредактировать исходник (source='latest' или 'attachment:N'); сначала $.image.inputs(). edit возвращает задание сразу (как generate), а draw ждёт готовности сам: после edit опроси $.image.status(job), затем $.image.get(job).
   $.image.cancel(job); $.image.inputs().
   Возвращай из скрипта результат (объект/значение); изображения попадают в чат автоматически. Не обращайся к файловой системе, process или fetch.`;
