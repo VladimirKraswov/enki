@@ -1,13 +1,14 @@
-import {memo, useMemo, useRef, useState} from 'react';
+import {lazy, memo, Suspense, useMemo, useRef, useState} from 'react';
 import ReactMarkdown, {type Components} from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {safeExternalUrl} from '../util/markdown';
 import {highlightCode} from '../chat/highlight';
 import {CopyButton} from './CopyButton';
 import {Icon} from './Icon';
-import {AttachmentViewer} from './AttachmentViewer';
 import {attachmentBlob, type AttachmentSource} from '../attachments/preview';
 import {useImageVisibility} from '../images/preview';
+
+const MarkdownImageViewer = lazy(() => import('./AttachmentViewer').then(({AttachmentViewer}) => ({default:AttachmentViewer})));
 
 export function CodeBlock({code,language=''}:{code:string;language?:string}) {
  const [editing,setEditing]=useState(false),[draft,setDraft]=useState('');
@@ -43,7 +44,9 @@ function MarkdownImage({src, alt}: {src?: string; alt: string}) {
     : visible && <button type="button" className="markdown-image-open" aria-label={`Открыть ${name}`} onClick={() => setOpen(true)}>
       <img key={attempt} src={src} alt={alt} loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setFailed(true)}/>
     </button>}
-  {open && <AttachmentViewer files={[{key:src!, name, mime:"image/png", url:src}]} initialKey={src} loadBlob={loadMarkdownImage} onClose={() => setOpen(false)}/>}
+  {open && <Suspense fallback={<span role="status">Открываю изображение…</span>}>
+    <MarkdownImageViewer files={[{key:src!, name, mime:"image/png", url:src}]} initialKey={src} loadBlob={loadMarkdownImage} onClose={() => setOpen(false)}/>
+  </Suspense>}
  </span>;
 }
 
