@@ -100,9 +100,13 @@ test("blocks dynamic code and module loading and discards changes to realm proto
     try { await import('node:path'); moduleLoaded = true; } catch {}
     Object.prototype.fixtureMarker = true;
     return [indirectCode, moduleLoaded, typeof process, typeof fetch, ({}).fixtureMarker,
-      typeof ArrayBuffer, typeof SharedArrayBuffer, typeof Uint8Array, typeof WebAssembly];
+      typeof ArrayBuffer, typeof SharedArrayBuffer, typeof Uint8Array, typeof WebAssembly,
+      Object.getPrototypeOf($.image.inputs).constructor === Function];
   `, run, CTX);
-  assert.deepEqual(result, { ok: true, value: [false, false, "undefined", "undefined", true, "undefined", "undefined", "undefined", "undefined"] });
+  assert.deepEqual(result, {
+    ok: true,
+    value: [false, false, "undefined", "undefined", true, "undefined", "undefined", "undefined", "undefined", true],
+  });
   assert.deepEqual(await execute("return typeof ({}).fixtureMarker;", run, CTX), { ok: true, value: "undefined" });
   assert.equal({}.fixtureMarker, undefined);
   assert.deepEqual(calls, []);
