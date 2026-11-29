@@ -1799,7 +1799,10 @@ kbd {
   color: var(--text);
   line-height: 1;
   margin-bottom: 12px;
+  text-align: center;
 }
+.welcome h1, .welcome p { text-align: center; margin-left: auto; margin-right: auto; }
+.welcome .workspace-choice { margin-left: auto; margin-right: auto; }
 .welcome h1 {
   font-size: 2rem;
   font-weight: 550;
