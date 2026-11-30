@@ -19,6 +19,7 @@ mod instance_guard;
 mod journal;
 mod lifecycle;
 mod lsp;
+mod media_helper;
 mod migration;
 mod model_credentials;
 mod paths;
@@ -107,6 +108,7 @@ pub fn run() {
         .manage(runtime_ui::UiAuthority::default())
         .manage(lifecycle::Lifecycle::default())
         .manage(updates::Updates::default())
+        .manage(media_helper::State::new())
         .manage(hub_updates::HubUpdates::default())
         .manage(hot)
         .manage(capabilities::SharedRuntime::default())
@@ -147,6 +149,24 @@ pub fn run() {
             if let Err(error) = tray::setup(app.handle()) {
                 eprintln!("System tray unavailable: {error}");
             }
+            // Local media helper: audio/video/PDF are unpacked on this device.
+            // It is optional infrastructure: a failure only shows up as status,
+            // it never blocks the app or the runtime.
+            {
+                let handle = app.handle().clone();
+                std::thread::spawn(move || match media_helper::read() {
+                    Ok(settings) if settings.enabled => {
+                        if let Err(error) = media_helper::ensure_started(
+                            &handle.state::<media_helper::State>(),
+                            &settings,
+                        ) {
+                            eprintln!("Media helper: {error}");
+                        }
+                    }
+                    Ok(_) => {}
+                    Err(error) => eprintln!("Media helper settings: {error}"),
+                });
+            }
             // An update restart may resume the workshop chat without the panel
             // being opened again; refresh its runtime contract once at startup.
             std::thread::spawn(|| {
@@ -182,6 +202,11 @@ pub fn run() {
             images::image_job,
             images::image_job_cancel,
             images::image_model_warm,
+            media_helper::media_helper_settings,
+            media_helper::media_helper_status,
+            media_helper::media_helper_start,
+            media_helper::media_helper_stop,
+            media_helper::media_helper_install_ffmpeg,
             images::image_job_result,
             images::image_probe,
             image_context::image_prompt_context,

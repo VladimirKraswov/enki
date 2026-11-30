@@ -20,9 +20,9 @@ import { UsageSettings } from "./UsageSettings";
 import { Icon } from "./Icon";
 import { SoundSettings } from "./SoundSettings";
 import { Markdown } from "./Markdown";
-import { DEFAULT_HELPER_ENDPOINT, helperHealth, validHelperEndpoint, type HelperHealth } from "../attachments/helper";
 
 const ImageGenerationSettings = lazy(() => import("./ImageGenerationSettings"));
+const MediaHelperSettings = lazy(() => import("./MediaHelperSettings"));
 export const SETTINGS_SECTIONS = [
   { id: "updates", title: "Обновления", group: "Приложение", icon: "settings", description: "Версии и резервные копии", keywords: "stable preview резервные восстановление обновление" },
   { id: "skillQuality", title: "Качество навыков", group: "Общие возможности", icon: "file", description: "Сравнение версий и откат навыков", keywords: "skill тест испытания baseline candidate" },
@@ -41,7 +41,7 @@ export const SETTINGS_SECTIONS = [
   { id: "agentControl", title: "API для агентов", group: "Общие возможности", icon: "server", description: "Управление Desktop через локальный MCP без мышки", keywords: "mcp api automation управление агент subagent" },
   { id: "modelServices", title: "Сервисы моделей", group: "Общие возможности", icon: "server", description: "Переключение моделей, загрузка и доступные агенты", keywords: "inference api модели loader прогресс Pi OpenCode" },
   { id: "modelCatalog", title: "Модели (Hub)", group: "Общие возможности", icon: "file", description: "Общий каталог моделей на Hub и применение на этом устройстве", keywords: "hub каталог модели opencode pi провайдер синхронизация windows mac" },
-  { id: "helper", title: "Сервисы помощника", group: "Общие возможности", icon: "server", description: "Обработка PDF, аудио и видео на CPU-контейнере", keywords: "вложения файлы контейнер Proxmox PDF видео аудио MCP" },
+  { id: "helper", title: "Файлы и медиа", group: "Общие возможности", icon: "server", description: "Локальный разбор аудио, видео и PDF через ffmpeg", keywords: "вложения файлы ffmpeg видеокадры аудио расшифровка PDF локально" },
   { id: "pi", title: "Агент Enki", group: "Агент", icon: "chat", description: "Модели, расширения, политика доступа и LSP встроенной среды выполнения", keywords: "pi sdk движок engine модель расширение lsp язык сервер runtime" },
   { id: "about", title: "О приложении", group: "Приложение", icon: "code", description: "Версия приложения и состояние сервера", keywords: "диагностика поток событий SSE провайдеры" },
 ] as const;
@@ -102,16 +102,15 @@ export function SettingsScreen() {
   const [piVisited, setPiVisited] = useState(false), [piDirty, setPiDirty] = useState(false);
   const [leave, setLeave] = useState<"close" | "hosts" | null>(null);
   const [asr, setAsr] = useState(s.prefs.asr ?? defaultAsr), [key, setKey] = useState(getAsrKey(asr.endpoint));
-  const [helper, setHelper] = useState(s.prefs.helperEndpoint ?? DEFAULT_HELPER_ENDPOINT), [helperStatus, setHelperStatus] = useState<HelperHealth | null>(null), [testingHelper, setTestingHelper] = useState(false);
+  const [helperVisited, setHelperVisited] = useState(false), [helperDirty, setHelperDirty] = useState(false);
   const [savedKey, setSavedKey] = useState(key);
   const [error, setError] = useState(""), [notice, setNotice] = useState("");
   const content = useRef<HTMLDivElement>(null), back = useRef<HTMLButtonElement>(null), stay = useRef<HTMLButtonElement>(null);
   const voiceDirty = JSON.stringify(asr) !== JSON.stringify(s.prefs.asr ?? defaultAsr) || key !== savedKey;
-  const helperDirty = helper !== (s.prefs.helperEndpoint ?? DEFAULT_HELPER_ENDPOINT);
   const dirty = browserDirty || imagesDirty || qualityDirty || hubDirty || capabilitiesDirty || piDirty || voiceDirty || helperDirty;
   const exit = (target: "close" | "hosts") => { store.setUi({ settingsOpen: false, ...(target === "hosts" ? { hostDialogOpen: true } : {}) }); };
   const requestExit = (target: "close" | "hosts") => { if (dirty) setLeave(target); else exit(target); };
-  const navigate = (id: Section) => { if (id === "browser") setBrowserVisited(true); if(id === "images") setImagesVisited(true); if (id === "hub") setHubVisited(true); if (id === "pi") setPiVisited(true); if (id === "capabilities") setCapabilitiesVisited(true); setSection(id); setQuery(""); setError(""); setNotice(""); content.current?.scrollTo(0, 0); };
+  const navigate = (id: Section) => { if (id === "browser") setBrowserVisited(true); if(id === "images") setImagesVisited(true); if (id === "hub") setHubVisited(true); if (id === "pi") setPiVisited(true); if (id === "capabilities") setCapabilitiesVisited(true); if (id === "helper") setHelperVisited(true); setSection(id); setQuery(""); setError(""); setNotice(""); content.current?.scrollTo(0, 0); };
   useEffect(() => { if (leave) { content.current?.scrollTo(0, 0); stay.current?.focus(); } }, [leave]);
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
@@ -172,13 +171,7 @@ export function SettingsScreen() {
       </>}
       {section === "modelServices" && <ModelServicesSettings/>}
       {section === "modelCatalog" && <ModelCatalogSettings/>}
-        {section === "helper" && <>
-
-          <Group title="Диктовка"><Row title="Распознавание речи"><span>GigaAM ASR</span><button className="btn" onClick={() => navigate("voice")}>Настроить диктовку</button></Row></Group>
-          <Group title="Подключение"><Row title="Локальный адрес помощника" description="SSH-туннель на этом компьютере; удалённый адрес контейнера сюда не вводится."><input aria-label="Адрес помощника" spellCheck={false} value={helper} onChange={event => { setHelper(event.target.value); setHelperStatus(null); }}/></Row><Row title="Состояние"><span>{helperStatus?.ok ? `Работает · версия ${helperStatus.version}` : "Проверка не выполнялась"}</span></Row><Row title="Доступные сервисы"><span>{helperStatus?.services.join(", ") || "—"}</span></Row></Group>
-
-          <div className="settings-actions"><button className="btn" disabled={testingHelper} onClick={async () => { setError(""); setNotice(""); setTestingHelper(true); try { setHelperStatus(await helperHealth(helper.trim())); setNotice("Помощник доступен."); } catch (problem) { setHelperStatus(null); setError(problem instanceof Error ? problem.message : String(problem)); } finally { setTestingHelper(false); } }}>{testingHelper ? "Проверка…" : "Проверить подключение"}</button><button className="btn primary" disabled={!helperDirty} onClick={() => { const next = helper.trim().replace(/\/$/, ""); if (!validHelperEndpoint(next)) { setError("Укажите локальный HTTP-адрес без пути и учётных данных."); return; } store.setHelperEndpoint(next); setHelper(next); setError(""); setNotice("Адрес помощника сохранён."); }}>Сохранить</button></div>
-        </>}
+        {helperVisited && <div hidden={section !== "helper"}><Suspense fallback={<p>Загрузка настроек…</p>}><MediaHelperSettings onDirtyChange={setHelperDirty}/></Suspense></div>}
         {section === "about" && <Group title="Состояние приложения"><Row title="Enki"><span>{appVersion}</span></Row><Row title="Среда выполнения"><span>{s.connection.phase === "connected" ? `Подключена · ${s.connection.version ?? ""}` : "Не подключена"}</span></Row></Group>}
       </div>
       <div hidden={!!query.trim() || section !== "pi"}>{piVisited && <PiSettings onDirtyChange={setPiDirty}/>}</div>      {error && <p role="alert" className="composer-error">{error}</p>}{notice && <p role="status" className="settings-notice">{notice}</p>}

@@ -9,6 +9,7 @@ vi.mock('../src/state/store', () => ({ useAppState: () => fake.state, store: { .
 vi.mock('../src/components/CapabilitiesSettings', () => ({ CapabilitiesSettings: ({onDirtyChange}:any) => {const [value,setValue]=requireReact.useState('');return createElement('input',{ 'aria-label':'Общий черновик',value,onChange:(e:any)=>{setValue(e.target.value);onDirtyChange(true);}});}}));
 vi.mock('../src/components/ComputerSettings', () => ({ ComputerSettings: () => createElement('p', {}, 'Cua Driver') }));
 vi.mock('../src/components/PiSettings', () => ({ PiSettings: ({onDirtyChange}:any) => {const [value,setValue]=requireReact.useState('');return createElement('input',{ 'aria-label':'Черновик Pi',value,onChange:(e:any)=>{setValue(e.target.value);onDirtyChange(true);}});}}));
+vi.mock('../src/components/MediaHelperSettings', () => ({ default: ({onDirtyChange}:any) => {const [on,setOn]=requireReact.useState(true);return createElement('div',{},createElement('p',{},'Файлы и медиа: локальный помощник'),createElement('input',{'aria-label':'Обрабатывать аудио и видео',type:'checkbox',checked:on,onChange:(e:any)=>{setOn(e.target.checked);onDirtyChange(true);}}));}}));
 vi.mock('../src/components/BrowserSettings', () => ({ BrowserSettings: ({onDirtyChange}:any) => {const [value,setValue]=requireReact.useState('');return createElement('input',{ 'aria-label':'Профиль браузера',value,onChange:(e:any)=>{setValue(e.target.value);onDirtyChange(true);}});}}));
 import { SettingsScreen, searchSettings } from '../src/components/SettingsScreen';
 let root: Root;
@@ -46,17 +47,15 @@ it("retains staged agent changes across settings sections and guards host naviga
   click('Агент Enki'); input('Черновик Pi', 'staged'); click('Общее'); click('Управлять…'); expect(fake.setUi).not.toHaveBeenCalled();
   expect(document.querySelector('[role="alert"]')).not.toBeNull(); click('Не сохранять и выйти'); expect(fake.setUi).toHaveBeenCalledWith({ settingsOpen: false, hostDialogOpen: true });
 });
-it("offers the private helper separately from ASR and MCP and validates its loopback address", () => {
-  click('Сервисы помощника');
-  expect(document.body.textContent).toContain('GigaAM ASR');
-  input('Адрес помощника', 'http://192.168.31.54:8080');
-  click('Сохранить');
-  expect(document.querySelector('[role="alert"]')?.textContent).toContain('локальный');
+it("keeps media processing local: no remote helper address can be entered", async () => {
+  click('Файлы и медиа');
+  // The section is lazy-loaded: wait for its chunk instead of asserting a placeholder.
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 80)); });
+  expect(document.body.textContent).toContain('локальный помощник');
+  // The old free-form endpoint is gone, so a non-loopback host cannot be typed in at all.
+  expect(document.querySelector('[aria-label="Адрес помощника"]')).toBeNull();
+  expect(document.querySelector('[aria-label="Обрабатывать аудио и видео"]')).not.toBeNull();
   expect(fake.setHelperEndpoint).not.toHaveBeenCalled();
-  input('Адрес помощника', 'http://127.0.0.1:18109');
-  click('Сохранить');
-  expect(fake.setHelperEndpoint).toHaveBeenCalledWith('http://127.0.0.1:18109');
-  expect(fake.setAsr).not.toHaveBeenCalled();
 });
 it("never offers an external agent install, endpoint or CLI path: the runtime is bundled", () => {
   click('Обзор агента');
