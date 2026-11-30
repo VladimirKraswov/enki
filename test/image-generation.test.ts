@@ -7,7 +7,7 @@ import crypto from 'node:crypto';
 import {testImageTransaction} from './helpers/image-state';
 const JOB='01234567-1234-1234-1234-123456789abc';
 const png=(w=1024,h=1024)=>{const b=Buffer.alloc(33);b.write('89504e470d0a1a0a','hex');b.write('IHDR',12,'ascii');b.writeUInt32BE(w,16);b.writeUInt32BE(h,20);return b;};
-const health=JSON.stringify({status:'ready',model:{id:'qwen-image-edit-2511',steps:4,multiple:16,max_side:1536,max_pixels:1048576,max_items:8},engine:{name:'ComfyUI'},queue:{pending:0,running:0}});
+const health=JSON.stringify({status:'ready',model:{id:'qwen-image-edit-2511',steps:4,multiple:16,max_side:1536,max_pixels:1048576,max_items:8},models:[{id:'qwen-image-edit-2511',modes:['text-to-image','image-edit'],qualities:['balanced','best','fast']},{id:'z-image-turbo',modes:['text-to-image'],qualities:['balanced','fast']}],engine:{name:'ComfyUI'},queue:{pending:0,running:0}});
 const job=(over:any={})=>({id:JOB,state:'queued',mode:'text-to-image',progress:{phase:'queued',step:0,steps:4,percent:0},width:1024,height:1024,seed:42,images:[],...over});
 function createImages(options:any){
  const sessionID=crypto.randomUUID(),identity={engine:'opencode',sessionID};
@@ -32,6 +32,22 @@ it('creates one authenticated job with the hub contract and never replays a fail
  await expect(failed('generate_image',{prompt:'x',request_key:'same'})).rejects.toThrow('lost acknowledgement');expect(attempts).toBe(1);
  }finally{await fs.rm(dir,{recursive:true,force:true})}
 });
+it('lets the caller pick a listed model and refuses an unlisted or non-editing one',async()=>{
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'enki-images-'));try{
+ const config=path.join(dir,'settings.json');await fs.writeFile(config,JSON.stringify({enabled:true,endpoint:'http://127.0.0.1/api/images'}));
+ const calls:any[]=[];const run=createImages({configFile:config,cwd:dir,fetcher:async(url:string,options:any)=>{calls.push({url,options});return new Response(url.endsWith('/health')?health:JSON.stringify(job({model:'z-image-turbo'})),{status:url.endsWith('/jobs')?201:200})}});
+ await run('generate_image',{prompt:'a fox',request_key:'z1',model:'z-image-turbo'});
+ const body=JSON.parse(calls.find(c=>c.url.endsWith('/jobs')).options.body);
+ expect(body.model).toBe('z-image-turbo');
+ await expect(run('generate_image',{prompt:'x',request_key:'z2',model:'flux-unknown'})).rejects.toThrow(/Неизвестная модель/);
+ const withAttachment=createImages({configFile:config,cwd:dir,attachments:[png(1024,1024)],fetcher:async(url:string,options:any)=>{calls.push({url,options});return new Response(url.endsWith('/health')?health:JSON.stringify(job()),{status:url.endsWith('/jobs')?201:200})}});
+ await expect(withAttachment('edit_image',{prompt:'x',request_key:'z3',source:'attachment:1',model:'z-image-turbo'})).rejects.toThrow(/не редактирует/);
+ // Without a model the payload keeps the old contract (no model field).
+ const plain=createImages({configFile:config,cwd:dir,fetcher:async(url:string,options:any)=>{if(url.endsWith('/health'))return new Response(health);if(options?.method==='POST')return new Response(JSON.stringify(job()),{status:201});return new Response(JSON.stringify(job()))}});
+ await plain('generate_image',{prompt:'a fox',request_key:'z4'});
+ }finally{await fs.rm(dir,{recursive:true,force:true})}
+});
+
 it('saves returned PNGs without following symlinks and reports the job metadata',async()=>{
  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'enki-images-'));try{
  const config=path.join(dir,'settings.json');await fs.writeFile(config,JSON.stringify({enabled:true,endpoint:'http://127.0.0.1/api/images'}));

@@ -19,11 +19,16 @@ class ImagesService(unittest.TestCase):
         self.token.write_text("test-secret")
         self.env = patch.dict("os.environ", {"ENKI_HUB_IMAGES_TOKEN_FILE": str(self.token)})
         self.env.start()
+        # A queued job must never reach the real ComfyUI from a unit test: the
+        # default endpoint points at a closed local port for the whole test.
+        self.comfy = patch.object(images, "COMFY", "http://127.0.0.1:9")
+        self.comfy.start()
         self.service = images.Images(self.root)
 
     def tearDown(self):
         # The service owns a background worker; stop it before removing its SQLite database.
         self.service.stop()
+        self.comfy.stop()
         self.env.stop()
         self.tmp.cleanup()
 
@@ -152,6 +157,58 @@ class ImagesService(unittest.TestCase):
                 self.service._run("plain-failure")
         self.assertEqual(generate.call_count, 1)
         free.assert_not_called()
+
+    # ---------- model registry ----------
+    def test_health_lists_every_model_with_its_own_presets(self):
+        with patch.object(images, "_json_request", return_value={"devices": [{"name": "Tesla V100"}]}):
+            health = self.service.health()
+        models = {item["id"]: item for item in health["models"]}
+        self.assertEqual(set(models), {"qwen-image-edit-2511", "z-image-turbo"})
+        self.assertEqual(models["qwen-image-edit-2511"]["modes"], ["text-to-image", "image-edit"])
+        self.assertEqual(models["z-image-turbo"]["modes"], ["text-to-image"])
+        self.assertEqual(models["z-image-turbo"]["qualities"], ["balanced", "fast"])
+        # The primary model keeps its old top-level description.
+        self.assertEqual(health["model"]["id"], "qwen-image-edit-2511")
+
+    def test_unknown_model_is_rejected_and_defaults_follow_the_mode(self):
+        with self.assertRaises(images.ImagesError) as error:
+            self.service.submit({"prompt": "test", "model": "nope"})
+        self.assertEqual(error.exception.code, "invalid_model")
+        # Text-to-image uses the newer model; an edit keeps the edit model.
+        self.assertEqual(self.service.submit({"prompt": "test"})["model"], "z-image-turbo")
+        edited = self.service.submit({"prompt": "test", "source_image": {"data_base64": "AAAA"}})
+        self.assertEqual(edited["model"], "qwen-image-edit-2511")
+        health = self.service.health()
+        self.assertEqual(health["defaults"], {"text-to-image": "z-image-turbo", "image-edit": "qwen-image-edit-2511"})
+
+    def test_a_model_that_cannot_edit_refuses_a_source_image(self):
+        with self.assertRaises(images.ImagesError) as error:
+            self.service.submit({"prompt": "test", "model": "z-image-turbo",
+                                 "source_image": {"data_base64": "AAAA"}})
+        self.assertEqual(error.exception.code, "model_does_not_edit")
+
+    def test_z_image_job_uses_its_own_presets_and_quality_list(self):
+        view = self.service.submit({"prompt": "test", "model": "z-image-turbo", "quality": "balanced"})
+        self.assertEqual(view["model"], "z-image-turbo")
+        self.assertEqual(view["progress"]["steps"], 12)
+        with self.assertRaises(images.ImagesError) as error:
+            self.service.submit({"prompt": "test", "model": "z-image-turbo", "quality": "best"})
+        self.assertEqual(error.exception.code, "invalid_quality")
+
+    def test_z_image_workflow_is_a_plain_text_to_image_graph(self):
+        model = images.MODELS["z-image-turbo"]
+        graph = self.service._workflow_z_image(768, 768, 7, "a red fox", model["qualities"]["fast"], model["files"])
+        self.assertEqual(graph["unet"]["class_type"], "UnetLoaderGGUF")
+        self.assertEqual(graph["unet"]["inputs"]["unet_name"], "z_image_turbo-Q6_K.gguf")
+        self.assertEqual(graph["clip"]["inputs"], {"clip_name": "qwen_3_4b.safetensors", "type": "lumina2"})
+        self.assertEqual(graph["vae"]["inputs"]["vae_name"], "ae.safetensors")
+        self.assertEqual(graph["latent"]["class_type"], "EmptySD3LatentImage")
+        self.assertEqual(graph["sampler"]["inputs"]["steps"], 8)
+        self.assertEqual(graph["sampler"]["inputs"]["cfg"], 1.0)
+        self.assertEqual(graph["sampler"]["inputs"]["seed"], 7)
+        # No distilled LoRA and no reference image in the text-to-image graph.
+        self.assertNotIn("lora", json.dumps(graph))
+        self.assertNotIn("image1", json.dumps(graph))
 
 
 if __name__ == "__main__":

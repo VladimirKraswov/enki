@@ -55,6 +55,48 @@ QUALITIES = {
     # is the vendor workflow for edits that must actually change something.
     "best": {"steps": 40, "cfg": 4.0, "lora": None, "shift": 3.1},
 }
+# A model is a self-contained profile: its own graph, files and presets. The
+# Qwen edit model stays the default so existing clients keep their behaviour;
+# additional models are opt-in through the request's `model` field.
+MODELS = {
+    "qwen-image-edit-2511": {
+        "id": "qwen-image-edit-2511",
+        "title": "Qwen-Image-Edit 2511",
+        "modes": ["text-to-image", "image-edit"],
+        "multiple": 16,
+        "max_side": 1536,
+        "max_pixels": 1048576,
+        "default_quality": "fast",
+        "qualities": None,  # uses QUALITIES below
+        "default_steps": 4,
+    },
+    "z-image-turbo": {
+        "id": "z-image-turbo",
+        "title": "Z-Image Turbo",
+        "modes": ["text-to-image"],
+        "multiple": 16,
+        "max_side": 1536,
+        "max_pixels": 1048576,
+        "default_quality": "fast",
+        "default_steps": 8,
+        "qualities": {
+            # Turbo is distilled for few steps at CFG 1; 8 is the vendor recipe,
+            # 12 is the quality pass for hard prompts.
+            "fast": {"steps": 8, "cfg": 1.0},
+            "balanced": {"steps": 12, "cfg": 1.0},
+        },
+        "files": {
+            "unet": "z_image_turbo-Q6_K.gguf",
+            "clip": "qwen_3_4b.safetensors",
+            "clip_type": "lumina2",
+            "vae": "ae.safetensors",
+        },
+    },
+}
+DEFAULT_T2I_MODEL = "z-image-turbo"
+DEFAULT_EDIT_MODEL = "qwen-image-edit-2511"
+DEFAULT_MODEL = DEFAULT_EDIT_MODEL  # the model of an unqualified request before its mode is known
+
 DEFAULT_QUALITY = "fast"
 MAX_VARIANTS = 4
 
@@ -285,7 +327,8 @@ class Images:
             # Additive migration: interval-based ETA bookkeeping for a running job.
             columns = {row[1] for row in connection.execute("PRAGMA table_info(jobs)")}
             for column, kind in (("sampling_started", "REAL"), ("sampling_last", "REAL"),
-                                 ("sampling_step", "INTEGER"), ("eta_seconds", "INTEGER")):
+                                 ("sampling_step", "INTEGER"), ("eta_seconds", "INTEGER"),
+                                 ("model", "TEXT")):
                 if column not in columns:
                     connection.execute(f"ALTER TABLE jobs ADD COLUMN {column} {kind}")
             connection.execute("UPDATE jobs SET state='failed', error_code='interrupted', "
@@ -324,6 +367,7 @@ class Images:
             "id": row["id"],
             "state": row["state"],
             "mode": row["mode"],
+            "model": (row["model"] if "model" in row.keys() else None) or DEFAULT_MODEL,
             "created_at": row["created"],
             "started_at": row["started"],
             "finished_at": row["finished"],
@@ -367,6 +411,11 @@ class Images:
                                           "lora": bool(preset["lora"]), "shift": preset["shift"]}
                                     for name, preset in QUALITIES.items()},
                       "modes": ["text-to-image", "image-edit"]},
+            "defaults": {"text-to-image": DEFAULT_T2I_MODEL, "image-edit": DEFAULT_EDIT_MODEL},
+            "models": [{"id": model["id"], "title": model["title"], "modes": model["modes"],
+                        "default_quality": model["default_quality"],
+                        "qualities": sorted((model["qualities"] or QUALITIES).keys())}
+                       for model in MODELS.values()],
             "engine": engine,
             "queue": {"pending": pending, "running": running},
         }
@@ -381,9 +430,17 @@ class Images:
         if not isinstance(items_raw, list) or len(items_raw) > MAX_ITEMS:
             raise ImagesError(422, "invalid_items", f"items: не больше {MAX_ITEMS} строк")
         items = [str(item).strip()[:160] for item in items_raw if str(item).strip()]
-        quality = str(data.get("quality") or DEFAULT_QUALITY).strip().lower()
-        if quality not in QUALITIES:
-            raise ImagesError(422, "invalid_quality", "quality: " + ", ".join(QUALITIES))
+        # An explicit model wins; otherwise text-to-image uses the newer model and
+        # an edit stays on the model that can actually edit.
+        requested = str(data.get("model") or "").strip().lower()
+        model_id = requested or (DEFAULT_EDIT_MODEL if data.get("source_image") is not None else DEFAULT_T2I_MODEL)
+        model = MODELS.get(model_id)
+        if model is None:
+            raise ImagesError(422, "invalid_model", "model: " + ", ".join(MODELS))
+        presets = model["qualities"] or QUALITIES
+        quality = str(data.get("quality") or model["default_quality"]).strip().lower()
+        if quality not in presets:
+            raise ImagesError(422, "invalid_quality", "quality: " + ", ".join(presets))
         try:
             variants = int(data.get("variants") if data.get("variants") is not None else 1)
         except (TypeError, ValueError):
@@ -421,19 +478,24 @@ class Images:
                 raise ImagesError(422, "invalid_strength", "strength: число от 0 до 1")
             if source is None:
                 raise ImagesError(422, "invalid_strength", "strength применим только с source_image")
+        if source is not None and "image-edit" not in model["modes"]:
+            raise ImagesError(422, "model_does_not_edit",
+                              f"{model['title']} не редактирует изображения: выберите "
+                              + ", ".join(key for key, item in MODELS.items() if "image-edit" in item["modes"]))
         job_id = str(uuid.uuid4())
         mode = "image-edit" if source else "text-to-image"
         prompts = items or [prompt] * variants
-        steps = QUALITIES[quality]["steps"]
+        steps = presets[quality]["steps"]
         request = {"prompt": prompt, "items": items, "width": width, "height": height,
                    "seed": seed, "strength": strength, "source": bool(source),
-                   "quality": quality, "variants": variants}
+                   "quality": quality, "variants": variants, "model": model_id}
         with self.lock, self._connection() as connection:
             connection.execute(
-                "INSERT INTO jobs(id,state,created,mode,width,height,seed,phase,step,steps,prompts,images,request) "
-                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO jobs(id,state,created,mode,width,height,seed,phase,step,steps,prompts,images,model,request) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (job_id, "queued", time.time(), mode, width, height, seed, "queued", 0, steps,
-                 json.dumps(prompts, ensure_ascii=False), "[]", json.dumps(request, ensure_ascii=False)))
+                 json.dumps(prompts, ensure_ascii=False), "[]", model_id,
+                 json.dumps(request, ensure_ascii=False)))
         if source is not None:
             folder = self.files / job_id
             folder.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -576,8 +638,17 @@ class Images:
     def _generate(self, row, request, prompt, job_id, index, image_name, denoise) -> bytes:
         if self._row(job_id)["state"] == "cancelled":
             raise ImagesError(409, "cancelled", "Задача отменена")
-        quality = QUALITIES.get(request.get("quality") or DEFAULT_QUALITY, QUALITIES[DEFAULT_QUALITY])
-        graph = self._workflow(row["width"], row["height"], row["seed"] + index - 1, prompt, denoise, image_name, quality)
+        model_id = (row["model"] if "model" in row.keys() else None) or DEFAULT_MODEL
+        model = MODELS.get(model_id, MODELS[DEFAULT_MODEL])
+        presets = model["qualities"] or QUALITIES
+        quality = presets.get(request.get("quality") or model["default_quality"], presets[model["default_quality"]])
+        if model["id"] == "z-image-turbo":
+            # Text-to-image only; submit() already refused a source image.
+            graph = self._workflow_z_image(row["width"], row["height"], row["seed"] + index - 1, prompt,
+                                           quality, model["files"])
+        else:
+            graph = self._workflow(row["width"], row["height"], row["seed"] + index - 1, prompt, denoise,
+                                   image_name, quality)
         client_id = f"hub-{job_id[:8]}"
         submitted = _json_request("/prompt", {"prompt": graph, "client_id": client_id})
         prompt_id = submitted.get("prompt_id")
@@ -635,6 +706,28 @@ class Images:
                                         "subfolder": image.get("subfolder", ""),
                                         "type": image.get("type", "output")})
         return _binary_request(f"/view?{query}")
+
+    @staticmethod
+    def _workflow_z_image(width: int, height: int, seed: int, prompt: str, quality: dict, files: dict) -> dict:
+        """Z-Image Turbo text-to-image graph: one GGUF unet, the Qwen3-4B text
+        encoder, an empty SD3-style latent and a plain sampler at CFG 1."""
+        return {
+            "unet": {"class_type": "UnetLoaderGGUF", "inputs": {"unet_name": files["unet"]}},
+            "clip": {"class_type": "CLIPLoader",
+                     "inputs": {"clip_name": files["clip"], "type": files["clip_type"]}},
+            "vae": {"class_type": "VAELoader", "inputs": {"vae_name": files["vae"]}},
+            "positive": {"class_type": "CLIPTextEncode", "inputs": {"text": prompt, "clip": ["clip", 0]}},
+            "negative": {"class_type": "CLIPTextEncode", "inputs": {"text": "", "clip": ["clip", 0]}},
+            "latent": {"class_type": "EmptySD3LatentImage",
+                       "inputs": {"width": width, "height": height, "batch_size": 1}},
+            "sampler": {"class_type": "KSampler",
+                        "inputs": {"model": ["unet", 0], "positive": ["positive", 0],
+                                   "negative": ["negative", 0], "latent_image": ["latent", 0],
+                                   "seed": seed, "steps": quality["steps"], "cfg": quality["cfg"],
+                                   "sampler_name": "euler", "scheduler": "simple", "denoise": 1.0}},
+            "decode": {"class_type": "VAEDecode", "inputs": {"samples": ["sampler", 0], "vae": ["vae", 0]}},
+            "save": {"class_type": "SaveImage", "inputs": {"images": ["decode", 0], "filename_prefix": "hub"}},
+        }
 
     @staticmethod
     def _workflow(width, height, seed, prompt, denoise, image_name, quality=None) -> dict:

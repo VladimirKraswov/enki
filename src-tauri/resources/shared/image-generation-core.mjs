@@ -145,6 +145,14 @@ export function createImages({configFile,cwd=process.cwd(),fetcher=fetch,token=(
    // Sampling presets come from the service: fast is the 4-step Lightning pass,
    // best is the base model at CFG 4 and takes minutes. A stubborn instruction
    // (hair colour, small objects) needs best; anything else stays fast.
+   const catalog=Array.isArray(health.models)?health.models:[];
+   const modelId=args.model===undefined||args.model===null?undefined:String(args.model);
+   if(modelId!==undefined){
+    if(!catalog.length)throw Error('Сервис не сообщает список моделей: обновите Enki или не выбирайте модель вручную');
+    const chosen=catalog.find(item=>item?.id===modelId);
+    if(!chosen)throw Error('Неизвестная модель: '+modelId+'. Доступно: '+catalog.map(item=>item.id).join(', '));
+    if(input&&Array.isArray(chosen.modes)&&!chosen.modes.includes('image-edit'))throw Error('Модель '+modelId+' не редактирует изображения; выберите модель с режимом image-edit');
+   }
    const qualities=model.qualities??{};
    const quality=args.quality??model.default_quality??'fast';
    if(Object.keys(qualities).length&&!qualities[quality])throw Error('Неизвестное качество: '+quality+'. Доступно: '+Object.keys(qualities).join(', '));
@@ -167,7 +175,7 @@ export function createImages({configFile,cwd=process.cwd(),fetcher=fetch,token=(
     if(typeof args.strength!=='number'||!Number.isFinite(args.strength)||args.strength<0||args.strength>1)throw Error('strength: число от 0 до 1');
     strength=args.strength;
    }
-   const payload={prompt:args.prompt.trim(),...(items.length?{items}:{}),width,height,seed,quality,...(variants>1?{variants}:{}),...(strength!==undefined?{strength}:{}),...(input?{source_image:{data_base64:input.bytes.toString('base64')}}:{})};
+   const payload={prompt:args.prompt.trim(),...(items.length?{items}:{}),width,height,seed,quality,...(modelId!==undefined?{model:modelId}:{}),...(variants>1?{variants}:{}),...(strength!==undefined?{strength}:{}),...(input?{source_image:{data_base64:input.bytes.toString('base64')}}:{})};
    const reserved=await reserveImage(ctx,args.request_key,{...payload,...(input?{source_image:{sha256:input.sha256,ref:input.ref}}:{})},order);if(reserved.cached)return reserved.cached;
    if(reserved.pending){const previous=await recover(c,payload,signal);await recordImage(ctx,args.request_key,previous);return previous;}
    const result=await request(c,'/jobs',{method:'POST',body:payload,signal,timeout:60000});

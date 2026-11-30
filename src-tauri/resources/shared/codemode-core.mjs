@@ -29,7 +29,7 @@ function sleep(ms, signal) {
   });
 }
 
-const GENERATED_OPTIONS = ["quality", "width", "height", "seed", "variants", "request_key"];
+const GENERATED_OPTIONS = ["model", "quality", "width", "height", "seed", "variants", "request_key"];
 function optionsOf(input, keys) {
   if (!input || typeof input !== "object" || Array.isArray(input) || Object.keys(input).some(key => !keys.includes(key)))
     throw new PublicError("Некорректные параметры изображения. Сверьте сигнатуру через code_search.");

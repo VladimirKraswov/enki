@@ -4,7 +4,7 @@ Settings → **Генерация изображений**: enabled switch, base
 
 ## The service
 
-`<endpoint>` is the Hub's authenticated image route: `https://192.168.31.223:8443/api/images`. CT201 `192.168.31.59` may proxy that route for older clients; it is not the inference host. The Hub CT206 `enki-hub` is the only gateway and calls ComfyUI on **VM 5400 `v100-inference`** (`192.168.31.96:8188`), a Tesla V100-SXM2-32GB. Text-to-image and image editing use **Qwen-Image-Edit 2511** (GGUF Q6_K). All `/api/images` routes require `Authorization: Bearer <token>`:
+`<endpoint>` is the Hub's authenticated image route: `https://192.168.31.223:8443/api/images`. CT201 `192.168.31.59` may proxy that route for older clients; it is not the inference host. The Hub CT206 `enki-hub` is the only gateway and calls ComfyUI on **VM 5400 `v100-inference`** (`192.168.31.96:8188`), a Tesla V100-SXM2-32GB. Text-to-image uses **Z-Image Turbo** (6B, Apache-2.0, GGUF Q6_K, 8 steps) by default; image editing uses **Qwen-Image-Edit 2511** (GGUF Q6_K, Lightning 4/8-step LoRA). Both live on the same ComfyUI 0.46 instance; the request field `model` selects one explicitly. All `/api/images` routes require `Authorization: Bearer <token>`:
 
 - `GET /health` → `{status: ready|degraded, model:{id,title,steps,multiple,max_side,max_pixels,max_items,modes}, engine:{name,device,vram_total_mib,vram_free_mib}, queue:{pending,running}}`;
 - `POST /jobs` → **201** job. Body: `prompt`, `width`, `height`, `seed`, `items[]` (≤8), `source_image.data_base64`, `strength` 0…1. Unknown fields are ignored;
@@ -13,6 +13,18 @@ Settings → **Генерация изображений**: enabled switch, base
 - `DELETE /jobs/{id}` — cancel a queued or running job (the Hub interrupts ComfyUI);
 - `GET /jobs/{id}/images/{name}` — PNG;
 - `GET /jobs/{id}/metadata` — request and inference parameters.
+
+Models (`models` in `/health`, `model` in the job body; a job remembers its model):
+
+| id | modes | best for | steps | measured 1024² |
+|---|---|---|---|---|
+| `z-image-turbo` (default for text-to-image) | text-to-image | drawing something new: illustration, product and photo prompts | 8 (`fast`) / 12 (`balanced`) at CFG 1 | 12.3 s warm, 22.6 s cold including load |
+| `qwen-image-edit-2511` (default for image-edit) | text-to-image, image-edit | changing an existing picture, scene text | 4 / 8 / 40 | see the preset table |
+
+`z-image-turbo` cannot edit: `submit()` refuses `source_image` with `model_does_not_edit` instead of silently
+ignoring the reference. Both models run in fp16 on this V100 (`--fp16-unet`); Z-Image declares bf16/fp32 support
+upstream, so a black or NaN frame is a real failure mode to watch, not an imaginary one. `docs` keeps the
+measured numbers below instead of promises.
 
 Sampling presets (`quality` in the job body, `qualities` in `/health`):
 
@@ -29,6 +41,9 @@ Measured on 2026-11-29 through the Hub gateway (Qwen-Image-Edit 2511 Q6_K, `--fp
 | 512² `fast`, warm engine | 13.7–14.2 s | ~0.7 s/step after the first |
 | 768² `fast`, cold | 39.8 s | ≈25 s of that is model/engine preparation |
 | 768² `balanced` (8 steps) | 55.4 s | ≈4.3 s per step, peak VRAM 24.6 GiB of 32.8 |
+| Z-Image 512² 8 steps | 5.1 s | warm engine |
+| Z-Image 1024² 8 steps | 12.3 s | warm engine, 17.4 s at 12 steps |
+| edit 1024² 4 steps (Qwen) | 83.0 s | cold: the model switches back and reloads |
 | runtime check | `torch 2.14.1+cu130` | `arch_list` has **no sm_70**: this VM runs the `volta-forever` shim (device reports capability 7,5). FP16 matmul is finite but partly emulated, so timings are not native-Volta numbers. |
 
 An out-of-memory failure is retried exactly once: the Hub asks ComfyUI `POST /free`
