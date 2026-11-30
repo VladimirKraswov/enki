@@ -48,6 +48,20 @@ it('lets the caller pick a listed model and refuses an unlisted or non-editing o
  }finally{await fs.rm(dir,{recursive:true,force:true})}
 });
 
+it('uses the model saved in the settings when the tool argument is absent',async()=>{
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'enki-images-'));try{
+ const config=path.join(dir,'settings.json');
+ await fs.writeFile(config,JSON.stringify({enabled:true,endpoint:'http://127.0.0.1/api/images',default_model:'qwen-image-edit-2511'}));
+ const calls:any[]=[];const run=createImages({configFile:config,cwd:dir,fetcher:async(url:string,options:any)=>{calls.push({url,options});return new Response(url.endsWith('/health')?health:JSON.stringify(job()),{status:url.endsWith('/jobs')?201:200})}});
+ await run('generate_image',{prompt:'a fox',request_key:'saved-1'});
+ expect(JSON.parse(calls.find(c=>c.url.endsWith('/jobs')).options.body).model).toBe('qwen-image-edit-2511');
+ // An explicit argument still wins over the saved default.
+ await run('generate_image',{prompt:'a fox',request_key:'saved-2',model:'z-image-turbo'});
+ const bodies=calls.filter(c=>c.url.endsWith('/jobs')).map(c=>JSON.parse(c.options.body));
+ expect(bodies[1].model).toBe('z-image-turbo');
+ }finally{await fs.rm(dir,{recursive:true,force:true})}
+});
+
 it('saves returned PNGs without following symlinks and reports the job metadata',async()=>{
  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'enki-images-'));try{
  const config=path.join(dir,'settings.json');await fs.writeFile(config,JSON.stringify({enabled:true,endpoint:'http://127.0.0.1/api/images'}));

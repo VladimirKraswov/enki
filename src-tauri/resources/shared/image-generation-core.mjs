@@ -15,7 +15,8 @@ export function validateConfig(c){
  const ip=isIP(u.hostname)===4?u.hostname.split('.').map(Number):[];
  const local=u.hostname==='localhost'||ip.length===4&&(ip[0]===127||ip[0]===10||ip[0]===192&&ip[1]===168||ip[0]===172&&ip[1]>=16&&ip[1]<=31);
  if(u.username||u.password||u.search||u.hash||!(u.protocol==='https:'||u.protocol==='http:'&&local))throw Error('Используйте HTTPS либо HTTP локальной сети, без ключа в URL');
- return {enabled:c.enabled,endpoint:u.href.replace(/\/$/,'')};
+ const model=typeof c.default_model==='string'&&/^[a-z0-9._-]{1,64}$/.test(c.default_model)?c.default_model:undefined;
+ return {enabled:c.enabled,endpoint:u.href.replace(/\/$/,''),...(model?{default_model:model}:{})};
 }
 export async function bounded(response,max=12*1024*1024){
  if(!response.ok){
@@ -146,7 +147,7 @@ export function createImages({configFile,cwd=process.cwd(),fetcher=fetch,token=(
    // best is the base model at CFG 4 and takes minutes. A stubborn instruction
    // (hair colour, small objects) needs best; anything else stays fast.
    const catalog=Array.isArray(health.models)?health.models:[];
-   const modelId=args.model===undefined||args.model===null?undefined:String(args.model);
+   const modelId=args.model===undefined||args.model===null?(c.default_model??undefined):String(args.model);
    if(modelId!==undefined){
     if(!catalog.length)throw Error('Сервис не сообщает список моделей: обновите Enki или не выбирайте модель вручную');
     const chosen=catalog.find(item=>item?.id===modelId);

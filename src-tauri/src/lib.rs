@@ -181,6 +181,7 @@ pub fn run() {
             images::image_asset,
             images::image_job,
             images::image_job_cancel,
+            images::image_model_warm,
             images::image_job_result,
             images::image_probe,
             image_context::image_prompt_context,

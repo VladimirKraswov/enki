@@ -163,7 +163,8 @@ class ImagesService(unittest.TestCase):
         with patch.object(images, "_json_request", return_value={"devices": [{"name": "Tesla V100"}]}):
             health = self.service.health()
         models = {item["id"]: item for item in health["models"]}
-        self.assertEqual(set(models), {"qwen-image-edit-2511", "z-image-turbo"})
+        self.assertEqual(set(models), {"qwen-image-edit-2511", "z-image-turbo", "qwen-image-2.1-turbo"})
+        self.assertEqual(models["qwen-image-2.1-turbo"]["modes"], ["text-to-image", "image-edit"])
         self.assertEqual(models["qwen-image-edit-2511"]["modes"], ["text-to-image", "image-edit"])
         self.assertEqual(models["z-image-turbo"]["modes"], ["text-to-image"])
         self.assertEqual(models["z-image-turbo"]["qualities"], ["balanced", "fast"])
@@ -209,6 +210,71 @@ class ImagesService(unittest.TestCase):
         # No distilled LoRA and no reference image in the text-to-image graph.
         self.assertNotIn("lora", json.dumps(graph))
         self.assertNotIn("image1", json.dumps(graph))
+
+    # ---------- model warm-up ----------
+    def test_warmup_queues_a_one_step_job_for_the_chosen_model(self):
+        view = self.service.warmup({"model": "z-image-turbo"})
+        self.assertEqual(view["mode"], "warmup")
+        self.assertEqual(view["model"], "z-image-turbo")
+        self.assertEqual(view["progress"]["steps"], 1)
+        with self.assertRaises(images.ImagesError) as error:
+            self.service.warmup({"model": "nope"})
+        self.assertEqual(error.exception.code, "invalid_model")
+
+    def test_warmup_jobs_are_hidden_from_the_job_list(self):
+        self.service.warmup({"model": "z-image-turbo"})
+        self._queue("visible-job")
+        listed = [item["id"] for item in self.service.jobs(limit=10)["items"]]
+        self.assertIn("visible-job", listed)
+        self.assertTrue(all(item["mode"] != "warmup" for item in self.service.jobs(limit=10)["items"]))
+
+    def test_warmup_runs_a_single_step_graph(self):
+        view = self.service.warmup({"model": "z-image-turbo"})
+        captured = {}
+
+        def fake_generate(row, request, prompt, job_id, index, image_name, denoise):
+            captured["request"] = request
+            return b"png"
+
+        with patch.object(self.service, "_generate", side_effect=fake_generate):
+            self.service._run(view["id"])
+        self.assertTrue(captured["request"].get("warmup"))
+        self.assertEqual(self.service._row(view["id"])["steps"], 1)
+
+    # ---------- Qwen-Image 2.1 Turbo ----------
+    def test_qwen21_graph_uses_its_own_sigma_schedule_and_guider(self):
+        model = images.MODELS["qwen-image-2.1-turbo"]
+        graph = self.service._workflow_qwen21(768, 512, 5, "a red fox", model["qualities"]["fast"], model["files"])
+        self.assertEqual(graph["unet"]["inputs"]["unet_name"], "qwen_image_2.1_turbo_bf16.safetensors")
+        self.assertEqual(graph["clip"]["inputs"]["type"], "qwen_image")
+        self.assertEqual(graph["sampler"]["class_type"], "SamplerCustomAdvanced")
+        self.assertEqual(graph["sigmas"]["inputs"]["sigmas"], images.QWEN21_TURBO_SIGMAS)
+        self.assertEqual(graph["sampler_sel"]["inputs"]["sampler_name"], "euler")
+        self.assertEqual(graph["guider"]["inputs"]["cfg"], 1.0)
+        self.assertEqual(graph["latent"]["inputs"]["width"], 768)
+        self.assertEqual(graph["latent"]["inputs"]["height"], 512)
+        # No reference image in a text-to-image graph.
+        self.assertNotIn("load", graph)
+        self.assertEqual(graph["sampler"]["inputs"]["latent_image"], ["latent", 0])
+
+    def test_qwen21_edit_graph_samples_the_reference_size(self):
+        model = images.MODELS["qwen-image-2.1-turbo"]
+        graph = self.service._workflow_qwen21(768, 768, 5, "make it blue", model["qualities"]["balanced"],
+                                              model["files"], "source.png", 0.8)
+        self.assertEqual(graph["load"]["class_type"], "LoadImage")
+        self.assertEqual(graph["encode"]["inputs"]["images"], {"image_1": ["load", 0]})
+        self.assertEqual(graph["encode"]["inputs"]["vae"], ["vae", 0])
+        self.assertEqual(graph["sampler"]["inputs"]["latent_image"], ["encode", 2])
+        self.assertNotIn("latent", graph)
+        self.assertEqual(graph["guider"]["inputs"]["cfg"], 3.0)
+
+    def test_qwen21_accepts_both_modes_and_its_own_presets(self):
+        t2i = self.service.submit({"prompt": "test", "model": "qwen-image-2.1-turbo"})
+        self.assertEqual(t2i["model"], "qwen-image-2.1-turbo")
+        self.assertEqual(t2i["progress"]["steps"], 8)
+        edited = self.service.submit({"prompt": "test", "model": "qwen-image-2.1-turbo",
+                                      "source_image": {"data_base64": "AAAA"}})
+        self.assertEqual(edited["mode"], "image-edit")
 
 
 if __name__ == "__main__":

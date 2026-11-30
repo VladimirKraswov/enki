@@ -6,12 +6,17 @@ use std::fs;
 pub struct Settings {
     pub enabled: bool,
     pub endpoint: String,
+    /// Model the user picked in the settings; empty means "the service default
+    /// for the mode". Kept optional so existing settings files still parse.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_model: Option<String>,
 }
 impl Default for Settings {
     fn default() -> Self {
         Self {
             enabled: false,
             endpoint: "http://192.168.31.59:8080/api/images".into(),
+            default_model: None,
         }
     }
 }
@@ -30,6 +35,16 @@ fn validate(s: &Settings) -> Result<(), String> {
         || !(u.scheme() == "https" || u.scheme() == "http" && local)
     {
         return Err("Используйте HTTPS либо HTTP локальной сети, без ключа в URL".into());
+    }
+    if let Some(model) = s.default_model.as_deref() {
+        let valid = !model.is_empty()
+            && model.len() <= 64
+            && model.chars().all(|c| {
+                c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '_' | '.')
+            });
+        if !valid {
+            return Err("Некорректная модель генератора".into());
+        }
     }
     Ok(())
 }
@@ -196,6 +211,7 @@ pub(crate) fn migrate_hub_settings_at(root: &std::path::Path) -> Result<(), Stri
         let migrated = Settings {
             enabled: legacy.enabled,
             endpoint: legacy.endpoint,
+            default_model: None,
         };
         validate(&migrated)?;
         let new = serde_json::to_string_pretty(&migrated).map_err(|_| "Некорректные настройки")?;
@@ -533,6 +549,57 @@ pub async fn image_job(
         262144,
     )
     .await
+}
+/// Load a model into the engine now. Returns the progress job, so the settings
+/// screen can show a real bar instead of a spinner that means nothing.
+#[tauri::command]
+pub async fn image_model_warm(
+    window: tauri::WebviewWindow,
+    model: String,
+) -> Result<serde_json::Value, String> {
+    if window.label() != "main" {
+        return Err("Недоступно в этом окне".into());
+    }
+    validate(&Settings {
+        enabled: true,
+        endpoint: read()?.endpoint,
+        default_model: Some(model.clone()),
+    })?;
+    let settings = read()?;
+    if !settings.enabled {
+        return Err("Включите генерацию изображений в настройках Enki".into());
+    }
+    let key = tauri::async_runtime::spawn_blocking(load_api_key)
+        .await
+        .map_err(|_| "Связка ключей недоступна")??;
+    if key.is_empty() {
+        return Err("Ключ генератора не задан в настройках Enki".into());
+    }
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(30))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|_| "Не удалось создать соединение")?;
+    let response = client
+        .post(format!("{}/model", settings.endpoint.trim_end_matches('/')))
+        .bearer_auth(key)
+        .json(&serde_json::json!({"model": model}))
+        .send()
+        .await
+        .map_err(|_| "Сервис изображений недоступен")?;
+    if !response.status().is_success() {
+        let status = response.status().as_u16();
+        return Err(match response.json::<serde_json::Value>().await {
+            Ok(body) => body
+                .get("error")
+                .and_then(|e| e.get("message"))
+                .and_then(|m| m.as_str())
+                .map(|m| m.to_string())
+                .unwrap_or_else(|| format!("Сервис ответил {status}")),
+            Err(_) => format!("Сервис ответил {status}"),
+        });
+    }
+    json_bounded(response, 262144).await
 }
 /// Cancel a queued or running job; finished images stay available.
 #[tauri::command]

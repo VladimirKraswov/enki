@@ -58,6 +58,11 @@ QUALITIES = {
 # A model is a self-contained profile: its own graph, files and presets. The
 # Qwen edit model stays the default so existing clients keep their behaviour;
 # additional models are opt-in through the request's `model` field.
+# Qwen-Image 2.1 Turbo ships an explicit sigma schedule (official ComfyUI
+# template): 8 intervals from 1.0 to 0, sampled with euler. The step count is not
+# free to choose, so a "balanced" pass raises CFG instead of the number of steps.
+QWEN21_TURBO_SIGMAS = "1.0, 0.978453, 0.95418, 0.926626, 0.89508, 0.845148, 0.704534, 0.414568, 0"
+
 MODELS = {
     "qwen-image-edit-2511": {
         "id": "qwen-image-edit-2511",
@@ -91,6 +96,29 @@ MODELS = {
             "clip_type": "lumina2",
             "vae": "ae.safetensors",
         },
+    },
+    "qwen-image-2.1-turbo": {
+        "id": "qwen-image-2.1-turbo",
+        "title": "Qwen-Image 2.1 Turbo",
+        "modes": ["text-to-image", "image-edit"],
+        "multiple": 16,
+        "max_side": 1536,
+        "max_pixels": 1048576,
+        "default_quality": "fast",
+        "default_steps": 8,
+        "qualities": {
+            # Same 8-step sigma schedule; CFG 1 is the vendor recipe, CFG 3 follows
+            # a stubborn edit instruction more closely at twice the cost per step.
+            "fast": {"steps": 8, "cfg": 1.0},
+            "balanced": {"steps": 8, "cfg": 3.0},
+        },
+        "files": {
+            "unet": "qwen_image_2.1_turbo_bf16.safetensors",
+            "clip": "qwen3vl_8b_int8_convrot.safetensors",
+            "clip_type": "qwen_image",
+            "vae": "qwen_image_2.1_vae_bf16.safetensors",
+        },
+        "sigmas": QWEN21_TURBO_SIGMAS,
     },
 }
 DEFAULT_T2I_MODEL = "z-image-turbo"
@@ -505,6 +533,32 @@ class Images:
         self._trim()
         return self._view(self._row(job_id))
 
+    def warmup(self, data: dict) -> dict:
+        """Load a model into the engine now and report progress as a job.
+
+        A switch is a real one-step generation: it loads the same weights through
+        the same graph, so the next request does not pay the load time. Warm-up
+        jobs stay out of the job list; their progress is read by id.
+        """
+        if not isinstance(data, dict):
+            raise ImagesError(400, "invalid_body", "Нужен JSON-объект")
+        model_id = str(data.get("model") or "").strip().lower()
+        model = MODELS.get(model_id)
+        if model is None:
+            raise ImagesError(422, "invalid_model", "model: " + ", ".join(MODELS))
+        job_id = str(uuid.uuid4())
+        request = {"prompt": "warmup", "items": [], "width": 256, "height": 256, "seed": 1,
+                   "strength": None, "source": False, "quality": "fast", "variants": 1,
+                   "model": model_id, "warmup": True}
+        with self.lock, self._connection() as connection:
+            connection.execute(
+                "INSERT INTO jobs(id,state,created,mode,width,height,seed,phase,step,steps,prompts,images,model,request) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (job_id, "queued", time.time(), "warmup", 256, 256, 1, "queued", 0, 1,
+                 json.dumps(["warmup"]), "[]", model_id, json.dumps(request, ensure_ascii=False)))
+        self.pending.put(job_id)
+        return self._view(self._row(job_id))
+
     def job(self, job_id: str) -> dict:
         return self._view(self._row(job_id))
 
@@ -517,7 +571,8 @@ class Images:
                 rows = connection.execute("SELECT * FROM jobs WHERE state=? ORDER BY created DESC LIMIT ?",
                                           (state, limit)).fetchall()
             else:
-                rows = connection.execute("SELECT * FROM jobs ORDER BY created DESC LIMIT ?", (limit,)).fetchall()
+                rows = connection.execute("SELECT * FROM jobs WHERE mode != 'warmup' "
+                                          "ORDER BY created DESC LIMIT ?", (limit,)).fetchall()
         return {"items": [self._view(row) for row in rows]}
 
     def metadata(self, job_id: str) -> dict:
@@ -642,7 +697,14 @@ class Images:
         model = MODELS.get(model_id, MODELS[DEFAULT_MODEL])
         presets = model["qualities"] or QUALITIES
         quality = presets.get(request.get("quality") or model["default_quality"], presets[model["default_quality"]])
-        if model["id"] == "z-image-turbo":
+        if request.get("warmup"):
+            # One step is enough to prove the weights are resident; the image itself
+            # is a by-product and is never shown to the user.
+            quality = {**quality, "steps": 1}
+        if model["id"] == "qwen-image-2.1-turbo":
+            graph = self._workflow_qwen21(row["width"], row["height"], row["seed"] + index - 1, prompt,
+                                          quality, model["files"], image_name, denoise)
+        elif model["id"] == "z-image-turbo":
             # Text-to-image only; submit() already refused a source image.
             graph = self._workflow_z_image(row["width"], row["height"], row["seed"] + index - 1, prompt,
                                            quality, model["files"])
@@ -706,6 +768,44 @@ class Images:
                                         "subfolder": image.get("subfolder", ""),
                                         "type": image.get("type", "output")})
         return _binary_request(f"/view?{query}")
+
+    @staticmethod
+    def _workflow_qwen21(width: int, height: int, seed: int, prompt: str, quality: dict, files: dict,
+                         image_name: str | None = None, denoise: float = 1.0) -> dict:
+        """Qwen-Image 2.1 Turbo graph: the model's own sigma schedule, euler, CFG
+        from the preset. A reference image goes into the encoder as a VAE latent,
+        the same way the official edit template does it."""
+        encode = {"clip": ["clip", 0], "prompt": prompt, "negative_prompt": "", "resolution": max(width, height)}
+        if image_name:
+            encode["vae"] = ["vae", 0]
+            encode["images"] = {"image_1": ["load", 0]}
+        graph = {
+            "unet": {"class_type": "UNETLoader", "inputs": {"unet_name": files["unet"], "weight_dtype": "default"}},
+            "clip": {"class_type": "CLIPLoader", "inputs": {"clip_name": files["clip"], "type": files["clip_type"]}},
+            "vae": {"class_type": "VAELoader", "inputs": {"vae_name": files["vae"]}},
+            "encode": {"class_type": "TextEncodeQwenImage21", "inputs": encode},
+            "noise": {"class_type": "RandomNoise", "inputs": {"noise_seed": seed}},
+            "sampler_sel": {"class_type": "KSamplerSelect", "inputs": {"sampler_name": "euler"}},
+            "sigmas": {"class_type": "ManualSigmas", "inputs": {"sigmas": files.get("sigmas", QWEN21_TURBO_SIGMAS)}},
+            "guider": {"class_type": "CFGGuider",
+                       "inputs": {"model": ["unet", 0], "positive": ["encode", 0],
+                                  "negative": ["encode", 1], "cfg": quality["cfg"]}},
+            "sampler": {"class_type": "SamplerCustomAdvanced",
+                        "inputs": {"noise": ["noise", 0], "guider": ["guider", 0],
+                                   "sampler": ["sampler_sel", 0], "sigmas": ["sigmas", 0],
+                                   "latent_image": ["latent", 0]}},
+            "decode": {"class_type": "VAEDecode", "inputs": {"samples": ["sampler", 0], "vae": ["vae", 0]}},
+            "save": {"class_type": "SaveImage", "inputs": {"images": ["decode", 0], "filename_prefix": "hub"}},
+        }
+        if image_name:
+            # An edit samples the reference size, so the empty latent is not used.
+            graph["load"] = {"class_type": "LoadImage", "inputs": {"image": image_name}}
+            del graph["sampler"]["inputs"]["latent_image"]
+            graph["sampler"]["inputs"]["latent_image"] = ["encode", 2]
+        else:
+            graph["latent"] = {"class_type": "EmptyLatentImage",
+                               "inputs": {"width": width, "height": height, "batch_size": 1}}
+        return graph
 
     @staticmethod
     def _workflow_z_image(width: int, height: int, seed: int, prompt: str, quality: dict, files: dict) -> dict:
@@ -788,6 +888,8 @@ class Images:
                 return handler.respond(200, self.health())
             if parts == ["jobs"] and method == "POST":
                 return handler.respond(201, self.submit(body))
+            if parts == ["model"] and method == "POST":
+                return handler.respond(202, self.warmup(body))
             if parts == ["jobs"] and method == "GET":
                 return handler.respond(200, self.jobs((query.get("state") or [None])[0],
                                                       (query.get("limit") or [20])[0]))

@@ -20,6 +20,18 @@ Models (`models` in `/health`, `model` in the job body; a job remembers its mode
 |---|---|---|---|---|
 | `z-image-turbo` (default for text-to-image) | text-to-image | drawing something new: illustration, product and photo prompts | 8 (`fast`) / 12 (`balanced`) at CFG 1 | 12.3 s warm, 22.6 s cold including load |
 | `qwen-image-edit-2511` (default for image-edit) | text-to-image, image-edit | changing an existing picture, scene text | 4 / 8 / 40 | see the preset table |
+| `qwen-image-2.1-turbo` | text-to-image, image-edit | newest edit quality; 7.1B, Qwen3-VL-8B encoder | 8 (`fast`, CFG 1) / 8 (`balanced`, CFG 3) | 21.6 s warm, 28.7 s cold |
+
+Qwen-Image 2.1 Turbo samples on the model's own sigma schedule (official ComfyUI template:
+8 intervals from 1.0 to 0, euler), so "balanced" raises CFG instead of the step count. Editing with CFG 1 keeps
+the reference loosely (mean absolute difference ~0.27 correlation); the vendor recipe for edits is CFG 8, and the
+`balanced` preset sits in between at CFG 3. The whole 2.1 stack is 14.2 GB unet + 9.35 GB encoder, measured
+21.9 GiB of VRAM in use.
+
+Switching models in the settings warms the chosen one up: `POST /model` queues a one-step warm-up job, so a
+switch shows real phase and step progress instead of a spinner. A switch costs 13 s (small model) to ~30 s
+(2.1) and is paid once; the chosen model is saved in the settings and sent with each request unless the tool
+argument names another one.
 
 `z-image-turbo` cannot edit: `submit()` refuses `source_image` with `model_does_not_edit` instead of silently
 ignoring the reference. Both models run in fp16 on this V100 (`--fp16-unet`); Z-Image declares bf16/fp32 support
@@ -44,6 +56,9 @@ Measured on 2026-11-29 through the Hub gateway (Qwen-Image-Edit 2511 Q6_K, `--fp
 | Z-Image 512² 8 steps | 5.1 s | warm engine |
 | Z-Image 1024² 8 steps | 12.3 s | warm engine, 17.4 s at 12 steps |
 | edit 1024² 4 steps (Qwen) | 83.0 s | cold: the model switches back and reloads |
+| Qwen-Image 2.1 Turbo 1024² t2i | 21.6 s | warm, CFG 1; 29.7 s at CFG 3 |
+| Qwen-Image 2.1 Turbo edit 1024² | 44.5 s | includes switching back to the model |
+| model switch (warm-up job) | 13.4 s | Z-Image after 2.1; ~30 s the other way |
 | runtime check | `torch 2.14.1+cu130` | `arch_list` has **no sm_70**: this VM runs the `volta-forever` shim (device reports capability 7,5). FP16 matmul is finite but partly emulated, so timings are not native-Volta numbers. |
 
 An out-of-memory failure is retried exactly once: the Hub asks ComfyUI `POST /free`
