@@ -38,65 +38,13 @@ import uuid
 from pathlib import Path
 
 COMFY = os.environ.get("ENKI_HUB_IMAGES_COMFY", "http://192.168.31.96:8188")
-UNET = os.environ.get("ENKI_HUB_IMAGES_UNET", "qwen-image-edit-2511-Q6_K.gguf")
-CLIP = os.environ.get("ENKI_HUB_IMAGES_CLIP", "Qwen2.5-VL-7B-Instruct-bf16-q4_k.gguf")
-VAE = os.environ.get("ENKI_HUB_IMAGES_VAE", "qwen_image_vae.safetensors")
-LORA = os.environ.get("ENKI_HUB_IMAGES_LORA", "Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors")
 
-LORA_FAST = os.environ.get("ENKI_HUB_IMAGES_LORA", LORA)
-LORA_SAFE = os.environ.get("ENKI_HUB_IMAGES_LORA_8STEP", "Qwen-Image-Edit-2511-Lightning-8steps-V1.0-bf16.safetensors")
-QUALITIES = {
-    # 4-step Lightning: fastest, but distilled LoRA at CFG 1 follows a weak
-    # instruction; stubborn edits (hair colour, small objects) need more.
-    "fast": {"steps": 4, "cfg": 1.0, "lora": LORA_FAST, "shift": None},
-    # 8-step Lightning: same CFG, twice the sampling, noticeably better adherence.
-    "balanced": {"steps": 8, "cfg": 1.0, "lora": LORA_SAFE, "shift": None},
-    # Base model, no distilled LoRA: 40 steps at CFG 4 with aura-flow shift 3.1
-    # is the vendor workflow for edits that must actually change something.
-    "best": {"steps": 40, "cfg": 4.0, "lora": None, "shift": 3.1},
-}
-# A model is a self-contained profile: its own graph, files and presets. The
-# Qwen edit model stays the default so existing clients keep their behaviour;
-# additional models are opt-in through the request's `model` field.
-# Qwen-Image 2.1 Turbo ships an explicit sigma schedule (official ComfyUI
-# template): 8 intervals from 1.0 to 0, sampled with euler. The step count is not
-# free to choose, so a "balanced" pass raises CFG instead of the number of steps.
+# Qwen-Image 2.1 Turbo is the only model on this GPU. It ships an explicit sigma
+# schedule (official ComfyUI template): 8 intervals from 1.0 to 0, sampled with
+# euler. The step count is not free to choose, so quality presets change CFG only.
 QWEN21_TURBO_SIGMAS = "1.0, 0.978453, 0.95418, 0.926626, 0.89508, 0.845148, 0.704534, 0.414568, 0"
 
 MODELS = {
-    "qwen-image-edit-2511": {
-        "id": "qwen-image-edit-2511",
-        "title": "Qwen-Image-Edit 2511",
-        "modes": ["text-to-image", "image-edit"],
-        "multiple": 16,
-        "max_side": 1536,
-        "max_pixels": 1048576,
-        "default_quality": "fast",
-        "qualities": None,  # uses QUALITIES below
-        "default_steps": 4,
-    },
-    "z-image-turbo": {
-        "id": "z-image-turbo",
-        "title": "Z-Image Turbo",
-        "modes": ["text-to-image"],
-        "multiple": 16,
-        "max_side": 1536,
-        "max_pixels": 1048576,
-        "default_quality": "fast",
-        "default_steps": 8,
-        "qualities": {
-            # Turbo is distilled for few steps at CFG 1; 8 is the vendor recipe,
-            # 12 is the quality pass for hard prompts.
-            "fast": {"steps": 8, "cfg": 1.0},
-            "balanced": {"steps": 12, "cfg": 1.0},
-        },
-        "files": {
-            "unet": "z_image_turbo-Q6_K.gguf",
-            "clip": "qwen_3_4b.safetensors",
-            "clip_type": "lumina2",
-            "vae": "ae.safetensors",
-        },
-    },
     "qwen-image-2.1-turbo": {
         "id": "qwen-image-2.1-turbo",
         "title": "Qwen-Image 2.1 Turbo",
@@ -105,12 +53,15 @@ MODELS = {
         "max_side": 1536,
         "max_pixels": 1048576,
         "default_quality": "fast",
+        # Text-to-image takes the vendor recipe for the turbo checkpoint: CFG 1.
+        # An edit takes the vendor recipe for editing: CFG 8, which keeps the
+        # reference far closer than CFG 1 does (measured: correlation 0.41 vs 0.27).
+        "quality_by_mode": {"text-to-image": "fast", "image-edit": "best"},
         "default_steps": 8,
         "qualities": {
-            # Same 8-step sigma schedule; CFG 1 is the vendor recipe, CFG 3 follows
-            # a stubborn edit instruction more closely at twice the cost per step.
             "fast": {"steps": 8, "cfg": 1.0},
-            "balanced": {"steps": 8, "cfg": 3.0},
+            "balanced": {"steps": 8, "cfg": 4.0},
+            "best": {"steps": 8, "cfg": 8.0},
         },
         "files": {
             "unet": "qwen_image_2.1_turbo_bf16.safetensors",
@@ -119,21 +70,24 @@ MODELS = {
             "vae": "qwen_image_2.1_vae_bf16.safetensors",
         },
         "sigmas": QWEN21_TURBO_SIGMAS,
+        # Vendor cache node: auto uses spare VRAM then RAM, lossless storage.
+        "cache": {"device": "auto", "dtype": "default"},
     },
 }
-DEFAULT_T2I_MODEL = "z-image-turbo"
-DEFAULT_EDIT_MODEL = "qwen-image-edit-2511"
-DEFAULT_MODEL = DEFAULT_EDIT_MODEL  # the model of an unqualified request before its mode is known
+DEFAULT_MODEL = "qwen-image-2.1-turbo"
+DEFAULT_T2I_MODEL = DEFAULT_MODEL
+DEFAULT_EDIT_MODEL = DEFAULT_MODEL
 
 DEFAULT_QUALITY = "fast"
 MAX_VARIANTS = 4
 
-MODEL_ID = "qwen-image-edit-2511"
-MODEL_TITLE = "Qwen-Image-Edit 2511"
-STEPS = 4  # progress default; the quality preset of each job decides the real count
-MULTIPLE = 16
-MAX_SIDE = 1536
-MAX_PIXELS = 1048576
+PRIMARY = MODELS[DEFAULT_MODEL]
+MODEL_ID = PRIMARY["id"]
+MODEL_TITLE = PRIMARY["title"]
+STEPS = PRIMARY["qualities"][PRIMARY["default_quality"]]["steps"]  # progress default
+MULTIPLE = PRIMARY["multiple"]
+MAX_SIDE = PRIMARY["max_side"]
+MAX_PIXELS = PRIMARY["max_pixels"]
 MAX_PROMPT = 2000
 MAX_ITEMS = 8
 MAX_SOURCE_BYTES = 8 * 1024 * 1024
@@ -435,14 +389,14 @@ class Images:
             "model": {"id": MODEL_ID, "title": MODEL_TITLE, "steps": STEPS, "multiple": MULTIPLE,
                       "max_side": MAX_SIDE, "max_pixels": MAX_PIXELS, "max_items": MAX_ITEMS,
                       "max_variants": MAX_VARIANTS, "default_quality": DEFAULT_QUALITY,
-                      "qualities": {name: {"steps": preset["steps"], "cfg": preset["cfg"],
-                                          "lora": bool(preset["lora"]), "shift": preset["shift"]}
-                                    for name, preset in QUALITIES.items()},
-                      "modes": ["text-to-image", "image-edit"]},
+                      "qualities": {name: {"steps": preset["steps"], "cfg": preset["cfg"]}
+                                    for name, preset in PRIMARY["qualities"].items()},
+                      "quality_by_mode": PRIMARY["quality_by_mode"],
+                      "modes": PRIMARY["modes"]},
             "defaults": {"text-to-image": DEFAULT_T2I_MODEL, "image-edit": DEFAULT_EDIT_MODEL},
             "models": [{"id": model["id"], "title": model["title"], "modes": model["modes"],
                         "default_quality": model["default_quality"],
-                        "qualities": sorted((model["qualities"] or QUALITIES).keys())}
+                        "qualities": sorted(model["qualities"].keys())}
                        for model in MODELS.values()],
             "engine": engine,
             "queue": {"pending": pending, "running": running},
@@ -458,15 +412,17 @@ class Images:
         if not isinstance(items_raw, list) or len(items_raw) > MAX_ITEMS:
             raise ImagesError(422, "invalid_items", f"items: не больше {MAX_ITEMS} строк")
         items = [str(item).strip()[:160] for item in items_raw if str(item).strip()]
-        # An explicit model wins; otherwise text-to-image uses the newer model and
-        # an edit stays on the model that can actually edit.
-        requested = str(data.get("model") or "").strip().lower()
-        model_id = requested or (DEFAULT_EDIT_MODEL if data.get("source_image") is not None else DEFAULT_T2I_MODEL)
+        editing = data.get("source_image") is not None
+        model_id = str(data.get("model") or (DEFAULT_EDIT_MODEL if editing else DEFAULT_T2I_MODEL)).strip().lower()
         model = MODELS.get(model_id)
         if model is None:
             raise ImagesError(422, "invalid_model", "model: " + ", ".join(MODELS))
-        presets = model["qualities"] or QUALITIES
-        quality = str(data.get("quality") or model["default_quality"]).strip().lower()
+        presets = model["qualities"]
+        # An edit follows the vendor's editing recipe (higher CFG keeps the
+        # reference); a fresh picture follows the turbo text-to-image recipe.
+        default_quality = model["quality_by_mode"].get("image-edit" if editing else "text-to-image",
+                                                       model["default_quality"])
+        quality = str(data.get("quality") or default_quality).strip().lower()
         if quality not in presets:
             raise ImagesError(422, "invalid_quality", "quality: " + ", ".join(presets))
         try:
@@ -578,10 +534,12 @@ class Images:
     def metadata(self, job_id: str) -> dict:
         row = self._row(job_id)
         return {"id": row["id"], "state": row["state"], "request": json.loads(row["request"] or "{}"),
-                "inference": {"model": MODEL_ID, "quality": json.loads(row["request"] or "{}").get("quality", DEFAULT_QUALITY),
+                "inference": {"model": (row["model"] if "model" in row.keys() else None) or MODEL_ID,
+                              "quality": json.loads(row["request"] or "{}").get("quality", DEFAULT_QUALITY),
                               "steps": row["steps"] or STEPS,
-                              "guidance": QUALITIES.get(json.loads(row["request"] or "{}").get("quality", DEFAULT_QUALITY), QUALITIES[DEFAULT_QUALITY])["cfg"],
-                              "sampler": "euler/simple"},
+                              "guidance": MODELS[(row["model"] if "model" in row.keys() else None) or MODEL_ID]
+                              ["qualities"][json.loads(row["request"] or "{}").get("quality", DEFAULT_QUALITY)]["cfg"],
+                              "sampler": "euler"},
                 "images": json.loads(row["images"] or "[]")}
 
     def cancel(self, job_id: str) -> dict:
@@ -695,22 +653,14 @@ class Images:
             raise ImagesError(409, "cancelled", "Задача отменена")
         model_id = (row["model"] if "model" in row.keys() else None) or DEFAULT_MODEL
         model = MODELS.get(model_id, MODELS[DEFAULT_MODEL])
-        presets = model["qualities"] or QUALITIES
+        presets = model["qualities"]
         quality = presets.get(request.get("quality") or model["default_quality"], presets[model["default_quality"]])
         if request.get("warmup"):
             # One step is enough to prove the weights are resident; the image itself
             # is a by-product and is never shown to the user.
             quality = {**quality, "steps": 1}
-        if model["id"] == "qwen-image-2.1-turbo":
-            graph = self._workflow_qwen21(row["width"], row["height"], row["seed"] + index - 1, prompt,
-                                          quality, model["files"], image_name, denoise)
-        elif model["id"] == "z-image-turbo":
-            # Text-to-image only; submit() already refused a source image.
-            graph = self._workflow_z_image(row["width"], row["height"], row["seed"] + index - 1, prompt,
-                                           quality, model["files"])
-        else:
-            graph = self._workflow(row["width"], row["height"], row["seed"] + index - 1, prompt, denoise,
-                                   image_name, quality)
+        graph = self._workflow_qwen21(row["width"], row["height"], row["seed"] + index - 1, prompt,
+                                      quality, model["files"], model.get("cache"), image_name, denoise)
         client_id = f"hub-{job_id[:8]}"
         submitted = _json_request("/prompt", {"prompt": graph, "client_id": client_id})
         prompt_id = submitted.get("prompt_id")
@@ -771,7 +721,7 @@ class Images:
 
     @staticmethod
     def _workflow_qwen21(width: int, height: int, seed: int, prompt: str, quality: dict, files: dict,
-                         image_name: str | None = None, denoise: float = 1.0) -> dict:
+                         cache: dict | None = None, image_name: str | None = None, denoise: float = 1.0) -> dict:
         """Qwen-Image 2.1 Turbo graph: the model's own sigma schedule, euler, CFG
         from the preset. A reference image goes into the encoder as a VAE latent,
         the same way the official edit template does it."""
@@ -788,8 +738,12 @@ class Images:
             "sampler_sel": {"class_type": "KSamplerSelect", "inputs": {"sampler_name": "euler"}},
             "sigmas": {"class_type": "ManualSigmas", "inputs": {"sigmas": files.get("sigmas", QWEN21_TURBO_SIGMAS)}},
             "guider": {"class_type": "CFGGuider",
-                       "inputs": {"model": ["unet", 0], "positive": ["encode", 0],
+                       "inputs": {"model": ["cache", 0], "positive": ["encode", 0],
                                   "negative": ["encode", 1], "cfg": quality["cfg"]}},
+            "cache": {"class_type": "QwenImage21Cache",
+                      "inputs": {"model": ["unet", 0],
+                                 "device": (cache or {}).get("device", "auto"),
+                                 "dtype": (cache or {}).get("dtype", "default")}},
             "sampler": {"class_type": "SamplerCustomAdvanced",
                         "inputs": {"noise": ["noise", 0], "guider": ["guider", 0],
                                    "sampler": ["sampler_sel", 0], "sigmas": ["sigmas", 0],
@@ -805,75 +759,6 @@ class Images:
         else:
             graph["latent"] = {"class_type": "EmptyLatentImage",
                                "inputs": {"width": width, "height": height, "batch_size": 1}}
-        return graph
-
-    @staticmethod
-    def _workflow_z_image(width: int, height: int, seed: int, prompt: str, quality: dict, files: dict) -> dict:
-        """Z-Image Turbo text-to-image graph: one GGUF unet, the Qwen3-4B text
-        encoder, an empty SD3-style latent and a plain sampler at CFG 1."""
-        return {
-            "unet": {"class_type": "UnetLoaderGGUF", "inputs": {"unet_name": files["unet"]}},
-            "clip": {"class_type": "CLIPLoader",
-                     "inputs": {"clip_name": files["clip"], "type": files["clip_type"]}},
-            "vae": {"class_type": "VAELoader", "inputs": {"vae_name": files["vae"]}},
-            "positive": {"class_type": "CLIPTextEncode", "inputs": {"text": prompt, "clip": ["clip", 0]}},
-            "negative": {"class_type": "CLIPTextEncode", "inputs": {"text": "", "clip": ["clip", 0]}},
-            "latent": {"class_type": "EmptySD3LatentImage",
-                       "inputs": {"width": width, "height": height, "batch_size": 1}},
-            "sampler": {"class_type": "KSampler",
-                        "inputs": {"model": ["unet", 0], "positive": ["positive", 0],
-                                   "negative": ["negative", 0], "latent_image": ["latent", 0],
-                                   "seed": seed, "steps": quality["steps"], "cfg": quality["cfg"],
-                                   "sampler_name": "euler", "scheduler": "simple", "denoise": 1.0}},
-            "decode": {"class_type": "VAEDecode", "inputs": {"samples": ["sampler", 0], "vae": ["vae", 0]}},
-            "save": {"class_type": "SaveImage", "inputs": {"images": ["decode", 0], "filename_prefix": "hub"}},
-        }
-
-    @staticmethod
-    def _workflow(width, height, seed, prompt, denoise, image_name, quality=None) -> dict:
-        """The vendor 2511 edit graph: TextEncodeQwenImageEditPlus keeps the
-        reference image inside the text conditioning, the multi-reference
-        method turns it into reference latents and aura-flow shift 3.1 matches
-        the published workflow. The older TextEncodeQwenImageEdit path ignored
-        the instruction on 2511 and only reproduced the source."""
-        quality = quality or QUALITIES[DEFAULT_QUALITY]
-        graph = {
-            "unet": {"class_type": "UnetLoaderGGUF", "inputs": {"unet_name": UNET}},
-            "clip": {"class_type": "CLIPLoaderGGUF", "inputs": {"clip_name": CLIP, "type": "qwen_image"}},
-            "vae": {"class_type": "VAELoader", "inputs": {"vae_name": VAE}},
-        }
-        model = ["unet", 0]
-        if quality["lora"]:
-            graph["lora"] = {"class_type": "LoraLoaderModelOnly",
-                             "inputs": {"model": model, "lora_name": quality["lora"], "strength_model": 1.0}}
-            model = ["lora", 0]
-        graph["shift"] = {"class_type": "ModelSamplingAuraFlow",
-                          "inputs": {"model": model, "shift": quality["shift"] or 3.1}}
-        model = ["shift", 0]
-        positive_inputs = {"clip": ["clip", 0], "prompt": prompt, "vae": ["vae", 0]}
-        negative_inputs = {"clip": ["clip", 0], "prompt": "", "vae": ["vae", 0]}
-        if image_name:
-            graph["source"] = {"class_type": "LoadImage", "inputs": {"image": image_name}}
-            positive_inputs["image1"] = ["source", 0]
-            negative_inputs["image1"] = ["source", 0]
-            graph["latent"] = {"class_type": "VAEEncode", "inputs": {"pixels": ["source", 0], "vae": ["vae", 0]}}
-        else:
-            graph["latent"] = {"class_type": "EmptySD3LatentImage",
-                               "inputs": {"width": width, "height": height, "batch_size": 1}}
-        graph["positive"] = {"class_type": "TextEncodeQwenImageEditPlus", "inputs": positive_inputs}
-        graph["negative"] = {"class_type": "TextEncodeQwenImageEditPlus", "inputs": negative_inputs}
-        graph["ref-positive"] = {"class_type": "FluxKontextMultiReferenceLatentMethod",
-                                 "inputs": {"conditioning": ["positive", 0],
-                                            "reference_latents_method": "index_timestep_zero"}}
-        graph["ref-negative"] = {"class_type": "FluxKontextMultiReferenceLatentMethod",
-                                 "inputs": {"conditioning": ["negative", 0],
-                                            "reference_latents_method": "index_timestep_zero"}}
-        graph["sampler"] = {"class_type": "KSampler", "inputs": {
-            "model": model, "seed": seed, "steps": quality["steps"], "cfg": quality["cfg"],
-            "sampler_name": "euler", "scheduler": "simple", "denoise": denoise,
-            "positive": ["ref-positive", 0], "negative": ["ref-negative", 0], "latent_image": ["latent", 0]}}
-        graph["decode"] = {"class_type": "VAEDecode", "inputs": {"samples": ["sampler", 0], "vae": ["vae", 0]}}
-        graph["save"] = {"class_type": "SaveImage", "inputs": {"images": ["decode", 0], "filename_prefix": "hub"}}
         return graph
 
     # ---------- HTTP ----------

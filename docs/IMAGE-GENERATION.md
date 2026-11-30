@@ -1,10 +1,10 @@
 # Images in Enki
 
-Settings → **Генерация изображений**: enabled switch, base service URL, OS-vault API key and a read-only connection check (`GET /health`). There is one model and one workflow — nothing to select. Source defaults contain only the LAN endpoint, no secret. Local operator provisioning can place a private 0600 `image-api.bootstrap` beside `image-generation.json`; installed Enki imports it into its own OS vault on first use and removes the temporary file. Existing keys are preserved. This is not a release credential and must never enter Git/Hub packets.
+Settings → **Генерация изображений**: enabled switch, base service URL, OS-vault API key and a read-only connection check (`GET /health`). One model (Qwen-Image 2.1 Turbo) serves both modes; the model selector shows what the service reports, so adding a model later needs no UI change. Source defaults contain only the LAN endpoint, no secret. Local operator provisioning can place a private 0600 `image-api.bootstrap` beside `image-generation.json`; installed Enki imports it into its own OS vault on first use and removes the temporary file. Existing keys are preserved. This is not a release credential and must never enter Git/Hub packets.
 
 ## The service
 
-`<endpoint>` is the Hub's authenticated image route: `https://192.168.31.223:8443/api/images`. CT201 `192.168.31.59` may proxy that route for older clients; it is not the inference host. The Hub CT206 `enki-hub` is the only gateway and calls ComfyUI on **VM 5400 `v100-inference`** (`192.168.31.96:8188`), a Tesla V100-SXM2-32GB. Text-to-image uses **Z-Image Turbo** (6B, Apache-2.0, GGUF Q6_K, 8 steps) by default; image editing uses **Qwen-Image-Edit 2511** (GGUF Q6_K, Lightning 4/8-step LoRA). Both live on the same ComfyUI 0.46 instance; the request field `model` selects one explicitly. All `/api/images` routes require `Authorization: Bearer <token>`:
+`<endpoint>` is the Hub's authenticated image route: `https://192.168.31.223:8443/api/images`. CT201 `192.168.31.59` may proxy that route for older clients; it is not the inference host. The Hub CT206 `enki-hub` is the only gateway and calls ComfyUI on **VM 5400 `v100-inference`** (`192.168.31.96:8188`), a Tesla V100-SXM2-32GB. Text-to-image and image editing both run **Qwen-Image 2.1 Turbo** (7.1B, Qwen3-VL-8B text encoder; BF16 unet 14.2 GB + int8 encoder 9.35 GB + 0.7 GB VAE). It is the only model installed on this GPU; the `model` field stays in the API so another model can be added without a breaking change. All `/api/images` routes require `Authorization: Bearer <token>`:
 
 - `GET /health` → `{status: ready|degraded, model:{id,title,steps,multiple,max_side,max_pixels,max_items,modes}, engine:{name,device,vram_total_mib,vram_free_mib}, queue:{pending,running}}`;
 - `POST /jobs` → **201** job. Body: `prompt`, `width`, `height`, `seed`, `items[]` (≤8), `source_image.data_base64`, `strength` 0…1. Unknown fields are ignored;
@@ -16,59 +16,50 @@ Settings → **Генерация изображений**: enabled switch, base
 
 Models (`models` in `/health`, `model` in the job body; a job remembers its model):
 
-| id | modes | best for | steps | measured 1024² |
-|---|---|---|---|---|
-| `z-image-turbo` (default for text-to-image) | text-to-image | drawing something new: illustration, product and photo prompts | 8 (`fast`) / 12 (`balanced`) at CFG 1 | 12.3 s warm, 22.6 s cold including load |
-| `qwen-image-edit-2511` (default for image-edit) | text-to-image, image-edit | changing an existing picture, scene text | 4 / 8 / 40 | see the preset table |
-| `qwen-image-2.1-turbo` | text-to-image, image-edit | newest edit quality; 7.1B, Qwen3-VL-8B encoder | 8 (`fast`, CFG 1) / 8 (`balanced`, CFG 3) | 21.6 s warm, 28.7 s cold |
+| id | modes | presets (vendor 8-step sigma schedule, euler) | measured 1024² |
+|---|---|---|---|
+| `qwen-image-2.1-turbo` | text-to-image, image-edit | `fast` CFG 1 · `balanced` CFG 4 · `best` CFG 8 | 21.9 s warm, 38.1 s cold |
 
-Qwen-Image 2.1 Turbo samples on the model's own sigma schedule (official ComfyUI template:
-8 intervals from 1.0 to 0, euler), so "balanced" raises CFG instead of the step count. Editing with CFG 1 keeps
-the reference loosely (mean absolute difference ~0.27 correlation); the vendor recipe for edits is CFG 8, and the
-`balanced` preset sits in between at CFG 3. The whole 2.1 stack is 14.2 GB unet + 9.35 GB encoder, measured
-21.9 GiB of VRAM in use.
+Vendor recipes are per mode: text-to-image defaults to `fast` (CFG 1) and an edit defaults to `best` (CFG 8),
+which holds the reference much closer than CFG 1 (structural correlation 0.41 vs 0.27). Steps come from the
+model's own `ManualSigmas` schedule, so a preset changes CFG only. A generation also passes through the vendor
+`QwenImage21Cache` node (device `auto`, lossless storage), which keeps the model prefix warm between jobs.
 
-Switching models in the settings warms the chosen one up: `POST /model` queues a one-step warm-up job, so a
-switch shows real phase and step progress instead of a spinner. A switch costs 13 s (small model) to ~30 s
-(2.1) and is paid once; the chosen model is saved in the settings and sent with each request unless the tool
-argument names another one.
-
-`z-image-turbo` cannot edit: `submit()` refuses `source_image` with `model_does_not_edit` instead of silently
-ignoring the reference. Both models run in fp16 on this V100 (`--fp16-unet`); Z-Image declares bf16/fp32 support
-upstream, so a black or NaN frame is a real failure mode to watch, not an imaginary one. `docs` keeps the
-measured numbers below instead of promises.
+Settings → «Модель» lists what `/health` reports and warms the chosen one through `POST /model`: a one-step job,
+so the switch shows real phases and percent instead of a spinner. The saved choice (`default_model`) is sent with
+each request unless the tool names another model. A model that cannot edit refuses `source_image` with
+`model_does_not_edit` instead of ignoring the reference.
 
 Sampling presets (`quality` in the job body, `qualities` in `/health`):
 
-| preset | graph | time (1024², V100) |
+| preset | what it does | time (1024², V100) |
 |---|---|---|
-| `fast` (default) | 4-step Lightning LoRA, CFG 1 | ~30 s |
-| `balanced` | 8-step Lightning LoRA, CFG 1 | ~60 s |
-| `best` | base model, 40 steps, CFG 4, aura-flow shift 3.1 | ~20 min |
+| `fast` (default for text-to-image) | vendor turbo recipe: CFG 1, 8 steps | ~22 s warm |
+| `balanced` | CFG 4: stronger instruction at twice the cost per step | ~26 s warm |
+| `best` (default for an edit) | CFG 8, the vendor's editing recipe | ~31 s warm |
 
-Measured on 2026-11-29 through the Hub gateway (Qwen-Image-Edit 2511 Q6_K, `--fp16-unet`):
+Measured through the Hub gateway on this V100 (`--fp16-unet`, `--fp16-text-enc`):
 
 | run | wall time | notes |
 |---|---|---|
-| 512² `fast`, warm engine | 13.7–14.2 s | ~0.7 s/step after the first |
-| 768² `fast`, cold | 39.8 s | ≈25 s of that is model/engine preparation |
-| 768² `balanced` (8 steps) | 55.4 s | ≈4.3 s per step, peak VRAM 24.6 GiB of 32.8 |
-| Z-Image 512² 8 steps | 5.1 s | warm engine |
-| Z-Image 1024² 8 steps | 12.3 s | warm engine, 17.4 s at 12 steps |
-| edit 1024² 4 steps (Qwen) | 83.0 s | cold: the model switches back and reloads |
-| Qwen-Image 2.1 Turbo 1024² t2i | 21.6 s | warm, CFG 1; 29.7 s at CFG 3 |
-| Qwen-Image 2.1 Turbo edit 1024² | 44.5 s | includes switching back to the model |
-| model switch (warm-up job) | 13.4 s | Z-Image after 2.1; ~30 s the other way |
-| runtime check | `torch 2.14.1+cu130` | `arch_list` has **no sm_70**: this VM runs the `volta-forever` shim (device reports capability 7,5). FP16 matmul is finite but partly emulated, so timings are not native-Volta numbers. |
+| t2i 1024², CFG 1, cold | 38.1 s | first job after an engine restart: 14.2 GB unet + 9.35 GB encoder load |
+| t2i 1024², CFG 1, warm | 21.9 s | steady state |
+| edit 1024², CFG 8, warm | 30.7 s | reference latent from the encoder, no model reload |
+| warm-up job (`POST /model`) | 3.2 s | model already resident; a real switch costs 13–30 s |
+| VRAM in use | 21.9 GiB of 32.8 | engine idle keeps the weights until another job frees them |
+| runtime check | `torch 2.14.1+cu130` | `arch_list` has **no sm_70**: this VM runs the `volta-forever` shim (device reports capability 7,5), so timings are not native-Volta numbers |
+
+Engine flags (`/etc/systemd/system/comfyui.service`): `--fp16-unet --fp16-text-enc
+--use-pytorch-cross-attention --reserve-vram 1`. Volta has fp16 tensor cores and no bf16/fp8 hardware, so the
+unet and the int8 encoder compute in fp16 and attention uses PyTorch SDPA (no flash-attn on sm_70).
+**`--fp32-vae` breaks this box**: the VAE decodes through cuDNN conv3d and fails with
+`CUDNN_STATUS_EXECUTION_FAILED_CUDART` under the shim, so the VAE keeps the engine default.
 
 An out-of-memory failure is retried exactly once: the Hub asks ComfyUI `POST /free`
 (unload models, free VRAM) and reruns the same prompt; a second OOM fails the job with
 the engine message, and non-memory errors are never retried.
 
-`fast` is enough for ordinary edits; a change that has to win over a strong reference
-(hair colour, swapping a small object, precise text) needs `best`. Ask the owner before a
-`best` job: it occupies the only GPU for many minutes. `variants` (1–4) renders the same
-prompt one seed apart for a choice.
+`variants` (1–4) renders the same prompt one seed apart for a choice. `best` is the default for edits, not a special request: on this model it is 8 steps at CFG 8, about 31 s.
 
 States: `queued → running → completed | failed | cancelled`. Progress is real: step counters arrive from ComfyUI over its WebSocket, so `sampling 1/4 … 4/4` and percent are actual sampling, not a timer. `eta_seconds` appears from the second step on: the Hub divides the measured interval between the last two step events by the remaining steps. It is absent before the first interval (a single point measures nothing) and is never derived from a wall clock in the UI. Limits: sides 256–1536, multiples of 16, `width×height ≤ 1048576`, prompt ≤ 2000 characters, source ≤ 8 MiB.
 
@@ -109,18 +100,13 @@ Results are saved without overwriting files in the agent workspace `.enki/genera
 
 No previews, ZIP bundles or material maps exist any more: the Hub returns one PNG per generated item and optional edit metadata. Whole-frame editing is what the model does; exact pixel preservation, masks and transparency are not promised.
 
-## The edit graph matters more than the instruction
+## The graph matters more than the instruction
 
-The vendor's 2511 workflow conditions the edit through
-`TextEncodeQwenImageEditPlus` with the source as `image1`, wraps both conditionings in
-`FluxKontextMultiReferenceLatentMethod` (`index_timestep_zero`) and samples the model
-through `ModelSamplingAuraFlow` with shift 3.1. The older
-`TextEncodeQwenImageEdit` node accepted the same-looking inputs but produced an edit that
-reproduced the source pixel-for-pixel: hair colour, background and object swaps were all
-ignored, even at 40 steps and CFG 4. After switching to the Plus encoder plus reference
-latents, the same four-step job turns dark hair neon green and platinum blonde while
-keeping face, implants, lighting and background. When an edit "does nothing", check the
-graph, not the prompt.
+The previous model needed the vendor's `TextEncodeQwenImageEditPlus` graph with reference
+latents; the current one conditions through `TextEncodeQwenImage21`, which puts the
+reference into the text encoder as a VAE latent and returns the sampling latent for an
+edit. When an edit "does nothing", check the graph and the CFG first: CFG 1 keeps the
+reference loosely by design, `best` (CFG 8) is what the vendor ships for editing.
 
 ## The model always uses these tools
 

@@ -37,7 +37,7 @@ class ImagesService(unittest.TestCase):
             health = self.service.health()
         self.assertEqual(health["status"], "ready")
         self.assertEqual(health["engine"]["device"], "Tesla V100")
-        self.assertEqual(health["model"]["qualities"]["best"]["steps"], 40)
+        self.assertEqual(health["model"]["qualities"]["best"]["steps"], 8)
         self.assertEqual(health["queue"], {"pending": 0, "running": 0})
 
     def test_database_connections_are_closed_after_each_operation(self):
@@ -87,14 +87,6 @@ class ImagesService(unittest.TestCase):
             engine.assert_not_called()
             self.assertEqual(self.service.cancel("owned-running")["state"], "cancelled")
             engine.assert_called_once_with("/interrupt", {"prompt_id": "owned-prompt"}, timeout=15)
-
-    def test_edit_workflow_uses_2511_plus_encoder_and_reference_latents(self):
-        graph = self.service._workflow(1024, 1024, 9, "make it blue", 0.8, "source.png", images.QUALITIES["best"])
-        self.assertEqual(graph["positive"]["class_type"], "TextEncodeQwenImageEditPlus")
-        self.assertEqual(graph["positive"]["inputs"]["image1"], ["source", 0])
-        self.assertEqual(graph["ref-positive"]["inputs"]["reference_latents_method"], "index_timestep_zero")
-        self.assertEqual(graph["sampler"]["inputs"]["steps"], 40)
-        self.assertEqual(graph["sampler"]["inputs"]["cfg"], 4.0)
 
     # ---------- ETA and out-of-memory handling ----------
     def _queue(self, job_id, request=None):
@@ -158,78 +150,98 @@ class ImagesService(unittest.TestCase):
         self.assertEqual(generate.call_count, 1)
         free.assert_not_called()
 
-    # ---------- model registry ----------
-    def test_health_lists_every_model_with_its_own_presets(self):
+    # ---------- the single model registry ----------
+    def test_health_describes_the_only_model_and_its_presets(self):
         with patch.object(images, "_json_request", return_value={"devices": [{"name": "Tesla V100"}]}):
             health = self.service.health()
-        models = {item["id"]: item for item in health["models"]}
-        self.assertEqual(set(models), {"qwen-image-edit-2511", "z-image-turbo", "qwen-image-2.1-turbo"})
-        self.assertEqual(models["qwen-image-2.1-turbo"]["modes"], ["text-to-image", "image-edit"])
-        self.assertEqual(models["qwen-image-edit-2511"]["modes"], ["text-to-image", "image-edit"])
-        self.assertEqual(models["z-image-turbo"]["modes"], ["text-to-image"])
-        self.assertEqual(models["z-image-turbo"]["qualities"], ["balanced", "fast"])
-        # The primary model keeps its old top-level description.
-        self.assertEqual(health["model"]["id"], "qwen-image-edit-2511")
+        self.assertEqual([item["id"] for item in health["models"]], ["qwen-image-2.1-turbo"])
+        model = health["model"]
+        self.assertEqual(model["id"], "qwen-image-2.1-turbo")
+        self.assertEqual(model["modes"], ["text-to-image", "image-edit"])
+        self.assertEqual(sorted(model["qualities"]), ["balanced", "best", "fast"])
+        self.assertEqual(model["qualities"]["best"]["cfg"], 8.0)
+        self.assertEqual(model["quality_by_mode"], {"text-to-image": "fast", "image-edit": "best"})
+        self.assertEqual(health["defaults"], {"text-to-image": "qwen-image-2.1-turbo",
+                                              "image-edit": "qwen-image-2.1-turbo"})
 
-    def test_unknown_model_is_rejected_and_defaults_follow_the_mode(self):
+    def test_unknown_model_is_rejected_and_the_mode_picks_the_recipe(self):
         with self.assertRaises(images.ImagesError) as error:
             self.service.submit({"prompt": "test", "model": "nope"})
         self.assertEqual(error.exception.code, "invalid_model")
-        # Text-to-image uses the newer model; an edit keeps the edit model.
-        self.assertEqual(self.service.submit({"prompt": "test"})["model"], "z-image-turbo")
+        # Text-to-image takes the turbo recipe (CFG 1); an edit takes the vendor
+        # editing recipe (CFG 8), which keeps the reference far closer.
+        t2i = self.service.submit({"prompt": "test"})
+        self.assertEqual(t2i["model"], "qwen-image-2.1-turbo")
+        self.assertEqual(json.loads(self.service._row(t2i["id"])["request"])["quality"], "fast")
         edited = self.service.submit({"prompt": "test", "source_image": {"data_base64": "AAAA"}})
-        self.assertEqual(edited["model"], "qwen-image-edit-2511")
-        health = self.service.health()
-        self.assertEqual(health["defaults"], {"text-to-image": "z-image-turbo", "image-edit": "qwen-image-edit-2511"})
+        self.assertEqual(edited["mode"], "image-edit")
+        self.assertEqual(json.loads(self.service._row(edited["id"])["request"])["quality"], "best")
 
-    def test_a_model_that_cannot_edit_refuses_a_source_image(self):
+    def test_an_explicit_quality_still_wins(self):
+        view = self.service.submit({"prompt": "test", "quality": "balanced"})
+        self.assertEqual(json.loads(self.service._row(view["id"])["request"])["quality"], "balanced")
         with self.assertRaises(images.ImagesError) as error:
-            self.service.submit({"prompt": "test", "model": "z-image-turbo",
-                                 "source_image": {"data_base64": "AAAA"}})
-        self.assertEqual(error.exception.code, "model_does_not_edit")
-
-    def test_z_image_job_uses_its_own_presets_and_quality_list(self):
-        view = self.service.submit({"prompt": "test", "model": "z-image-turbo", "quality": "balanced"})
-        self.assertEqual(view["model"], "z-image-turbo")
-        self.assertEqual(view["progress"]["steps"], 12)
-        with self.assertRaises(images.ImagesError) as error:
-            self.service.submit({"prompt": "test", "model": "z-image-turbo", "quality": "best"})
+            self.service.submit({"prompt": "test", "quality": "ultra"})
         self.assertEqual(error.exception.code, "invalid_quality")
 
-    def test_z_image_workflow_is_a_plain_text_to_image_graph(self):
-        model = images.MODELS["z-image-turbo"]
-        graph = self.service._workflow_z_image(768, 768, 7, "a red fox", model["qualities"]["fast"], model["files"])
-        self.assertEqual(graph["unet"]["class_type"], "UnetLoaderGGUF")
-        self.assertEqual(graph["unet"]["inputs"]["unet_name"], "z_image_turbo-Q6_K.gguf")
-        self.assertEqual(graph["clip"]["inputs"], {"clip_name": "qwen_3_4b.safetensors", "type": "lumina2"})
-        self.assertEqual(graph["vae"]["inputs"]["vae_name"], "ae.safetensors")
-        self.assertEqual(graph["latent"]["class_type"], "EmptySD3LatentImage")
-        self.assertEqual(graph["sampler"]["inputs"]["steps"], 8)
-        self.assertEqual(graph["sampler"]["inputs"]["cfg"], 1.0)
-        self.assertEqual(graph["sampler"]["inputs"]["seed"], 7)
-        # No distilled LoRA and no reference image in the text-to-image graph.
-        self.assertNotIn("lora", json.dumps(graph))
-        self.assertNotIn("image1", json.dumps(graph))
+    def test_a_model_that_cannot_edit_refuses_a_source_image(self):
+        # The guard stays even with one model: a future text-only entry must not
+        # silently ignore a reference image.
+        only_t2i = {"text-only": {**images.MODELS["qwen-image-2.1-turbo"], "id": "text-only",
+                                  "modes": ["text-to-image"]}}
+        with patch.dict(images.MODELS, only_t2i, clear=True):
+            with self.assertRaises(images.ImagesError) as error:
+                self.service.submit({"prompt": "test", "model": "text-only",
+                                     "source_image": {"data_base64": "AAAA"}})
+        self.assertEqual(error.exception.code, "model_does_not_edit")
+
+    def test_qwen21_graph_uses_its_own_sigma_schedule_and_the_vendor_cache(self):
+        model = images.MODELS["qwen-image-2.1-turbo"]
+        graph = self.service._workflow_qwen21(768, 512, 5, "a red fox", model["qualities"]["fast"],
+                                              model["files"], model.get("cache"))
+        self.assertEqual(graph["unet"]["inputs"]["unet_name"], "qwen_image_2.1_turbo_bf16.safetensors")
+        self.assertEqual(graph["clip"]["inputs"]["type"], "qwen_image")
+        self.assertEqual(graph["sampler"]["class_type"], "SamplerCustomAdvanced")
+        self.assertEqual(graph["sigmas"]["inputs"]["sigmas"], images.QWEN21_TURBO_SIGMAS)
+        self.assertEqual(graph["sampler_sel"]["inputs"]["sampler_name"], "euler")
+        # The guider consumes the cached model, not the raw loader.
+        self.assertEqual(graph["cache"]["class_type"], "QwenImage21Cache")
+        self.assertEqual(graph["cache"]["inputs"], {"model": ["unet", 0], "device": "auto", "dtype": "default"})
+        self.assertEqual(graph["guider"]["inputs"]["model"], ["cache", 0])
+        self.assertEqual(graph["guider"]["inputs"]["cfg"], 1.0)
+        self.assertEqual(graph["latent"]["inputs"]["width"], 768)
+        self.assertNotIn("load", graph)
+
+    def test_qwen21_edit_graph_samples_the_reference_size(self):
+        model = images.MODELS["qwen-image-2.1-turbo"]
+        graph = self.service._workflow_qwen21(768, 768, 5, "make it blue", model["qualities"]["best"],
+                                              model["files"], model.get("cache"), "source.png", 0.8)
+        self.assertEqual(graph["load"]["class_type"], "LoadImage")
+        self.assertEqual(graph["encode"]["inputs"]["images"], {"image_1": ["load", 0]})
+        self.assertEqual(graph["encode"]["inputs"]["vae"], ["vae", 0])
+        self.assertEqual(graph["sampler"]["inputs"]["latent_image"], ["encode", 2])
+        self.assertNotIn("latent", graph)
+        self.assertEqual(graph["guider"]["inputs"]["cfg"], 8.0)
 
     # ---------- model warm-up ----------
     def test_warmup_queues_a_one_step_job_for_the_chosen_model(self):
-        view = self.service.warmup({"model": "z-image-turbo"})
+        view = self.service.warmup({"model": "qwen-image-2.1-turbo"})
         self.assertEqual(view["mode"], "warmup")
-        self.assertEqual(view["model"], "z-image-turbo")
+        self.assertEqual(view["model"], "qwen-image-2.1-turbo")
         self.assertEqual(view["progress"]["steps"], 1)
         with self.assertRaises(images.ImagesError) as error:
             self.service.warmup({"model": "nope"})
         self.assertEqual(error.exception.code, "invalid_model")
 
     def test_warmup_jobs_are_hidden_from_the_job_list(self):
-        self.service.warmup({"model": "z-image-turbo"})
+        self.service.warmup({"model": "qwen-image-2.1-turbo"})
         self._queue("visible-job")
         listed = [item["id"] for item in self.service.jobs(limit=10)["items"]]
         self.assertIn("visible-job", listed)
         self.assertTrue(all(item["mode"] != "warmup" for item in self.service.jobs(limit=10)["items"]))
 
     def test_warmup_runs_a_single_step_graph(self):
-        view = self.service.warmup({"model": "z-image-turbo"})
+        view = self.service.warmup({"model": "qwen-image-2.1-turbo"})
         captured = {}
 
         def fake_generate(row, request, prompt, job_id, index, image_name, denoise):
@@ -259,14 +271,14 @@ class ImagesService(unittest.TestCase):
 
     def test_qwen21_edit_graph_samples_the_reference_size(self):
         model = images.MODELS["qwen-image-2.1-turbo"]
-        graph = self.service._workflow_qwen21(768, 768, 5, "make it blue", model["qualities"]["balanced"],
-                                              model["files"], "source.png", 0.8)
+        graph = self.service._workflow_qwen21(768, 768, 5, "make it blue", model["qualities"]["best"],
+                                              model["files"], model.get("cache"), "source.png", 0.8)
         self.assertEqual(graph["load"]["class_type"], "LoadImage")
         self.assertEqual(graph["encode"]["inputs"]["images"], {"image_1": ["load", 0]})
         self.assertEqual(graph["encode"]["inputs"]["vae"], ["vae", 0])
         self.assertEqual(graph["sampler"]["inputs"]["latent_image"], ["encode", 2])
         self.assertNotIn("latent", graph)
-        self.assertEqual(graph["guider"]["inputs"]["cfg"], 3.0)
+        self.assertEqual(graph["guider"]["inputs"]["cfg"], 8.0)
 
     def test_qwen21_accepts_both_modes_and_its_own_presets(self):
         t2i = self.service.submit({"prompt": "test", "model": "qwen-image-2.1-turbo"})
