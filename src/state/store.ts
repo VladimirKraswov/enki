@@ -37,6 +37,7 @@ import { reportTransportFailure } from "../hub/transportDiagnostics";
 import { accessRules, accessMode, type AccessMode } from "./access";
 import { newMessageId, type QueuedPrompt } from "./queue";
 import type { AsrSettings } from "../voice/asr";
+import type { TypingPrefs } from "./prefs";
 import { attachmentDrafts, attachmentScope, type DraftAttachment } from "../attachments/drafts";
 import { prepareAttachments } from "../attachments/prepare";
 import { stageImagePromptContext, imagePromptParts } from '../images/context';
@@ -2771,6 +2772,12 @@ class Store {
     if (!ids.length) return;
     const seen = [...this.state.prefs.pastesSeen, ...ids].slice(-200);
     this.mutate((s) => ({ prefs: { ...s.prefs, pastesSeen: seen } }));
+    this.persistPrefs();
+  }
+
+  /** Typing aids live in prefs: they must survive restarts and be off by default. */
+  setTyping(patch: Partial<TypingPrefs>): void {
+    this.mutate((s) => ({ prefs: { ...s.prefs, typing: { ...s.prefs.typing, ...patch } } }));
     this.persistPrefs();
   }
 

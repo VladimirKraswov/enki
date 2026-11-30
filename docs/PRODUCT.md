@@ -33,6 +33,16 @@ Do not equate quiet output with a crash. Display session status, active tools, p
 
 The **Enki Runtime** owns histories, execution, the durable command ledger, the prompt queue, timers, permissions, compaction, model transitions and Hub leases. The window owns theme, layout, selected directories, drafts and per-workspace preferences, and forwards explicit user intent. Native Enki owns credentials (OS vault), the capability registry, the browser/computer bridges and updates. Changing the UI must not silently reset sessions or rewrite agent behavior; old OpenCode/Pi configuration is never rewritten — importing Pi settings is an explicit, one-time action.
 
+## Typing
+
+Settings → «Ввод текста» controls what the system may do while the owner types:
+automatic corrections and inline suggestions, capitalizing the first letter of a
+sentence, and spelling underlines. All three are **off by default**: a command, a
+path or a word like `root` must stay exactly as typed, and a "Root" proposal over
+an English word is a defect, not a convenience. The switches map to the WebView's
+`autocorrect`, `autocapitalize` and `spellcheck` attributes on the composer and
+the message-edit field, so the choice applies immediately and persists per profile.
+
 ## Definition of useful
 
 Real tool execution and real reviewable code changes, including errors and interruption, matter more than decorative feature count. A feature without a working API should be absent or visibly unavailable with an explanation.

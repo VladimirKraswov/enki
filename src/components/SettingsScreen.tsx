@@ -23,6 +23,7 @@ import { Markdown } from "./Markdown";
 
 const ImageGenerationSettings = lazy(() => import("./ImageGenerationSettings"));
 const MediaHelperSettings = lazy(() => import("./MediaHelperSettings"));
+const TypingSettings = lazy(() => import("./TypingSettings"));
 export const SETTINGS_SECTIONS = [
   { id: "updates", title: "Обновления", group: "Приложение", icon: "settings", description: "Версии и резервные копии", keywords: "stable preview резервные восстановление обновление" },
   { id: "skillQuality", title: "Качество навыков", group: "Общие возможности", icon: "file", description: "Сравнение версий и откат навыков", keywords: "skill тест испытания baseline candidate" },
@@ -30,6 +31,7 @@ export const SETTINGS_SECTIONS = [
   { id: "engines", title: "Обзор агента", group: "Агент", icon: "chat", description: "Подключение агента и состояние истории чатов", keywords: "engine движок агент Pi OpenCode модель архив" },
   { id: "appearance", title: "Внешний вид", group: "Приложение", icon: "sun", description: "Тема, основной цвет, размеры шрифтов и ширина чата", keywords: "оформление акцент интерфейс текст код межстрочный интервал светлая тёмная" },
   { id: "sounds", title: "Звуки", group: "Приложение", icon: "mic", description: "Звуки уведомлений: завершение, ответ, ошибка, таймер", keywords: "звук уведомление сигнал загрузка свой файл" },
+  { id: "typing", title: "Ввод текста", group: "Приложение", icon: "file", description: "Автоправки, заглавные буквы и проверка орфографии при наборе", keywords: "автокоррекция autocorrect заглавные spellcheck подсказки root английские слова" },
   { id: "usage", title: "Использование", group: "Приложение", icon: "monitor", description: "Расход токенов по моделям и дням", keywords: "метрики статистика токены модель кэш расход" },
   { id: "images", title: "Изображения", group: "Общие возможности", icon: "file", description: "Генерация изображений и наборов иконок", keywords: "CPU OpenVINO API картинки рисование текстуры icons" },
   { id: "voice", title: "Диктовка", group: "Приложение", icon: "mic", description: "Распознавание речи, модель и язык", keywords: "голос микрофон ASR GigaAM ключ API" },
@@ -103,6 +105,7 @@ export function SettingsScreen() {
   const [leave, setLeave] = useState<"close" | "hosts" | null>(null);
   const [asr, setAsr] = useState(s.prefs.asr ?? defaultAsr), [key, setKey] = useState(getAsrKey(asr.endpoint));
   const [helperVisited, setHelperVisited] = useState(false), [helperDirty, setHelperDirty] = useState(false);
+  const [typingVisited, setTypingVisited] = useState(false);
   const [savedKey, setSavedKey] = useState(key);
   const [error, setError] = useState(""), [notice, setNotice] = useState("");
   const content = useRef<HTMLDivElement>(null), back = useRef<HTMLButtonElement>(null), stay = useRef<HTMLButtonElement>(null);
@@ -110,7 +113,7 @@ export function SettingsScreen() {
   const dirty = browserDirty || imagesDirty || qualityDirty || hubDirty || capabilitiesDirty || piDirty || voiceDirty || helperDirty;
   const exit = (target: "close" | "hosts") => { store.setUi({ settingsOpen: false, ...(target === "hosts" ? { hostDialogOpen: true } : {}) }); };
   const requestExit = (target: "close" | "hosts") => { if (dirty) setLeave(target); else exit(target); };
-  const navigate = (id: Section) => { if (id === "browser") setBrowserVisited(true); if(id === "images") setImagesVisited(true); if (id === "hub") setHubVisited(true); if (id === "pi") setPiVisited(true); if (id === "capabilities") setCapabilitiesVisited(true); if (id === "helper") setHelperVisited(true); setSection(id); setQuery(""); setError(""); setNotice(""); content.current?.scrollTo(0, 0); };
+  const navigate = (id: Section) => { if (id === "browser") setBrowserVisited(true); if(id === "images") setImagesVisited(true); if (id === "hub") setHubVisited(true); if (id === "pi") setPiVisited(true); if (id === "capabilities") setCapabilitiesVisited(true); if (id === "helper") setHelperVisited(true); if (id === "typing") setTypingVisited(true); setSection(id); setQuery(""); setError(""); setNotice(""); content.current?.scrollTo(0, 0); };
   useEffect(() => { if (leave) { content.current?.scrollTo(0, 0); stay.current?.focus(); } }, [leave]);
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
@@ -146,6 +149,7 @@ export function SettingsScreen() {
         {section === "general" && <Group title="Рабочее пространство"><Row title="Перезапуск интерфейса" description="Агенты продолжают работать; чат и браузер восстановятся."><button className="btn" onClick={() => store.restartInterface()}>Перезапустить</button></Row><Row title="Текущий компьютер"><span>{store.hostLabel()}</span></Row><Row title="Удалённые компьютеры" description="Подключения к серверам рабочих пространств."><button className="btn" onClick={() => requestExit("hosts")}>Управлять…</button></Row></Group>}
         {section === "appearance" && <AppearanceSettings/>}
         {section === "sounds" && <SoundSettings/>}
+        {typingVisited && <div hidden={section !== "typing"}><Suspense fallback={<p>Загрузка настроек…</p>}><TypingSettings/></Suspense></div>}
         {section === "usage" && <UsageSettings/>}
         {imagesVisited && <div hidden={section !== "images"}><Suspense fallback={<p>Загрузка настроек…</p>}><ImageGenerationSettings onDirtyChange={setImagesDirty}/></Suspense></div>}
         {section === "voice" && <>

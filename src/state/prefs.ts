@@ -145,6 +145,9 @@ export interface Prefs {
   sounds: Partial<Record<string, string>>;
   /** Optional display name per project directory; the folder name is the default. */
   projectNames: Record<string, string>;
+  /** What the system may do while typing. Everything is off by default: a typed
+   * English word must stay exactly as typed (no "Root" suggestion for "root"). */
+  typing: TypingPrefs;
   /** Remote deliveries already inserted into a draft, newest last. */
   pastesSeen: string[];
   layout: {
@@ -165,6 +168,16 @@ export interface Prefs {
   ptyIds: Record<string, string>; // directory -> shell created by this app (never hijack foreign PTYs)
 }
 
+export interface TypingPrefs {
+  /** Offer corrections and inline suggestions (macOS autocorrect). */
+  autocorrect: boolean;
+  /** Capitalize the first letter of a sentence. */
+  autocapitalize: boolean;
+  /** Underline spelling mistakes. */
+  spellcheck: boolean;
+}
+export const DEFAULT_TYPING: TypingPrefs = { autocorrect: false, autocapitalize: false, spellcheck: false };
+
 export const DEFAULT_PREFS: Prefs = {
   appearance: DEFAULT_APPEARANCE,
   endpoint: "http://127.0.0.1:4096",
@@ -176,6 +189,7 @@ export const DEFAULT_PREFS: Prefs = {
   drafts: {},
   sounds: {},
   projectNames: {},
+  typing: DEFAULT_TYPING,
   pastesSeen: [],
   layout: {
     sidebarOpen: true,
@@ -219,6 +233,11 @@ export function loadPrefs(): Prefs {
       drafts: parsed.drafts ?? {},
       sounds: parsed.sounds ?? {},
       projectNames: parsed.projectNames ?? {},
+      typing: {
+        autocorrect: parsed.typing?.autocorrect === true,
+        autocapitalize: parsed.typing?.autocapitalize === true,
+        spellcheck: parsed.typing?.spellcheck === true,
+      },
       pastesSeen: Array.isArray(parsed.pastesSeen) ? parsed.pastesSeen.slice(-200) : [],
       modelChoice: parsed.modelChoice ?? {},
       agentChoice: parsed.agentChoice ?? {},

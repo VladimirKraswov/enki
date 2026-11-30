@@ -1,4 +1,5 @@
 import {useMemo,useState} from 'react';
+import { typingAttributes } from "../input/typing";
 import type {UserMessage} from '../api/types';
 import type {AppState} from '../state/types';
 import {store, useAppSelector} from '../state/store';
@@ -11,11 +12,12 @@ export function MessageEdit({message,text}:{message:UserMessage;text:string}) {
  const select=useMemo(()=>(s:AppState)=>{const slot=s.chat.sessions[message.sessionID];
   return {running:store.isRunning(message.sessionID),attachments:(slot?.partsByMessage[message.id]??[]).some(id=>slot?.parts[id]?.type==='file')};},[message.sessionID,message.id]);
  const {running,attachments}=useAppSelector(select);
+ const typing=typingAttributes(useAppSelector(state=>state.prefs?.typing));
  const [open,setOpen]=useState(false),[draft,setDraft]=useState(text),[busy,setBusy]=useState(false),[error,setError]=useState('');
  if(store.isLegacySession(message.sessionID)) return null;
  if(!open)return <button className="message-action" aria-label="Редактировать сообщение" title={attachments?'Сообщение с вложениями: отправьте уточнение новым сообщением':'Редактировать сообщение'} disabled={running||attachments} onClick={()=>{setDraft(text);setOpen(true);}}><Icon name="edit" size={15}/></button>;
  return <div className="message-editor" role="group" aria-label="Редактирование сообщения">
-  <textarea autoFocus aria-label="Исправленное сообщение" value={draft} disabled={busy} onChange={e=>setDraft(e.target.value)} rows={5}/>
+  <textarea autoFocus aria-label="Исправленное сообщение" spellCheck={typing.spellCheck} value={draft} disabled={busy} onChange={e=>setDraft(e.target.value)} rows={5}/>
   <p>Продолжение начнётся в новой ветке с историей до этого сообщения. Исходный диалог сохранится. Изменения в файлах не откатываются.</p>
   {error&&<div role="alert" className="msg-error">{error}</div>}
   <div className="btn-row"><button className="btn small ghost" disabled={busy} onClick={()=>setOpen(false)}>Отмена</button>

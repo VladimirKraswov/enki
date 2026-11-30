@@ -1,4 +1,5 @@
 import {AttachmentChip} from "./AttachmentChip";
+import { typingAttributes } from "../input/typing";
 import { RuntimeStartupStatus } from './RuntimeStartupStatus';
 import { modelServices, isSwitching } from "../models/services";
 import { compactModelName } from "../models/display";
@@ -353,6 +354,7 @@ export function Composer() {
           ref={textareaRef}
           aria-label="Сообщение"
           placeholder="Работайте с Enki"
+          {...typingAttributes(s.prefs?.typing)}
           value={draft}
           disabled={s.ui.workspacePreparing}
           onChange={(e) => store.setDraft(e.target.value)}
