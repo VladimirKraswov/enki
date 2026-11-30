@@ -471,9 +471,20 @@ struct SystemBundle;
 #[cfg(target_os = "macos")]
 impl BundleOps for SystemBundle {
     fn copy(&mut self, from: &Path, to: &Path) -> Result<(), String> {
+        require_space(to.parent().unwrap_or(to), from)?;
         let mut copy = Command::new("/usr/bin/ditto");
         copy.arg(from).arg(to);
-        successful(&mut copy, Duration::from_secs(120))
+        match successful(&mut copy, Duration::from_secs(120)) {
+            Ok(()) => Ok(()),
+            Err(ditto_error) => {
+                // ditto refuses for reasons it will not spell out. A direct
+                // recursive copy either succeeds or names the exact file.
+                let _ = fs::remove_dir_all(to);
+                copy_tree(from, to).map_err(|fallback| {
+                    format!("{ditto_error} Резервное копирование тоже не удалось: {fallback}")
+                })
+            }
+        }
     }
     fn rename(&mut self, from: &Path, to: &Path) -> std::io::Result<()> {
         fs::rename(from, to)
@@ -489,6 +500,90 @@ impl BundleOps for SystemBundle {
         )
     }
 }
+/// Bytes available on the volume that holds `path`.
+#[cfg(any(target_os = "macos", test))]
+fn free_bytes(path: &Path) -> Option<u64> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let c = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
+        let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
+        if unsafe { libc::statvfs(c.as_ptr(), &mut stat) } != 0 {
+            return None;
+        }
+        Some(stat.f_bavail as u64 * stat.f_frsize as u64)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        None
+    }
+}
+
+/// The install writes the new bundle beside the old one, so the volume needs
+/// room for a second copy. Saying this before copying beats "code 1" after.
+#[cfg(any(target_os = "macos", test))]
+fn require_space(destination_parent: &Path, artifact: &Path) -> Result<(), String> {
+    let needed = dir_size(artifact).saturating_add(256 * 1024 * 1024);
+    require_bytes(destination_parent, needed)
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn require_bytes(destination_parent: &Path, needed: u64) -> Result<(), String> {
+    let Some(available) = free_bytes(destination_parent) else {
+        return Ok(());
+    };
+    if available < needed {
+        return Err(format!(
+            "Недостаточно места для обновления: нужно {} МиБ, свободно {} МиБ. Освободите диск и повторите.",
+            needed / (1024 * 1024),
+            available / (1024 * 1024)
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn dir_size(path: &Path) -> u64 {
+    let meta = match fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(_) => return 0,
+    };
+    if meta.is_file() {
+        return meta.len();
+    }
+    if !meta.is_dir() {
+        return 0;
+    }
+    fs::read_dir(path)
+        .map(|entries| entries.flatten().map(|entry| dir_size(&entry.path())).sum())
+        .unwrap_or(0)
+}
+
+/// Recursive copy that keeps symlinks as links and reports the failing path.
+#[cfg(any(target_os = "macos", test))]
+fn copy_tree(from: &Path, to: &Path) -> Result<(), String> {
+    let meta = fs::symlink_metadata(from).map_err(|e| format!("{}: {e}", from.display()))?;
+    if meta.file_type().is_symlink() {
+        let target = fs::read_link(from).map_err(|e| format!("{}: {e}", from.display()))?;
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&target, to).map_err(|e| format!("{}: {e}", to.display()))?;
+        #[cfg(not(unix))]
+        fs::copy(from, to).map_err(|e| format!("{}: {e}", to.display()))?;
+        return Ok(());
+    }
+    if meta.is_file() {
+        fs::copy(from, to).map_err(|e| format!("{}: {e}", to.display()))?;
+        return Ok(());
+    }
+    fs::create_dir_all(to).map_err(|e| format!("{}: {e}", to.display()))?;
+    for entry in fs::read_dir(from).map_err(|e| format!("{}: {e}", from.display()))? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        copy_tree(&entry.path(), &to.join(entry.file_name()))?;
+    }
+    Ok(())
+}
+
 #[cfg(target_os = "macos")]
 fn bundle_version(bundle: &Path) -> Result<String, String> {
     let output = Command::new("/usr/libexec/PlistBuddy")
@@ -637,10 +732,24 @@ fn successful(cmd: &mut Command, limit: Duration) -> Result<(), String> {
     if out.status.success() {
         Ok(())
     } else {
-        Err(format!(
-            "Установщик завершился с кодом {:?}. Предыдущая версия сохранена.",
-            out.status.code()
-        ))
+        // A bare exit code hides every real cause (no space, permission, an
+        // antivirus block). The tool's own first line is what the owner needs.
+        let detail = String::from_utf8_lossy(&out.stderr)
+            .lines()
+            .find(|line| !line.trim().is_empty())
+            .map(|line| line.trim().chars().take(300).collect::<String>())
+            .unwrap_or_default();
+        if detail.is_empty() {
+            Err(format!(
+                "Установщик завершился с кодом {:?}. Предыдущая версия сохранена.",
+                out.status.code()
+            ))
+        } else {
+            Err(format!(
+                "Установщик завершился с кодом {:?}: {detail}. Предыдущая версия сохранена.",
+                out.status.code()
+            ))
+        }
     }
 }
 #[cfg(unix)]
@@ -702,6 +811,58 @@ fn reopen(target: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_failing_tool_reports_its_own_reason_not_only_a_code() {
+        let mut cmd = Command::new("/bin/sh");
+        cmd.args([
+            "-c",
+            "echo 'ditto: /Applications/.Enki-update.app: No space left on device' >&2; exit 1",
+        ]);
+        let error = successful(&mut cmd, Duration::from_secs(30)).expect_err("must fail");
+        assert!(error.contains("No space left on device"), "{error}");
+        assert!(error.contains("кодом Some(1)"), "{error}");
+        assert!(error.contains("Предыдущая версия сохранена"), "{error}");
+    }
+
+    #[test]
+    fn the_install_preflights_free_space_and_names_the_numbers() {
+        let dir = std::env::temp_dir();
+        // A real small artifact on a real volume passes.
+        let artifact = dir.join("enki-preflight-probe.txt");
+        fs::write(&artifact, b"x").unwrap();
+        assert!(require_space(&dir, &artifact).is_ok());
+        // An impossible requirement fails with both numbers in the message.
+        let error = require_bytes(&dir, u64::MAX / 4).expect_err("no disk holds that");
+        assert!(error.contains("Недостаточно места"), "{error}");
+        let _ = fs::remove_file(&artifact);
+    }
+
+    #[test]
+    fn the_fallback_copy_keeps_symlinks_and_files() {
+        let root = std::env::temp_dir().join(format!("enki-copy-tree-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let from = root.join("from");
+        let to = root.join("to");
+        fs::create_dir_all(from.join("Contents/MacOS")).unwrap();
+        fs::write(from.join("Contents/Info.plist"), b"<plist/>").unwrap();
+        fs::write(from.join("Contents/MacOS/enki"), b"binary").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("MacOS/enki", from.join("Contents/link")).unwrap();
+        copy_tree(&from, &to).expect("copy");
+        assert_eq!(
+            fs::read(to.join("Contents/Info.plist")).unwrap(),
+            b"<plist/>"
+        );
+        assert_eq!(fs::read(to.join("Contents/MacOS/enki")).unwrap(), b"binary");
+        #[cfg(unix)]
+        assert_eq!(
+            fs::read_link(to.join("Contents/link")).unwrap(),
+            Path::new("MacOS/enki")
+        );
+        assert!(dir_size(&to) >= 12);
+        let _ = fs::remove_dir_all(&root);
+    }
+
     #[test]
     #[cfg(target_os = "macos")]
     fn renamed_bundle_has_new_destination_without_overwriting_another_name() {

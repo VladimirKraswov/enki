@@ -4,6 +4,16 @@
 состояния. Обновление должно показывать конкретный этап, причину отказа и способ
 повтора; потерянное подтверждение нельзя считать разрешением повторить мутацию.
 
+## Install failures must name the reason
+
+A failed native install used to report only `Установщик завершился с кодом Some(1)`.
+On macOS the swap is `/usr/bin/ditto`, and its exit code hides every real cause:
+no space left, a permission problem, a security tool blocking the copy. The
+installer now reports the first line of the tool's own error, checks free space
+before copying and names both numbers in MiB, and falls back to a direct
+recursive copy (symlinks preserved) when `ditto` refuses — that path either
+succeeds or names the exact file it could not copy.
+
 ## Подготовка после нового релиза
 
 Explicit prepare всегда перепроверяет Hub, даже если предыдущий ответ содержал
