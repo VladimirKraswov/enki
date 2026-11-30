@@ -115,7 +115,7 @@ fn script() -> Result<PathBuf, String> {
     Ok(file)
 }
 
-fn node() -> Result<PathBuf, String> {
+fn node(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     #[cfg(debug_assertions)]
     if let Some(dir) = std::env::var_os("ENKI_RUNTIME_DIR").map(PathBuf::from) {
         let candidate = dir.join(if cfg!(windows) {
@@ -127,11 +127,22 @@ fn node() -> Result<PathBuf, String> {
             return Ok(candidate);
         }
     }
-    // Prefer the verified bundled interpreter; it is a known-good Node that is
-    // always present next to a running app.
+    // The verified interpreter, once the runtime has started.
     if let Some(node) = crate::runtime::known_bundled_node() {
         if node.is_file() {
             return Ok(node);
+        }
+    }
+    // The same file on disk, even before the runtime starts: autostart happens at
+    // app setup, which may run earlier than the runtime supervisor.
+    if let Ok(dir) = app.path().resource_dir() {
+        let candidate = dir.join("agent-runtime").join(if cfg!(windows) {
+            "node/node.exe"
+        } else {
+            "node/bin/node"
+        });
+        if candidate.is_file() {
+            return Ok(candidate);
         }
     }
     Ok(PathBuf::from(if cfg!(windows) {
@@ -261,7 +272,11 @@ impl State {
     }
 }
 
-pub fn ensure_started(state: &State, settings: &Settings) -> Result<Status, String> {
+pub fn ensure_started(
+    app: &tauri::AppHandle,
+    state: &State,
+    settings: &Settings,
+) -> Result<Status, String> {
     validate(settings)?;
     if !settings.enabled {
         return Ok(status(settings, false));
@@ -279,7 +294,7 @@ pub fn ensure_started(state: &State, settings: &Settings) -> Result<Status, Stri
         }
     }
     let script = script()?;
-    let node = node()?;
+    let node = node(app)?;
     let ffmpeg = find_ffmpeg(settings).map(|(path, _)| path);
     let mut command = Command::new(&node);
     command
@@ -467,7 +482,7 @@ pub async fn media_helper_start(
     }
     tauri::async_runtime::spawn_blocking(move || {
         let settings = read()?;
-        let started = ensure_started(&app.state::<State>(), &settings)?;
+        let started = ensure_started(&app, &app.state::<State>(), &settings)?;
         Ok(serde_json::json!({"status": started, "settings": settings}))
     })
     .await

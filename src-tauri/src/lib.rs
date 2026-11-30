@@ -157,6 +157,7 @@ pub fn run() {
                 std::thread::spawn(move || match media_helper::read() {
                     Ok(settings) if settings.enabled => {
                         if let Err(error) = media_helper::ensure_started(
+                            &handle,
                             &handle.state::<media_helper::State>(),
                             &settings,
                         ) {
