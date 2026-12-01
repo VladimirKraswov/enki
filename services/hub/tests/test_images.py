@@ -1,3 +1,4 @@
+import base64
 import dataclasses
 import importlib.util
 import sys
@@ -249,7 +250,7 @@ class ImagesService(unittest.TestCase):
         # No reference image in a text-to-image graph.
         self.assertNotIn("load", graph)
 
-    def test_qwen21_edit_graph_samples_the_reference_size(self):
+    def test_qwen21_edit_graph_conditions_on_the_reference_and_sides_are_square(self):
         model = images.MODELS["qwen-image-2.1-turbo"]
         graph = model.graph(width=768, height=768, seed=5, prompt="make it blue",
                             cfg=model.guidance("best"), reference="source.png")
@@ -259,6 +260,64 @@ class ImagesService(unittest.TestCase):
         self.assertEqual(graph["sampler"]["inputs"]["latent_image"], ["encode", 2])
         self.assertNotIn("latent", graph)
         self.assertEqual(graph["guider"]["inputs"]["cfg"], 8.0)
+        # Measured on the engine: the picture comes back square, its side comes from
+        # the larger requested side (a 500x333 reference at 512x512 returns 512x512),
+        # so the encoder gets the larger side as its resolution.
+        self.assertEqual(graph["encode"]["inputs"]["resolution"], 768)
+
+    def test_edit_graph_without_strength_is_the_graph_it_always_was(self):
+        """strength is optional: omitted or full strength must not move a single node,
+        so every job that does not ask for it keeps drawing exactly what it drew."""
+        model = images.MODELS["qwen-image-2.1-turbo"]
+        plain = model.graph(width=768, height=768, seed=5, prompt="make it blue",
+                            cfg=8.0, reference="source.png")
+        self.assertNotIn("blend", plain)
+        for strength in (None, 1.0):
+            self.assertEqual(model.graph(width=768, height=768, seed=5, prompt="make it blue",
+                                         cfg=8.0, reference="source.png", strength=strength), plain)
+
+    def test_strength_mixes_the_sampled_latent_with_the_reference_latent(self):
+        model = images.MODELS["qwen-image-2.1-turbo"]
+        graph = model.graph(width=768, height=512, seed=5, prompt="make it blue", cfg=8.0,
+                            reference="source.png", strength=0.2)
+        # The reference is scaled to the geometry the engine really samples (square),
+        # otherwise LatentBlend gets two different shapes and fails in the engine.
+        self.assertEqual(graph["source_image"]["class_type"], "ImageScale")
+        self.assertEqual({key: graph["source_image"]["inputs"][key] for key in ("width", "height", "crop")},
+                         {"width": 768, "height": 768, "crop": "disabled"})
+        self.assertEqual(graph["source_latent"]["inputs"], {"pixels": ["source_image", 0], "vae": ["vae", 0]})
+        # LatentBlend weighs samples1 (the reference) by blend_factor, so the edit is
+        # left with the requested strength.
+        self.assertEqual(graph["blend"]["inputs"], {"samples1": ["source_latent", 0],
+                                                   "samples2": ["sampler", 0], "blend_factor": 0.8})
+        self.assertEqual(graph["decode"]["inputs"]["samples"], ["blend", 0])
+        # Mixing does not replace conditioning: the reference still enters the encoder.
+        self.assertEqual(graph["sampler"]["inputs"]["latent_image"], ["encode", 2])
+
+    def test_strength_changes_nothing_without_a_reference(self):
+        model = images.MODELS["qwen-image-2.1-turbo"]
+        graph = model.graph(width=512, height=512, seed=5, prompt="a red fox", cfg=1.0, strength=0.3)
+        self.assertNotIn("blend", graph)
+        self.assertEqual(graph["decode"]["inputs"]["samples"], ["sampler", 0])
+
+    def test_the_runner_passes_the_job_strength_into_the_graph(self):
+        """This parameter once travelled through four layers and reached nothing; the
+        guard is that the graph the engine gets really carries the mix."""
+        view = self.service.submit({"prompt": "make it blue", "model": "qwen-image-2.1-turbo",
+                                    "source_image": {"data_base64": base64.b64encode(b"px").decode()},
+                                    "strength": 0.25})
+        row = self.service._row(view["id"])
+        captured = {}
+
+        def fake_submit(job_id, graph, client_id):
+            captured["graph"] = graph
+            raise images.ImagesError(599, "stopped", "дальше в тесте не идём")
+
+        with patch.object(self.service, "_submit_graph", side_effect=fake_submit), \
+                self.assertRaises(images.ImagesError):
+            self.service._generate(row, self.service._request_of(row), "make it blue", view["id"], 1,
+                                   "source-test.png")
+        self.assertEqual(captured["graph"]["blend"]["inputs"]["blend_factor"], 0.75)
 
     # ---------- model warm-up ----------
     def test_warmup_queues_a_one_step_job_for_the_chosen_model(self):

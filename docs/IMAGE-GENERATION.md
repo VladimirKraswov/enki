@@ -95,10 +95,28 @@ Client limits come from the service through `/health`; nothing is duplicated as 
 constant. A job always carries the model it was created with, and validation,
 progress and metadata read that model's spec.
 
-`strength` is accepted, stored and reported in metadata, but the Qwen-Image 2.1 edit
-template samples the reference through the encoder and exposes no denoise knob, so
-the graph currently ignores it (it was inert before the refactor as well: passed
-through four layers and never used). Wiring it needs engine measurements, not a guess.
+`strength` 0…1 mixes the finished edit back over the reference in latent space (`LatentBlend`
+between the reference latent and the sampled latent). It is a measured choice, not a guess — the
+engine was probed with 33 runs on one seed:
+
+- cutting or rescaling the model's own sigma schedule collapses the picture (98–100 % of pixels
+  resemble neither the source nor the edit): this model samples only on its exact 8 intervals;
+- a constant noise mask (`SetLatentNoiseMask`) stays faithful at 1.0 and 0.8 and collapses below;
+- starting from the reference latent (`KSampler` + `VAEEncode`, `denoise`) stays clean and is
+  monotone in preserved pixels, but its instruction is all-or-nothing: nothing is edited up to
+  0.85, from 0.9 the whole frame is repainted. That is a preservation knob, not a strength dial;
+- latent mixing is the usable dial: at strength 0.2 the frame stays 218/1556 (RMS across the full
+  colour range) from the source with its dark detail intact, at 0.8 it is 146 from the full edit.
+  Middle values are a real half-tone where both versions show through — documented, not hidden.
+
+`strength: 1`, or no `strength` at all, builds exactly the graph it built before this knob existed:
+the mix nodes appear only when a smaller value is asked for, so no finished picture changed.
+
+The same measurements corrected two claims that had been wrong. An edit is sampled **square**: its
+side comes from the larger requested side (a 500×333 reference drawn at 512×512 returns 512×512),
+and the model regenerates the whole picture with the reference as conditioning, so it cannot apply
+an instruction to part of the frame only. Intermediate preview frames show the sampler's own
+trajectory and ignore `strength`.
 
 Hub tests must be discovered from their own directory — several files import
 siblings by module name:
@@ -112,7 +130,7 @@ cd services/hub/tests && python3 -m unittest discover -s . -p "test_*.py"
 - `image_inputs`: list this session’s attached originals and the last generated result, plus Vision capability and remaining attempts;
 - `generate_image`: start drawing (`prompt`, optional size/seed);
 - `generate_icon_pack`: 1–8 subjects in one job with a shared style, palette and background;
-- `edit_image`: real image-to-image from `attachment:N` or `latest`; `strength` 0…1 is an optional edit-intensity control, omitted for normal instruction edits;
+- `edit_image`: real image-to-image from `attachment:N` or `latest`; `strength` 0…1 mixes the finished edit back over the reference (0 ≈ the reference, 1 = the full edit, middle values a half-tone), omitted for normal instruction edits;
 - `image_status`: readiness or job progress, bounded 20 s wait, stops on a terminal state;
 - `get_images`: retrieve finished PNGs, save them in `.enki/generated-images/<job>/`, show cards, and report the job’s inference metadata;
 - `cancel_image`: cancel without deleting already finished files.
@@ -136,7 +154,7 @@ the image. Cancelled and failed jobs keep a one-line honest note.
 
 ## Editing and budget
 
-Attach a PNG/JPEG/WebP and ask «Перерисуй это в стиле аниме». Enki privately stages the original bytes for the actual session/message; the agent calls `image_inputs` → `edit_image(source=attachment:1)` → `image_status` → `get_images`. A follow-up «Поменяй волосы на синие» uses `source=latest`, the last completed primary image of this session. A new attached original replaces the retained one; edits keep the source aspect unless a size is given and send the actual pixels, never a path.
+Attach a PNG/JPEG/WebP and ask «Перерисуй это в стиле аниме». Enki privately stages the original bytes for the actual session/message; the agent calls `image_inputs` → `edit_image(source=attachment:1)` → `image_status` → `get_images`. A follow-up «Поменяй волосы на синие» uses `source=latest`, the last completed primary image of this session. A new attached original replaces the retained one; an edit always comes back square (its side comes from the larger requested side) and sends the actual pixels, never a path.
 
 **At most two total generation jobs per human request** — initial plus one correction, across generate/pack/edit. This is enforced by a durable per-session journal under a native OS file lock, survives restarts and concurrent calls, and does not refill on timer wakes. A lost acknowledgement is recovered by matching the newest live job’s metadata, never by a replayed POST. A new human message grants a new two-attempt budget.
 

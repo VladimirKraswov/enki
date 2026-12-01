@@ -5,6 +5,7 @@
 // checked against the embedded list here, at review time.
 import fs from "node:fs/promises";
 import path from "node:path";
+import { execFileSync } from "node:child_process";
 import { expect, it } from "vitest";
 
 const SHARED = path.resolve("src-tauri/resources/shared");
@@ -30,6 +31,23 @@ it("every sibling an agent module imports is embedded in the application", async
     }
   }
   expect(missing, "добавьте модуль в capabilities.rs: " + missing.join(", ")).toEqual([]);
+});
+
+it("every embedded agent module is valid JavaScript", async () => {
+  // An unescaped apostrophe inside one description string made the shipped image MCP
+  // server unparseable: it worked in the repository and died only at the user, so the
+  // parser — not a text search — decides whether an embedded module is loadable.
+  const broken: string[] = [];
+  for (const name of [...embedded(await fs.readFile(CAPABILITIES, "utf8"))]) {
+    if (!name.endsWith(".mjs")) continue;
+    try {
+      execFileSync(process.execPath, ["--check", path.join(SHARED, name)], { stdio: "pipe" });
+    } catch (error) {
+      const detail = String((error as { stderr?: Buffer }).stderr ?? error).split("\n").slice(0, 3).join(" ");
+      broken.push(`${name}: ${detail}`);
+    }
+  }
+  expect(broken, "встроенный модуль не парсится: " + broken.join(" | ")).toEqual([]);
 });
 
 it("nothing embeds a shared file that no longer exists", async () => {

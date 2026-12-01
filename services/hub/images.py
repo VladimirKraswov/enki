@@ -323,11 +323,14 @@ class ModelSpec:
                 "default_quality": self.default_quality, "qualities": sorted(self.qualities)}
 
     # ---- engine graph --------------------------------------------------
-    def graph(self, *, width: int, height: int, seed: int, prompt: str,
-              cfg: float, reference: str | None = None) -> dict:
+    def graph(self, *, width: int, height: int, seed: int, prompt: str, cfg: float,
+              reference: str | None = None, strength: float | None = None) -> dict:
         """ComfyUI graph for this model: its own sigma schedule, euler, CFG from the
         preset. A reference image goes into the encoder as a VAE latent, the way the
-        official edit template does it, and the edit samples the reference size."""
+        official edit template does it. The engine samples a square whose side comes
+        from the larger side of the request, not from the reference size (measured:
+        a 500x333 reference drawn at 512x512 comes back 512x512). strength<1 adds a
+        mix with the reference, see the note in the reference branch."""
         encode: dict = {"clip": ["clip", 0], "prompt": prompt, "negative_prompt": "",
                         "resolution": max(width, height)}
         if reference:
@@ -359,6 +362,29 @@ class ModelSpec:
         if reference:
             graph["load"] = {"class_type": "LoadImage", "inputs": {"image": reference}}
             graph["sampler"]["inputs"]["latent_image"] = ["encode", 2]
+            if strength is not None and strength < 1.0:
+                # Measured on the engine (33 runs, one seed): this model has no usable
+                # partial denoise. Cutting or rescaling its sigma schedule collapses to
+                # noise (98…100% of pixels resemble neither the source nor the edit),
+                # and a constant noise mask only survives down to 0.8. Starting from
+                # the reference latent (KSampler+VAEEncode) does stay clean, but its
+                # instruction is all-or-nothing: up to 0.85 nothing is edited, from 0.9
+                # the whole frame is repainted. Mixing the sampled latent with the
+                # reference latent is the honest dial: at strength 0.2 the frame stays
+                # 218/1556 away from the source with its dark detail intact, at 0.8 it
+                # is 146 away from a full edit. Mid values are a real half-tone, which
+                # is documented rather than hidden.
+                side = max(width, height)
+                graph["source_image"] = {"class_type": "ImageScale",
+                                         "inputs": {"image": ["load", 0], "upscale_method": "bicubic",
+                                                    "width": side, "height": side, "crop": "disabled"}}
+                graph["source_latent"] = {"class_type": "VAEEncode",
+                                          "inputs": {"pixels": ["source_image", 0], "vae": ["vae", 0]}}
+                # LatentBlend weighs samples1 by blend_factor, so the edit is 1-factor.
+                graph["blend"] = {"class_type": "LatentBlend",
+                                  "inputs": {"samples1": ["source_latent", 0], "samples2": ["sampler", 0],
+                                             "blend_factor": round(1.0 - strength, 6)}}
+                graph["decode"]["inputs"]["samples"] = ["blend", 0]
         else:
             graph["latent"] = {"class_type": "EmptyLatentImage",
                                "inputs": {"width": width, "height": height, "batch_size": 1}}
@@ -862,10 +888,9 @@ class Images:
         if request.get("source"):
             self._update(job_id, phase="upload")
             image_name = _upload_png(f"source-{job_id[:8]}.png", (self.files / job_id / "source.png").read_bytes())
-        # NOTE: `strength` is validated, stored and reported in metadata, but the
-        # Qwen-Image-2.1 edit template samples the reference through the encoder and
-        # exposes no denoise knob, so the graph currently ignores it. It is kept in the
-        # contract because clients already send it; wiring it needs engine measurements.
+        # `strength` reaches the graph as a measured mix with the reference latent
+        # (ModelSpec.graph); without a source image it stays what validation guarantees,
+        # that is nothing at all.
         produced = []
         for index, prompt in enumerate(prompts, start=1):
             png = self._generate_with_retry(row, request, prompt, job_id, index, image_name)
@@ -898,7 +923,8 @@ class Images:
         # image is a by-product that is never shown.
         steps = 1 if request.get("warmup") else model.steps(quality)
         graph = model.graph(width=row["width"], height=row["height"], seed=row["seed"] + index - 1,
-                            prompt=prompt, cfg=model.guidance(quality), reference=image_name)
+                            prompt=prompt, cfg=model.guidance(quality), reference=image_name,
+                            strength=request.get("strength"))
         client_id = f"hub-{job_id[:8]}"
         prompt_id = self._submit_graph(job_id, graph, client_id)
         entry = self._watch(job_id, prompt_id, client_id, steps)
