@@ -40,6 +40,7 @@ import type { AsrSettings } from "../voice/asr";
 import type { TypingPrefs } from "./prefs";
 import { attachmentDrafts, attachmentScope, type DraftAttachment } from "../attachments/drafts";
 import { prepareAttachments } from "../attachments/prepare";
+import { seeingAlternativeNote } from "../models/vision";
 import { stageImagePromptContext, imagePromptParts } from '../images/context';
 import { pathIsWithin } from "../util/paths";
 import { DEFAULT_HELPER_ENDPOINT } from "../attachments/helper";
@@ -2815,7 +2816,9 @@ class Store {
   ): Promise<PromptRequest["parts"]> {
     const info = { ...modelInfo, capabilities: { ...modelInfo.capabilities, input: { ...modelInfo.capabilities?.input, pdf: false, audio: false, video: false } } } as ModelInfo;
     return prepareAttachments(files, info, this.state.prefs.helperEndpoint ?? DEFAULT_HELPER_ENDPOINT,
-      this.state.prefs.asr ?? { endpoint: "", model: "", language: "" }, signal, onProgress, this.archiveStager(backend), {imageReferences: referenceImages});
+      this.state.prefs.asr ?? { endpoint: "", model: "", language: "" }, signal, onProgress, this.archiveStager(backend),
+      // Отказ «не видит» обязан назвать, на что переключаться, — из реального каталога.
+      { imageReferences: referenceImages, blindNote: seeingAlternativeNote(this.state.providers) });
   }
 
   /** Editing preserves the original conversation and never starts inference implicitly. */

@@ -70,11 +70,11 @@ async function transcribe(chunks: HelperAsset[], asr: AsrSettings, signal: Abort
 
 /** What a converted document must contain before it is sent. A PDF must never
  * turn into a handful of images that the model then calls "no file attached". */
-export function validateConverted(name: string, converted: Conversion, model: ModelInfo): void {
+export function validateConverted(name: string, converted: Conversion, model: ModelInfo, blindNote?: string): void {
   if (!converted.text.trim() && !converted.images.length)
     throw new Error(`Из «${name}» не удалось извлечь ни текста, ни страниц. Файл не отправлен.`);
   if (!converted.text.trim() && converted.images.length > 0 && !model.capabilities?.input?.image)
-    throw new Error(`«${name}» — скан без текстового слоя, а модель ${model.name ?? model.id} не принимает изображения. Нужен PDF с текстовым слоем или модель с поддержкой изображений.`);
+    throw new Error(`«${name}» — скан без текстового слоя, а модель ${model.name ?? model.id} не принимает изображения. Нужен PDF с текстовым слоем или модель с поддержкой изображений.${blindNote ? ` ${blindNote}` : ""}`);
 }
 
 /** Summary text the model always receives, so a converted PDF still reads as a
@@ -92,7 +92,7 @@ export async function prepareAttachments(
   files: DraftAttachment[], model: ModelInfo, helperEndpoint: string, asr: AsrSettings, signal: AbortSignal,
   onProgress: (label: string) => void = () => {},
   stage?: ArchiveStager,
-  options: { imageReferences?: boolean } = {},
+  options: { imageReferences?: boolean; blindNote?: string } = {},
 ): Promise<PreparedPart[]> {
   const input = model.capabilities?.input;
   const parts: PreparedPart[] = [];
@@ -114,7 +114,7 @@ export async function prepareAttachments(
       continue;
     }
     if (kind === "image") {
-      if (!input?.image && !options.imageReferences) throw new Error(`Модель ${model.name ?? model.id} не принимает изображения.`);
+      if (!input?.image && !options.imageReferences) throw new Error(`Модель ${model.name ?? model.id} не принимает изображения.${options.blindNote ? ` ${options.blindNote}` : ""}`);
       const direct = ["image/png", "image/jpeg", "image/gif", "image/webp"].includes(file.mime);
       const mime = direct ? file.mime : "image/png";
       let url: string;
@@ -136,7 +136,7 @@ export async function prepareAttachments(
       if (kind !== "pdf") throw error;
       converted = await convertPdfLocally(file.blob);
     }
-    validateConverted(file.name, converted, model);
+    validateConverted(file.name, converted, model, options.blindNote);
     const summary = conversionSummary(file.name, kind, converted);
     if (kind !== "audio" && !input?.image && converted.images.length)
       throw new Error(`Модель ${model.name ?? model.id} не принимает изображения, поэтому ${file.name} нельзя передать без потери содержимого.`);
