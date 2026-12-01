@@ -6,6 +6,7 @@ import { captureErrorMessage, micUnavailableMessage } from '../voice/captureErro
 import { activeDictationSegments, SegmentedCapture } from '../voice/capture';
 import { dictationJournal, dictationScope, type DictationSegment } from '../voice/journal';
 import { TranscriptionQueue } from '../voice/transcriptionQueue';
+import { asrRetryFailure, failureText } from '../ui/failure';
 import { VoiceWaveform } from './VoiceWaveform';
 import { Icon } from './Icon';
 type Phase = 'idle' | 'requesting' | 'preparing' | 'recording' | 'transcribing';
@@ -276,7 +277,7 @@ export function VoiceInput({ disabled, onActiveChange, draftTarget, holdForRecov
     const recoverable = pending.length > 0 && (phase === 'idle' || !!shownError);
     return <div className="voice-control">
     {(shownError || recoverable) && <div className={`voice-error ${shownError ? '' : 'voice-saved'}`} role={shownError ? 'alert' : 'status'}>
-      {shownError && <><span>{shownError}</span><button onClick={() => {setError('');setRecognitionError('');}} aria-label="Закрыть ошибку микрофона">×</button></>}
+      {shownError && <><span>{shownError}</span><span className="voice-error-advice">{failureText(asrRetryFailure(pending.length))}</span><button onClick={() => {setError('');setRecognitionError('');}} aria-label="Закрыть ошибку микрофона">×</button></>}
       {recoverable && <div className="voice-recovery">
         <span>Сохранённый звук: {pending.length}</span>
         <button type="button" className="btn" onClick={() => void retry()}>Восстановить диктовку</button>

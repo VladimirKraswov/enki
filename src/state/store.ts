@@ -2506,9 +2506,9 @@ class Store {
       throw new Error("Эта модель недоступна выбранному агенту. Проверьте сервис моделей.");
     const health = await backend.health();
     if (!current()) return false;
-    if (!health.healthy) throw new Error("Нет связи со средой выполнения Enki.");
+    if (!health.healthy) throw new Error("Нет связи со средой выполнения Enki. Повтори через несколько секунд; если повторяется каждый раз — перезапусти Enki.");
     if (!modelServices.manages(providerID, modelID) && !this.state.connectedProviderIds.includes(providerID))
-      throw new Error("Провайдер сейчас недоступен. Проверьте его настройки подключения.");
+      throw new Error("Провайдер сейчас недоступен. Проверьте его настройки подключения; пока можно выбрать другую модель.");
     // New chat / draft or read-only archive: nothing to transition yet.
     if (!session || !directory || this.isLegacySession(session)) { this.commitModelChoice(providerID, modelID, variant); return true; }
     if (this.isRunning(session) || this.queueBusy(session) || this.state.ui.sending) {

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { capabilityNative } from "../capabilities/integration";
 import { jobActive, jobHasImages, jobPhaseLabel, type ImageJobRef } from "../images/jobs";
 import { imageRatio } from "../images/preview";
+import { failureText, imageDownloadFailure, imagePollFailure, interpretImageFailure } from "../ui/failure";
 import type { ImageResult } from "../images/results";
 import GeneratedImages from "./GeneratedImages";
 import { useAppSelector } from "../state/store";
@@ -118,9 +119,9 @@ export default function ImageJobProgress({ jobId, directory, hasImages, knownSta
     </p>
     {running && <div className="image-job-bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}
       aria-label="Прогресс генерации изображения">{percent !== undefined && <span style={{ width: `${percent}%` }} />}</div>}
-    {failed && <p className="image-job-note">{job?.error?.message || "Сервис сообщил об ошибке. Подробности есть в ходе работы."}</p>}
-    {pollError && <p className="image-job-note" role="alert">{pollError}</p>}
-    {resultError && <p className="image-job-note" role="alert">{resultError}</p>}
+    {failed && <p className="image-job-note">{failureText(interpretImageFailure(job?.error?.code, job?.error?.message))}</p>}
+    {pollError && <p className="image-job-note" role="alert">{failureText(imagePollFailure(pollError))}</p>}
+    {resultError && <p className="image-job-note" role="alert">{failureText(imageDownloadFailure(resultError))}</p>}
     <div className="image-job-actions">
       {active && <button className="btn small" disabled={cancelling} onClick={() => void cancel()}>{cancelling ? "Отменяю…" : "Отменить"}</button>}
       {pollError && active && <button className="btn small" onClick={() => { setPollError(""); setRefresh(value => value + 1); }}>Проверить снова</button>}

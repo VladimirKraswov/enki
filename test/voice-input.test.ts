@@ -190,6 +190,9 @@ it('clears a failed recognition after successful recovery without discarding sav
  // Авторазбор при возврате не удался: звук обязан остаться, а кнопка — быть запасным путём.
  await act(async()=>{root.unmount();const n=document.createElement('div');document.body.append(n);root=createRoot(n);root.render(createElement(VoiceInput,{disabled:false}));});
  expect(document.querySelector('[role="alert"]')?.textContent).toContain('ASR HTTP 400');expect(fake.records.size).toBe(1);
+ // Причина называется, и рядом обещание: звук сохранён, разберу сам.
+ expect(document.querySelector('[role="alert"]')?.textContent).toContain('Звук сохранён');
+ expect(document.querySelector('[role="alert"]')?.textContent).toContain('вернёшься');
  fake.transcribe.mockResolvedValueOnce('');
  await act(async()=>{[...document.querySelectorAll('button')].find(b=>b.textContent==='Восстановить диктовку')!.click();});
  expect(fake.records.size).toBe(0);expect(document.querySelector('[role="alert"]')).toBeNull();
