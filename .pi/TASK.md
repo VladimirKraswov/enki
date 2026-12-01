@@ -265,3 +265,24 @@ node)` — обычный вызов передаёт `None` и ведёт се�
 `cargo fmt --check` и `cargo clippy --all-targets -- -D warnings` exit 0.
 Проверить можно только на CI Windows: фикстура `.cmd` исполняется там штатным
 cmd.exe — если предположение неверно, тест упадёт громко.
+
+## 2.0.187: порядок шагов CI и запрет отменять релизный прогон
+
+Владелец: порядок шагов в CI и `cancel-in-progress` стоили нам недель слепоты.
+
+Факты, из которых сделан вывод: `clippy -D warnings` стоял до `cargo test`, и
+пока он падал (неиспользуемая переменная в `cfg(unix)`-ветке), семь настоящих
+отказов Windows-тестов никто не видел; а `cancel-in-progress: true` отменял
+прогон main каждым новым push'ом — проверка Windows уезжала с `baeb5e7` на
+`e516240`, `e2bcaad`, `b2772f7`, `89f48e7`, ни разу не дойдя до конца.
+
+Сделано: в обоих Rust-наборах (`src-tauri`, `src-tauri/build-runner`) `cargo
+test` идёт до `cargo clippy` — стиль не может маскировать поведение; отмена
+осталась только для веток и pull request (`cancel-in-progress: ${{ github.ref !=
+'refs/heads/main' }}`), прогон main теперь доживает до результата. Свойства
+зафиксированы тестом `test/ci-workflow.test.ts` (сравнение позиций шагов и
+условие отмены), чтобы не уехало обратно при правке workflow.
+
+Проверки: `npx vitest run test/ci-workflow.test.ts` — 2 теста exit 0; `npm test`
+— полный набор exit 0. Живой смысл правки виден на первом же push в main: прогон
+не отменяется и Windows-джоб доходит до `cargo test`.

@@ -13,7 +13,11 @@ permissions:
   contents: read
 concurrency:
   group: desktop-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # main — путь релиза: его прогоны не отменяем. Отмена по push убивала проверку
+  # Windows ровно в тот момент, когда до неё только что добрались (clippy больше
+  # не блокировал cargo test), и верификация переезжала на следующий коммит.
+  # Ветки и pull request по-прежнему отменяют устаревшие прогоны.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 jobs:
   desktop:
     name: ${{ matrix.platform }} package and contracts
@@ -99,14 +103,18 @@ jobs:
         run: ./scripts/test-windows-install-selection.ps1
       - run: cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
       - run: cargo check --locked --manifest-path src-tauri/Cargo.toml --all-targets
-      - run: cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+      # Сначала поведение, потом стиль. Проверено на собственном примере:
+      # `clippy -D warnings` падал раньше, чем успевал запуститься `cargo test`, и
+      # семь настоящих отказов Windows (занятая блокировка, /bin/sh, свободное
+      # место) оставались невидимыми, пока линтер не был починен.
       - run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+      - run: cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
       # Standalone bootstrap runner (same audited process.rs/build_job.rs):
       # fmt/clippy/tests incl. the Windows Job, suspended-resume, descendant,
       # unread-stderr pipe and NTFS directory-flush cases on the windows job.
       - run: cargo fmt --manifest-path src-tauri/build-runner/Cargo.toml -- --check
-      - run: cargo clippy --locked --manifest-path src-tauri/build-runner/Cargo.toml --all-targets -- -D warnings
       - run: cargo test --locked --manifest-path src-tauri/build-runner/Cargo.toml
+      - run: cargo clippy --locked --manifest-path src-tauri/build-runner/Cargo.toml --all-targets -- -D warnings
       # The SAME bootstrap runtime:prepare performs (no installed Enki needed);
       # its receipt binds the live protocol tests to the exact compiled bytes.
       - name: Bootstrap trusted native build runner from this checkout
