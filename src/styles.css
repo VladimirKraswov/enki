@@ -2416,6 +2416,8 @@ kbd {
 .engine-add { display: flex; flex-wrap: wrap; gap: 8px; }
 .engine-add input { min-width: 180px; flex: 1; }
 .settings-notice { margin: 0; color: var(--success, #8fbf9c); font-size: 0.857143rem; }
+/* Честное состояние сервиса: не украшение, а причина с действием. */
+.settings-warning { margin: 0; color: var(--warn, #d0a35c); font-size: 0.857143rem; line-height: 1.5; }
 .settings-review { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px; border: 1px solid var(--warn); border-radius: 9px; color: var(--text); font-size: 0.857143rem; }
 .settings-review span { flex: 1 1 260px; line-height: 1.5; }
 @media (max-width: 760px) {

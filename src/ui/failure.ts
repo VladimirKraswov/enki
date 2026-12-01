@@ -65,6 +65,14 @@ export function interpretImageFailure(code?: string, message?: string): Failure 
 }
 
 /** Карточка задания не смогла узнать состояние: само задание на Hub живёт дальше. */
+/** Транспортный шум («Load failed», «fetch failed», обрыв) ничего не объясняет:
+ * человеческая причина уже названа выше, поэтому деталь не показываем. */
+function meaningfulDetail(detail?: string): string | undefined {
+  const text = (detail ?? "").trim();
+  if (!text || /load failed|failed to fetch|networkerror|timed out|aborterror|abort/i.test(text)) return undefined;
+  return text;
+}
+
 export function imagePollFailure(detail?: string): Failure {
   return {
     cause: "Hub не ответил на вопрос о состоянии задания.",
@@ -83,6 +91,26 @@ export function imageDownloadFailure(detail?: string): Failure {
     retry: "Сам я загрузку больше не повторяю.",
     action: "Нажми «Повторить загрузку».",
     detail: detail || undefined,
+  };
+}
+
+/** Распознавание диктовки: звук всегда остаётся в журнале. */
+export function generatorUnreachable(endpoint: string, detail?: string): Failure {
+  return {
+    cause: `Сервис генерации не отвечает по адресу ${endpoint}.`,
+    kept: "Настройки и ключ сохранены, рисование не запускалось.",
+    retry: "Проверяю автоматически, когда открываешь эти настройки.",
+    action: "Проверьте Enki Hub (CT206) и сеть до него, затем «Проверить соединение».",
+    detail: meaningfulDetail(detail),
+  };
+}
+
+export function generatorDegraded(queue = 0): Failure {
+  return {
+    cause: "Hub отвечает, но генератор на V100 (ComfyUI) не отвечает.",
+    kept: queue ? `Задания не потеряны: в очереди ${queue}.` : "Ранее нарисованное не потеряно.",
+    retry: "Проверяю автоматически, когда открываешь эти настройки.",
+    action: "До подъёма ComfyUI на V100 (VM 5400) генерация на паузе: новые задания просто встанут в очередь. Подними его и нажми «Проверить соединение».",
   };
 }
 

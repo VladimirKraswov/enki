@@ -53,3 +53,38 @@ it('lists the service models, switches one and shows its load progress',async()=
   expect(document.body.textContent).toContain('Модель готова: Qwen-Image-Edit 2511');
  }finally{await act(async()=>root.unmount());node.remove();vi.unstubAllGlobals()}
 });
+
+// Владелец не должен нажимать «Проверить соединение», чтобы узнать, что
+// рисовать нечем: экран сам говорит причину, что не потеряно и что делать.
+async function renderWith(probe:(cmd:string,args:any)=>Promise<any>){
+ vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);
+ const settings={enabled:true,endpoint:'https://192.168.31.223:8443/api/images'};
+ calls.invoke.mockImplementation(async(cmd:string,args:any)=>cmd==='image_settings'?{settings:args.settings??settings,hasKey:true}:probe(cmd,args));
+ const node=document.createElement('div');document.body.append(node);const root=createRoot(node);
+ await act(async()=>root.render(createElement(Settings)));
+ return {warning:document.querySelector('.settings-warning')?.textContent??'',node:()=>node,unmount:async()=>{await act(async()=>root.unmount());node.remove();vi.unstubAllGlobals()}};
+}
+
+it('says the generator is paused as soon as the screen opens, without a press',async()=>{
+ const view=await renderWith(async(cmd)=>cmd==='image_probe'?Promise.resolve({status:'degraded',engine:{name:'ComfyUI',device:null,error:'engine_unavailable'},models:[],queue:{pending:2,running:0}}):Promise.resolve({}));
+ try{
+  expect(view.warning).toContain('V100');
+  expect(view.warning).toContain('на паузе');
+  expect(view.warning).toContain('в очереди 2');
+  expect(view.warning).toContain('Проверить соединение');
+ }finally{await view.unmount()}
+});
+
+it('names the address and the hub when nothing answers at all',async()=>{
+ const view=await renderWith(async(cmd)=>cmd==='image_probe'?Promise.reject(new Error('Load failed')):Promise.resolve({}));
+ try{
+  expect(view.warning).toContain('https://192.168.31.223:8443/api/images');
+  expect(view.warning).toContain('CT206');
+  expect(view.warning).not.toContain('Load failed');
+ }finally{await view.unmount()}
+});
+
+it('stays quiet when ComfyUI really answered',async()=>{
+ const view=await renderWith(async(cmd)=>cmd==='image_probe'?Promise.resolve({status:'ready',engine:{name:'ComfyUI',device:'Tesla V100',vram_free_mib:14000},models:[{id:'qwen',title:'Qwen-Image',modes:['text-to-image']}],queue:{pending:0,running:0}}):Promise.resolve({}));
+ try{expect(view.warning).toBe('')}finally{await view.unmount()}
+});
