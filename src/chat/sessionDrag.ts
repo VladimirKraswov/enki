@@ -51,6 +51,10 @@ export function startSessionDrag(startX: number, startY: number, options: Sessio
     cleanup();
     if (!dragged) return;
     const target = hover(event);
+    // Подсветка цели гаснет вместе с жестом. Без этого отчёта последний
+    // наведенный блок оставался подсвеченным до следующего перетаскивания —
+    // владелец видел «жёлтый квадрат с голубым фоном» и не понимал, что это.
+    options.onHover(undefined);
     if (target) options.onDrop(target.directory);
   };
   const cancel = () => { if (!finished) { cleanup(); options.onHover(undefined); } };

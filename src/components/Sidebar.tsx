@@ -85,8 +85,6 @@ export function Sidebar() {
   const [recentCount, setRecentCount] = useState(8);
   const [openingWorkshop, setOpeningWorkshop] = useState(false);
   const [moveError, setMoveError] = useState<string | null>(null);
-  /** Pointer drag of a chat: the hovered drop area while a gesture is active. */
-  const [dragTarget, setDragTarget] = useState<{ active: boolean; directory: string | null }>({ active: false, directory: null });
   const suppressOpen = useRef(false);
   const [creating, setCreating] = useState(false), [newName, setNewName] = useState("");
   const [moveDialog, setMoveDialog] = useState<Session | null>(null);
@@ -133,10 +131,7 @@ export function Sidebar() {
             if (event.button !== 0 || isArchived) return;
             startSessionDrag(event.clientX, event.clientY, {
               targetAt: (x, y) => document.elementFromPoint(x, y),
-              onHover: directory => {
-                if (directory !== undefined) suppressOpen.current = true;
-                setDragTarget(directory === undefined ? { active: false, directory: null } : { active: true, directory });
-              },
+              onHover: directory => { if (directory !== undefined) suppressOpen.current = true; },
               onDrop: directory => moveSession(sess.id, directory),
             });
           }}
@@ -270,8 +265,7 @@ export function Sidebar() {
           const shown = shownByProject[dir] ?? 8;
           const name = projectName(dir);
           return <section className="project-group" key={dir} aria-label={`Проект ${name}`}
-            {...{ [SESSION_DROP_ATTRIBUTE]: dir }}
-            data-session-drop-active={(dragTarget.active && dragTarget.directory === dir) || undefined}>
+            {...{ [SESSION_DROP_ATTRIBUTE]: dir }}>
             <div className="project-heading">
               <button className={`project-row${dir === s.directory ? " selected" : ""}`} title={dir} aria-label={name} aria-expanded={expanded}
                 onClick={() => { setMenu(null); store.toggleProject(dir); }}>
@@ -310,8 +304,7 @@ export function Sidebar() {
         </form> : <button className="project-empty" onClick={() => setCreating(true)}>Создать проект<Icon name="plus" size={16} /></button>}
         {moveError && <div className="empty-hint" role="alert">{moveError}</div>}
         <section className="recent-sessions" aria-label={archived ? "Архив" : "Недавние"}
-          {...{ [SESSION_DROP_ATTRIBUTE]: "recent" }}
-          data-session-drop-active={(dragTarget.active && dragTarget.directory === null) || undefined}>
+          {...{ [SESSION_DROP_ATTRIBUTE]: "recent" }}>
           <div className="section-label task-heading">
             <span>{archived ? "Архив" : "Недавние"}</span>
             <button className={`icon-btn${archived ? " on" : ""}`} title={archived ? "Показать недавние" : "Архив всех проектов"} aria-label={archived ? "Показать недавние" : "Показать архив"} onClick={() => { setArchived(!archived); setRecentCount(8); }}><Icon name="archive" size={15} /></button>

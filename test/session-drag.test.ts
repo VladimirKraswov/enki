@@ -39,8 +39,29 @@ it("moves a chat onto a project and back into the projectless area", () => {
   window.dispatchEvent(new MouseEvent("pointerup", { clientX: 20, clientY: 90 }));
   second();
   cleanup();
-  expect(hovered.at(-1)).toBe("/p/one");
+  // Жест закончен: цель больше не подсвечена (undefined = «подсветку снять»). Раньше
+  // здесь оставался последний наведенный проект, и подсветка висела на экране.
+  expect(hovered.at(-1)).toBeUndefined();
   expect(drops).toEqual(["/p/one", null]);
+});
+
+it("гасит подсветку цели и после сброса, и после отменённого жеста", () => {
+  let target: Element = fakeElement("/p/one");
+  const released: Array<string | null | undefined> = [];
+  const first = startSessionDrag(5, 5, { targetAt: () => target, onHover: d => released.push(d), onDrop: () => {} });
+  window.dispatchEvent(new MouseEvent("pointermove", { clientX: 90, clientY: 60 }));
+  expect(released.at(-1)).toBe("/p/one");
+  window.dispatchEvent(new MouseEvent("pointerup", { clientX: 90, clientY: 60 }));
+  expect(released.at(-1)).toBeUndefined();
+  expect(document.body.dataset.sessionDragging).toBeUndefined();
+  const cancelled: Array<string | null | undefined> = [];
+  const second = startSessionDrag(5, 5, { targetAt: () => target, onHover: d => cancelled.push(d), onDrop: () => {} });
+  window.dispatchEvent(new MouseEvent("pointermove", { clientX: 90, clientY: 60 }));
+  expect(cancelled.at(-1)).toBe("/p/one");
+  window.dispatchEvent(new MouseEvent("pointercancel", { clientX: 90, clientY: 60 }));
+  expect(cancelled.at(-1)).toBeUndefined();
+  expect(document.body.dataset.sessionDragging).toBeUndefined();
+  first(); second();
 });
 
 it("reports a hovered area while dragging and drops nothing over empty space", () => {
