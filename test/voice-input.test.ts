@@ -134,31 +134,33 @@ it("distinguishes missing and unavailable devices from permission errors", () =>
   expect(captureErrorMessage({ name: "AbortError" })).toContain("прерван");
   expect(captureErrorMessage(new Error("private raw details"))).not.toContain("private raw details");
 });
-it('requires explicit recovery of interrupted audio before starting another recording',async()=>{
+it('разбирает сохранённый звук сам, когда возвращаешься в сессию после другой',async()=>{
  const {draftKey}=await import('../src/state/prefs');const {dictationScope}=await import('../src/voice/journal');
  const workspace=fake.state.prefs.workspaceKey??fake.state.prefs.endpoint,draft=draftKey(fake.state.activeSessionId,fake.state.directory);
  fake.records.set('interrupted',{id:'interrupted',group:'old',scope:dictationScope(workspace,draft),workspace,draft,settings:fake.state.prefs.asr,created:1,sequence:0,overlap:false,mime:'audio/webm',parts:[new Blob(['saved-audio'])],complete:false});
- await click('Надиктовать');expect(capture).not.toHaveBeenCalled();expect(fake.transcribe).not.toHaveBeenCalled();
- expect(document.querySelector('[role="alert"]')?.textContent).toContain('сохранённая диктовка');
- expect(document.querySelector<HTMLButtonElement>('button[aria-label="Надиктовать"]')?.disabled).toBe(true);
+ // Возвращение в сессию: тот же черновик, компонент смонтирован заново.
  fake.transcribe.mockResolvedValue('восстановленный текст');
- await act(async()=>{[...document.querySelectorAll('button')].find(b=>b.textContent==='Восстановить диктовку')!.click();});
+ await act(async()=>{root.unmount();const n=document.createElement('div');document.body.append(n);root=createRoot(n);root.render(createElement(VoiceInput,{disabled:false}));});
  expect(fake.transcribe).toHaveBeenCalledOnce();expect(fake.appendDictation).toHaveBeenCalledWith(workspace,draft,'восстановленный текст','interrupted');
  expect(fake.records.size).toBe(0);
+ expect(document.querySelector('[role="alert"]')).toBeNull();
+ expect(document.querySelector<HTMLButtonElement>('button[aria-label="Надиктовать"]')?.disabled).toBeFalsy();
 });
 it('recovery delivers to an explicit question draft rather than the ordinary prompt',async()=>{
  const {dictationScope}=await import('../src/voice/journal');
  const workspace=fake.state.prefs.workspaceKey??fake.state.prefs.endpoint,draft=JSON.stringify(['question-answer','q-scoped',0]);
  fake.records.set('question-audio',{id:'question-audio',group:'q',scope:dictationScope(workspace,draft),workspace,draft,settings:fake.state.prefs.asr,created:1,sequence:0,overlap:false,mime:'audio/webm',parts:[new Blob(['saved'])],complete:true,text:'Ответ голосом'});
- await act(async()=>root.render(createElement(VoiceInput,{disabled:false,draftTarget:draft})));
- await act(async()=>{[...document.querySelectorAll('button')].find(b=>b.textContent==='Восстановить диктовку')!.click();});
+ // Тот же черновик открывается заново — звук разбирается без клика владельца.
+ await act(async()=>{root.unmount();const n=document.createElement('div');document.body.append(n);root=createRoot(n);root.render(createElement(VoiceInput,{disabled:false,draftTarget:draft}));});
  expect(fake.appendDictation).toHaveBeenCalledWith(workspace,draft,'Ответ голосом','question-audio');expect(fake.transcribe).not.toHaveBeenCalled();
+ expect(document.querySelector('[role="alert"]')).toBeNull();
 });
 it('a question keeps its send fence while unsent audio awaits recovery',async()=>{
  const {dictationScope}=await import('../src/voice/journal');const workspace=fake.state.prefs.workspaceKey??fake.state.prefs.endpoint,draft='question-recovery';
  fake.records.set('pending-question',{id:'pending-question',group:'q',scope:dictationScope(workspace,draft),workspace,draft,settings:fake.state.prefs.asr,created:1,sequence:0,overlap:false,mime:'audio/webm',parts:[new Blob(['saved'])],complete:true,text:'ответ'});
- const changed=vi.fn();await act(async()=>root.render(createElement(VoiceInput,{disabled:false,draftTarget:draft,holdForRecovery:true,onActiveChange:changed})));
- expect(changed).toHaveBeenLastCalledWith(true);await act(async()=>{[...document.querySelectorAll('button')].find(b=>b.textContent==='Восстановить диктовку')!.click();});
+ const changed=vi.fn();
+ await act(async()=>{root.unmount();const n=document.createElement('div');document.body.append(n);root=createRoot(n);root.render(createElement(VoiceInput,{disabled:false,draftTarget:draft,holdForRecovery:true,onActiveChange:changed}));});
+ expect(fake.appendDictation).toHaveBeenCalledWith(workspace,draft,'ответ','pending-question');
  expect(changed).toHaveBeenLastCalledWith(false);
 });
 
@@ -184,9 +186,9 @@ it('clears a failed recognition after successful recovery without discarding sav
  const {dictationScope}=await import('../src/voice/journal');const {draftKey}=await import('../src/state/prefs');
  const workspace=fake.state.prefs.workspaceKey??fake.state.prefs.endpoint,draft=draftKey('session','/tmp');
  fake.records.set('saved',{id:'saved',group:'fixture',scope:dictationScope(workspace,draft),workspace,draft,settings:fake.state.prefs.asr,created:1,sequence:0,overlap:false,mime:'audio/webm',parts:[new Blob(['fixture'])],complete:true});
- await act(async()=>{root.unmount();const n=document.createElement('div');document.body.append(n);root=createRoot(n);root.render(createElement(VoiceInput,{disabled:false}));});
  fake.transcribe.mockRejectedValueOnce(Error('ASR HTTP 400. Сервис отклонил аудиофрагмент.'));
- await act(async()=>{[...document.querySelectorAll('button')].find(b=>b.textContent==='Восстановить диктовку')!.click();});
+ // Авторазбор при возврате не удался: звук обязан остаться, а кнопка — быть запасным путём.
+ await act(async()=>{root.unmount();const n=document.createElement('div');document.body.append(n);root=createRoot(n);root.render(createElement(VoiceInput,{disabled:false}));});
  expect(document.querySelector('[role="alert"]')?.textContent).toContain('ASR HTTP 400');expect(fake.records.size).toBe(1);
  fake.transcribe.mockResolvedValueOnce('');
  await act(async()=>{[...document.querySelectorAll('button')].find(b=>b.textContent==='Восстановить диктовку')!.click();});

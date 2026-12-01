@@ -25,6 +25,9 @@ export function VoiceInput({ disabled, onActiveChange, draftTarget, holdForRecov
     const [noVad, setNoVad] = useState(false);
     const level = useRef(0);
     const epoch = useRef(0), alive = useRef(true);
+    // Звук этой сессии разбирается сам при первом возвращении к ней — один раз на
+    // черновик, чтобы неудачная попытка не превращалась в бесконечный цикл.
+    const autoRecover = useRef<string | null>(null);
     const capture = useRef<SegmentedCapture | null>(null);
     const audio = useRef<AudioContext | null>(null);
     const queue = useRef<TranscriptionQueue | null>(null);
@@ -36,8 +39,10 @@ export function VoiceInput({ disabled, onActiveChange, draftTarget, holdForRecov
     useEffect(() => onActiveChange?.(phase !== 'idle' || (holdForRecovery && pending.length > 0)), [phase, holdForRecovery, pending.length, onActiveChange]);
     const refresh = async () => {
         const records = await dictationJournal.list(scope);
+        const saved = records.filter(s => !activeDictationSegments().has(s.id));
         if (alive.current && currentScope.current === scope)
-            setPending(records.filter(s => !activeDictationSegments().has(s.id)));
+            setPending(saved);
+        return saved;
     };
     const processor = () => {
         if (queue.current)
@@ -58,7 +63,18 @@ export function VoiceInput({ disabled, onActiveChange, draftTarget, holdForRecov
     };
     useEffect(() => {
         alive.current = true;
-        void refresh().catch(e => { if (alive.current)
+        void refresh().then(saved => {
+            // Переход в другую сессию не отменяет надиктованное здесь: звук остаётся за
+            // этим черновиком, поэтому по возвращении он распознаётся сам. Раньше
+            // приложению было нужен клик «Восстановить диктовку», а пока он не сделан —
+            // микрофон заблокирован; владелец воспринимал это как ошибку и пересказывал
+            // всё заново. Кнопка остаётся запасным путём, если сервис не ответил.
+            if (!alive.current || currentScope.current !== scope || capture.current) return;
+            if (saved.length && autoRecover.current !== scope) {
+                autoRecover.current = scope;
+                void retry();
+            }
+        }).catch(e => { if (alive.current)
             setError(String(e)); });
         return () => {
             epoch.current++;
