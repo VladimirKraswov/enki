@@ -4019,6 +4019,34 @@ class Store {
     this.mutate(() => ({}));
   }
 
+  /** Запуск уже озвучен?Stamp берётся из `time.updated` сессии: это то, что
+   * действительно различает два завершения. Отметка лежит в prefs, потому что после
+   * перезапуска приложения память пуста, а прошлый запуск никуда не делся. */
+  private notifiedTurn(id: string, kind: "completed" | "failed"): number {
+    return this.state.prefs.notifiedTurns?.[id]?.[kind] ?? -1;
+  }
+
+  private rememberNotifiedTurn(id: string, kind: "completed" | "failed", stamp: number): void {
+    if (this.notifiedTurn(id, kind) >= stamp) return;
+    const current = this.state.prefs.notifiedTurns ?? {};
+    const merged = { ...current, [id]: { ...current[id], [kind]: stamp } };
+    const keys = Object.keys(merged);
+    const turns = keys.length > 500
+      ? Object.fromEntries(keys.slice(-500).map((key) => [key, merged[key]]))
+      : merged;
+    this.mutate((s) => ({ prefs: { ...s.prefs, notifiedTurns: turns } }));
+    this.persistPrefs();
+  }
+
+  /** Новый запуск обязан звенеть заново, даже если прошлый был озвучен до перезапуска. */
+  private clearNotifiedTurn(id: string): void {
+    const entry = this.state.prefs.notifiedTurns?.[id];
+    if (!entry || (entry.completed === undefined && entry.failed === undefined)) return;
+    const turns = { ...this.state.prefs.notifiedTurns, [id]: {} };
+    this.mutate((s) => ({ prefs: { ...s.prefs, notifiedTurns: turns } }));
+    this.persistPrefs();
+  }
+
   private markActivityUnread(id: string, directory?: string): void {
     let unread = { ...this.state.prefs.unreadSessions, [id]: {
       time: Date.now(), directory: this.activityDirectories.get(id) ?? directory,
@@ -4045,7 +4073,12 @@ class Store {
     const stamped = this.activitySessions.get(id)?.time?.updated ?? 0;
     const previous = this.announcedCompletion.get(id);
     if (previous && now - previous.at < 2_000) return;
+    // Ten minutes later the runtime may deliver the very same idle again (reconnect,
+    // restart, replay). Without a turn stamp that looked like a fresh completion:
+    // a chime and a dot in a chat where nothing new had happened.
+    if (stamped > 0 && this.notifiedTurn(id, "completed") >= stamped) return;
     this.announcedCompletion.set(id, { at: now, updated: Math.max(stamped, previous?.updated ?? 0) });
+    if (stamped > 0) this.rememberNotifiedTurn(id, "completed", stamped);
     this.markActivityUnread(id, directory);
     if (!this.errorSoundAt.has(id)) this.playEventSound("complete");
   }
@@ -4055,7 +4088,10 @@ class Store {
         || (event.properties?.state !== "failed" && event.properties?.state !== "cancelled"))) return false;
     const now = Date.now(), previous = this.errorSoundAt.get(id);
     if (previous === undefined || now - previous >= 5_000) {
+      const stamped = this.activitySessions.get(id)?.time?.updated ?? 0;
+      if (stamped > 0 && this.notifiedTurn(id, "failed") >= stamped) return true;
       this.errorSoundAt.set(id, now);
+      if (stamped > 0) this.rememberNotifiedTurn(id, "failed", stamped);
       this.observeSessionStatus(id, { type: "idle" }, directory, true);
       this.playEventSound("error");
     }
@@ -4092,6 +4128,7 @@ class Store {
     if (running) {
       // A new turn resets the marker: its completion must notify again.
       this.announcedCompletion.delete(id);
+      this.clearNotifiedTurn(id);
       if (!wasRunning) this.errorSoundAt.delete(id);
       this.clearUnread(id);
     }

@@ -410,6 +410,50 @@ it("a late redelivery of the same turn does not resurrect the dot after reading"
   expect(chime).toHaveBeenCalledTimes(1);
 });
 
+it("a completion replayed after an app restart does not chime over a finished turn", async () => {
+  await store.setDirectory("/work/a");
+  await store.setDirectory("/work/b");
+  const play = vi.spyOn(store, "playEventSound");
+  const idle = () => local.emitGlobal({ type: "session.idle", properties: { sessionID: "ses_a" } } as never, "/work/a");
+  status("ses_a", "/work/a", "busy");
+  idle();
+  await vi.waitFor(() => expect(play.mock.calls.map(([event]) => event)).toEqual(["complete"]));
+  const { flushPrefs, loadPrefs } = await import("../src/state/prefs");
+  await Promise.resolve();
+  flushPrefs();
+  expect(loadPrefs().notifiedTurns?.ses_a?.completed).toBe(1);
+  store.clearUnread("ses_a");
+  // Перезапуск приложения: память о прошлых объявлениях пуста, localStorage остался.
+  store.announcedCompletion.clear();
+  store.errorSoundAt.clear();
+  idle();
+  await new Promise(resolve => setTimeout(resolve, 40));
+  expect(play.mock.calls.map(([event]) => event)).toEqual(["complete"]);
+  expect(store.isUnread("ses_a")).toBe(false);
+  // Следующий настоящий запуск обязан заявить о себе снова.
+  status("ses_a", "/work/a", "busy");
+  idle();
+  await vi.waitFor(() => expect(play.mock.calls.map(([event]) => event)).toEqual(["complete", "complete"]));
+});
+
+it("an error of an old turn stays silent after a restart too", async () => {
+  await store.setDirectory("/work/a");
+  await store.setDirectory("/work/b");
+  const play = vi.spyOn(store, "playEventSound");
+  const error = { type: "session.error", properties: { sessionID: "ses_a", error: { message: "provider error" } } };
+  status("ses_a", "/work/a", "busy");
+  local.emitGlobal(error as never, "/work/a");
+  await vi.waitFor(() => expect(play.mock.calls.map(([event]) => event)).toEqual(["error"]));
+  const { flushPrefs, loadPrefs } = await import("../src/state/prefs");
+  await Promise.resolve();
+  flushPrefs();
+  expect(loadPrefs().notifiedTurns?.ses_a?.failed).toBe(1);
+  store.errorSoundAt.clear();
+  local.emitGlobal(error as never, "/work/a");
+  await new Promise(resolve => setTimeout(resolve, 40));
+  expect(play.mock.calls.map(([event]) => event)).toEqual(["error"]);
+});
+
 it("shows that a background chat waits for an answer instead of pretending to work", async () => {
   await store.setDirectory("/work/a");
   await store.setDirectory("/work/b");

@@ -124,6 +124,11 @@ export interface Prefs {
   newChatMode?: "project" | "projectless";
   // Completion attention belongs to this server and survives app restarts.
   unreadSessions?: Record<string, { time: number; directory?: string }>;
+  /** Отметки запуска, который уже озвучен (`completed` — завершение, `failed` — ошибка).
+   * Держатся вместе с prefs, потому что «ничего нового» переживает перезапуск: тот же
+   * самый idle или ошибка старого запуска, доставленные после переподключения, не должны
+   * снова звенеть и зажигать точку. Снимаются, когда начинается новый запуск. */
+  notifiedTurns?: Record<string, { completed?: number; failed?: number }>;
 
   /** Legacy UI-owned queues: backup kept per item until its runtime cutover receipt is accepted/resolved. */
   queues?: Record<string, QueuedPrompt[]>;
