@@ -696,6 +696,17 @@ pub(crate) fn repair_shared_runtime(
     state: &SharedRuntime,
     runtime: Option<&Path>,
 ) -> Result<bool, String> {
+    repair_shared_runtime_node(state, runtime, None)
+}
+/// `node` exists for tests: normally repair discovers the interpreter itself,
+/// and a unit test must not depend on which Node happens to be installed on the
+/// build agent. Discovery only looks at fixed locations (`node`, `node.exe`), so
+/// a fixture is passed here instead of being hidden on a search path.
+pub(crate) fn repair_shared_runtime_node(
+    state: &SharedRuntime,
+    runtime: Option<&Path>,
+    node: Option<&str>,
+) -> Result<bool, String> {
     let path = runtime
         .map(Path::to_path_buf)
         .unwrap_or(root()?.join("runtime"));
@@ -705,7 +716,7 @@ pub(crate) fn repair_shared_runtime(
     // The registry records the Node it launches. Keep that record even when the
     // scripts already match, so a profile that lost it still registers tools.
     let recorded = recorded_node(&path)?;
-    let node = runtime_node(recorded.as_deref())?;
+    let node = runtime_node(node.or(recorded.as_deref()))?;
     save_node(&path, &node)?;
     if runtime_ready_at(&path) {
         return Ok(true);
@@ -1104,46 +1115,70 @@ mod tests {
         assert!(runtime_ready_at(&root));
         fs::remove_dir_all(root).unwrap();
     }
-    #[test]
-    fn the_recorded_node_survives_and_can_be_restored_by_repair() {
+    /// Интерпретатор-фикстура. Он обязан запускаться: кандидат в Node проверяется
+    /// вызовом `--version`, а не наличием файла. На Windows это `.cmd` (его
+    /// исполняет cmd.exe), на unix — скрипт с shebang. Раньше эти тесты брали
+    /// Node машины и молча пропускались там, где штатный поиск его не находил,
+    /// — то есть теряли ценность ровно там, где должна была быть проверка.
+    fn fake_node(dir: &Path) -> PathBuf {
+        fs::create_dir_all(dir).unwrap();
+        #[cfg(windows)]
+        let path = dir.join("fake-node.cmd");
+        #[cfg(windows)]
+        fs::write(&path, "@echo off\r\necho v22.0.0\r\n").unwrap();
+        #[cfg(not(windows))]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let path = dir.join("fake-node.sh");
+            fs::write(&path, "#!/bin/sh\necho v22.0.0\n").unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        #[cfg(not(windows))]
+        let path = dir.join("fake-node.sh");
+        assert!(
+            crate::browser::node_program(Some(path.to_str().unwrap())).is_ok(),
+            "фикстура Node должна проходить проверку версии: {}",
+            path.display()
+        );
+        path
+    }
+
+    fn temp_root(prefix: &str) -> PathBuf {
         let root = std::env::temp_dir().join(format!(
-            "enki-node-record-{}",
+            "enki-{}-{}",
+            prefix,
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
                 .as_nanos()
         ));
         fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    #[test]
+    fn the_recorded_node_survives_and_can_be_restored_by_repair() {
+        // Запись и чтение записи о Node — чистая работа с файлом: фикстура
+        // подходит любая, системный интерпретатор здесь не нужен вовсе.
+        let root = temp_root("node-record");
+        let node = fake_node(&root.join("bin"));
         assert!(recorded_node(&root).unwrap().is_none());
-        let Ok(node) = crate::browser::node_program(None) else {
-            // На сборочном агенте Windows Node может не найтись штатным поиском.
-            // Проверяемая здесь логика записи и починки от платформы не зависит.
-            eprintln!("пропуск: Node на этой машине не найден");
-            return;
-        };
         save_node(&root, &node).unwrap();
         assert_eq!(recorded_node(&root).unwrap().as_deref(), node.to_str());
-        // Repair keeps an existing record instead of rewriting it on every call.
+        // Починка держит найденный интерпретатор, а не переписывает его каждый раз.
         let before = fs::read_to_string(root.join("node.json")).unwrap();
         save_node(&root, &node).unwrap();
         assert_eq!(fs::read_to_string(root.join("node.json")).unwrap(), before);
+        // Явно заданный Node имеет приоритет над записанным — тот же путь, что
+        // подставляет агент при подключении инструмента.
+        assert_eq!(runtime_node(Some(&node.to_string_lossy())).unwrap(), node);
         fs::remove_dir_all(root).unwrap();
     }
+
     #[test]
     fn a_stale_recorded_node_is_replaced_even_when_the_sdk_files_are_ready() {
-        if crate::browser::node_program(None).is_err() {
-            // Починка заменяет устаревшую запись на найденный в системе Node;
-            // на агенте Windows его может не быть — логика проверяется там, где он есть.
-            eprintln!("пропуск: Node на этой машине не найден");
-            return;
-        }
-        let root = std::env::temp_dir().join(format!(
-            "enki-stale-node-{}",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
+        let root = temp_root("stale-node");
+        let node = fake_node(&root.join("bin"));
         fs::create_dir_all(root.join("node_modules/@modelcontextprotocol/sdk")).unwrap();
         fs::write(
             root.join("node_modules/@modelcontextprotocol/sdk/package.json"),
@@ -1154,12 +1189,19 @@ mod tests {
         save_node(&root, &root.join("removed-node")).unwrap();
         assert!(runtime_ready_at(&root));
 
-        assert!(repair_shared_runtime(&SharedRuntime::default(), Some(&root)).unwrap());
+        assert!(repair_shared_runtime_node(
+            &SharedRuntime::default(),
+            Some(&root),
+            Some(node.to_str().unwrap())
+        )
+        .unwrap());
+        // Не «что-то другое», а ровно тот интерпретатор, который попросили.
         let repaired = recorded_node(&root).unwrap().unwrap();
-        assert_ne!(repaired, root.join("removed-node").to_string_lossy());
+        assert_eq!(repaired, node.to_string_lossy());
         assert!(crate::browser::node_program(Some(&repaired)).is_ok());
         fs::remove_dir_all(root).unwrap();
     }
+
     #[test]
     fn a_missing_pinned_sdk_is_the_only_reason_to_run_npm() {
         let root = std::env::temp_dir().join(format!(
