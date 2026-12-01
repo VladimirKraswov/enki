@@ -11,7 +11,11 @@ with a private CA, and the image client trusts it through the certificate stored
 connection settings (`src-tauri/src/images.rs::http_client` adds it as an anchor; verification is
 not relaxed). A device without a Hub connection can still be pointed at the CT201 proxy
 `http://192.168.31.59:8080/api/images`, which only forwards this route — CT201 no longer generates
-anything itself. The Hub CT206 `enki-hub` is the only gateway and calls ComfyUI on **VM 5400 `v100-inference`** (`192.168.31.96:8188`), a Tesla V100-SXM2-32GB. Text-to-image and image editing both run **Qwen-Image 2.1 Turbo** (7.1B, Qwen3-VL-8B text encoder; BF16 unet 14.2 GB + int8 encoder 9.35 GB + 0.7 GB VAE). It is the only model installed on this GPU; the `model` field stays in the API so another model can be added without a breaking change. All `/api/images` routes require `Authorization: Bearer <token>`:
+anything itself. The credential-free Code Mode child (`src-tauri/resources/shared/image-generation-http.mjs`)
+has Node's own trust store and does not see that anchor: when the handshake to the Hub gateway is
+refused there, the request never left the machine, so the child switches to the CT201 mirror of the
+same route instead of reporting a lost connection. A generator address of somebody else is never
+moved, and a real connection drop still never replays a `POST`. The Hub CT206 `enki-hub` is the only gateway and calls ComfyUI on **VM 5400 `v100-inference`** (`192.168.31.96:8188`), a Tesla V100-SXM2-32GB. Text-to-image and image editing both run **Qwen-Image 2.1 Turbo** (7.1B, Qwen3-VL-8B text encoder; BF16 unet 14.2 GB + int8 encoder 9.35 GB + 0.7 GB VAE). It is the only model installed on this GPU; the `model` field stays in the API so another model can be added without a breaking change. All `/api/images` routes require `Authorization: Bearer <token>`:
 
 - `GET /health` → `{status: ready|degraded, model:{id,title,steps,multiple,max_side,max_pixels,max_items,modes}, engine:{name,device,vram_total_mib,vram_free_mib}, queue:{pending,running}}`;
 - `POST /jobs` → **201** job. Body: `prompt`, `width`, `height`, `seed`, `items[]` (≤8), `source_image.data_base64`, `strength` 0…1. Unknown fields are ignored;

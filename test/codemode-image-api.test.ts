@@ -80,3 +80,23 @@ it("passes the format hint through when an id was retyped badly", async () => {
   }, { sessionID: "s", directory: "/d" }, undefined as never);
   await expect(api4.status("6c9f… 1234")).rejects.toThrow(/без пробелов/);
 });
+
+it("does not hide the reason that the owner can act on", async () => {
+  // Отказ сертификата, упавший движок и пропавший интернет — разные беды.
+  const api5 = makeImageApi(async () => {
+    throw Error("Движок генерации не отвечает. Задание не создано; повторите позже.");
+  }, { sessionID: "s", directory: "/d" }, undefined as never);
+  await expect(api5.draw("баннер")).rejects.toThrow(/Причина: Движок генерации не отвечает/);
+  const tls = makeImageApi(async () => {
+    throw Object.assign(TypeError("fetch failed"), {
+      cause: Object.assign(Error("self-signed certificate"), { code: "DEPTH_ZERO_SELF_SIGNED_CERT" }),
+    });
+  }, { sessionID: "s", directory: "/d" }, undefined as never);
+  await expect(tls.draw("баннер")).rejects.toThrow(/сертификат генератора не доверен.*запрос не был отправлен/);
+  // Внутренности хоста по-прежнему приватны (тот же контракт в shared/test/codemode.test.mjs).
+  const private5 = makeImageApi(async () => {
+    throw Error("fixture private internal location /Users/secret/path");
+  }, { sessionID: "s", directory: "/d" }, undefined as never);
+  await expect(private5.draw("баннер")).rejects.toThrow(/не выполнил запрос/);
+  await expect(private5.draw("баннер")).rejects.not.toThrow(/private internal location/);
+});

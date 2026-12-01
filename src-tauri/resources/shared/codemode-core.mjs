@@ -17,6 +17,12 @@ const TIMEOUT = "Скрипт достиг лимита времени. Если
 const METHODS = ["draw", "generate", "edit", "status", "get", "cancel", "inputs"];
 const TERMINAL = new Set(["completed", "failed", "cancelled"]);
 const JOB_ID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+/** Фразы сервиса и настроек, которые можно показать: они описывают состояние сервиса
+ * и действие владельца, а не внутренности хоста. Всё остальное остаётся приватным
+ * (regression: shared/test/codemode.test.mjs «keeps host errors private»). */
+const TRANSPORT_REASON = /^(Генератор HTTP \d{3}|Соединение с генератором|Сервис вернул некорректный JSON|Слишком большой ответ генератора|Сервис отклонил размер запроса|Сервис сообщил об ошибке задания|Сервис не вернул идентификатор задания|Движок генерации не отвечает|Запрос мог быть отправлен|Некорректные настройки генератора|Конфигурация генератора недоступна|Включите генерацию изображений|Сначала сохраните настройки генератора|Используйте HTTPS либо HTTP локальной сети|Для рисования и редактирования отправьте запрос|Выберите исходник через image_inputs|Новое вложение не подходит|В текущем сообщении нет такого вложения|Последней генерации в этой сессии|Файл прошлого результата|Исходный результат изменился|Нужны короткий prompt|В наборе должно быть|Редактирование принимает один|Ожидание отменено)/;
+/** Коды Node при рукопожатии TLS: запрос не ушёл, значит дубли задания не будет. */
+const TLS_TRUST = /DEPTH_ZERO_SELF_SIGNED_CERT|SELF_SIGNED_CERT_IN_CHAIN|UNABLE_TO_VERIFY_LEAF_SIGNATURE|UNABLE_TO_GET_ISSUER_CERT|CERT_HAS_EXPIRED|ERR_TLS_CERT_ALTNAME_INVALID|self[- ]signed|unable to verify/i;
 const stop = (signal) => { if (signal?.aborted) throw new PublicError(CANCELLED); };
 export class PublicError extends Error {}
 
@@ -99,6 +105,14 @@ export function makeImageApi(run, context, signal, onProgress, onVision) {
         throw new PublicError(reason.slice(0, 300));
       if (reason.startsWith("Задание не найдено"))
         throw new PublicError("Задание не найдено. Проверьте id из generate или edit — без пробелов и сокращений.");
+      // Песочница не видит внутренних сообщений хоста — так задумано. Но отказ
+      // сертификата и фразы настроек скрыть за «проверьте связь» означало отправить
+      // модель гадать: «нарисуй баннер» выглядел как неработающая генерация, и агент
+      // уходил greppать диск вместо того, чтобы повторить заявку.
+      if (TLS_TRUST.test(`${error?.cause?.code ?? ""} ${error?.cause?.message ?? ""}`))
+        throw new PublicError(`${SERVICE_ERROR} Причина: сертификат генератора не доверен в этом процессе, запрос не был отправлен.`);
+      if (TRANSPORT_REASON.test(reason))
+        throw new PublicError(`${SERVICE_ERROR} Причина: ${reason.replace(/\s+/g, " ").trim().slice(0, 200)}`);
       throw new PublicError(SERVICE_ERROR);
     }
     stop(signal);

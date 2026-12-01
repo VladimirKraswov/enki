@@ -47,19 +47,47 @@ export const wait = (ms, signal) => new Promise((resolve, reject) => {
  *
  * Only GET is retried, and only over a transient gateway failure: a POST that got
  * lost must never be replayed blindly, because it would create a second job.
+ *
+ * One failure is not a lost request: a certificate the process does not trust
+ * breaks the handshake before the request leaves the machine. The credential-free
+ * Code Mode child has no reason to trust the Hub's own certificate authority, while
+ * the native app does, so such a failure switches this process to the plain-HTTP
+ * mirror of the same route (CT201 forwards it) instead of reporting "проверьте связь"
+ * and leaving a job uncreated. A configured address of somebody else is never moved.
  */
+export const HUB_GATEWAY_HOST = '192.168.31.223';
+export const HUB_MIRROR_ENDPOINT = 'http://192.168.31.59:8080/api/images';
+const TRUST_FAILURE = /DEPTH_ZERO_SELF_SIGNED_CERT|SELF_SIGNED_CERT_IN_CHAIN|UNABLE_TO_VERIFY_LEAF_SIGNATURE|UNABLE_TO_GET_ISSUER_CERT|CERT_HAS_EXPIRED|ERR_TLS_CERT_ALTNAME_INVALID|self[- ]signed|unable to verify/i;
+
+/** TLS errors arrive as the `cause` of a fetch TypeError; the codes are Node's. */
+export function isTrustFailure(error) {
+  const cause = error?.cause;
+  return TRUST_FAILURE.test(`${cause?.code ?? ''} ${cause?.message ?? ''} ${error?.message ?? ''}`);
+}
+
+/** The mirror forwards exactly this route; any other path is not ours to guess. */
+export function mirrorOf(endpoint) {
+  const url = new URL(endpoint);
+  return url.hostname === HUB_GATEWAY_HOST && url.pathname === new URL(HUB_MIRROR_ENDPOINT).pathname
+    ? HUB_MIRROR_ENDPOINT
+    : null;
+}
+
 export function createRequest({ fetcher = fetch, token = () => '' }) {
+  let mirror = null;
   return async (config, route, { method = 'GET', body, signal, timeout = 30000, raw = false } = {}) => {
     const ac = AbortSignal.any([signal || new AbortController().signal, AbortSignal.timeout(timeout)]);
     for (let attempt = 0; ; attempt++) {
       let response;
       try {
-        response = await fetcher(config.endpoint + route, {
+        response = await fetcher((mirror ?? config.endpoint) + route, {
           method, signal: ac, redirect: 'error',
           headers: { ...(token() ? { Authorization: 'Bearer ' + token() } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}) },
           body: body ? JSON.stringify(body) : undefined,
         });
       } catch (error) {
+        const mirrorTarget = mirrorOf(config.endpoint);
+        if (mirror === null && mirrorTarget && isTrustFailure(error)) { mirror = mirrorTarget; continue; }
         if (method !== 'GET' || attempt >= 2 || ac.aborted) throw error;
         await wait(600 * (attempt + 1), ac);
         continue;
