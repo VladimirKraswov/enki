@@ -52,6 +52,44 @@ it("deduplicates startup notices only; uncertain tool-call errors stay visible",
   expect(b.claim("other-host")).toBe(true); b.connected("a"); expect(b.claim("a")).toBe(true);
 });
 
+it("даёт автоповтору паузы и конец, а не одну попытку навсегда", () => {
+  const b = new McpRecoveryBudget(), t = 1_000_000;
+  expect(b.claim("a", t)).toBe(true);
+  expect(b.waitMs("a", t)).toBe(30_000);
+  expect(b.claim("a", t + 1_000)).toBe(false);        // без суеты в ту же секунду
+  expect(b.claim("a", t + 30_000)).toBe(true);        // вторая попытка после паузы
+  expect(b.claim("a", t + 40_000)).toBe(false);
+  expect(b.claim("a", t + 150_000)).toBe(true);       // третья — после большей
+  expect(b.waitMs("a", t + 150_000)).toBe(Infinity);  // на этом автоповтор кончен
+  expect(b.claim("a", t + 900_000)).toBe(false);
+  b.connected("a");                                   // успех обнуляет счётчик
+  expect(b.claim("a", t + 900_000)).toBe(true);
+});
+
+it("подключает инструменты заново сам, когда сервис ожил, без клика владельца", async () => {
+  vi.useFakeTimers();
+  f.running = false;
+  f.recover.mockRejectedValue(new Error("Сервис не ответил"));
+  const node = document.createElement("div"), root = createRoot(node);
+  try {
+    await act(async () => root.render(createElement(McpRecoveryNotice, { sessionId: "chat", directory: "/p" })));
+    expect(f.recover).toHaveBeenCalledOnce();
+    await act(async () => { vi.advanceTimersByTime(31_000); });
+    expect(f.recover).toHaveBeenCalledTimes(2);
+    expect(node.textContent).toContain("Пробую подключить заново сам");
+    await act(async () => { vi.advanceTimersByTime(121_000); });
+    expect(f.recover).toHaveBeenCalledTimes(3);
+    // Исчерпано: четвёртой попытки без участия владельца уже нет.
+    await act(async () => { vi.advanceTimersByTime(600_000); });
+    expect(f.recover).toHaveBeenCalledTimes(3);
+    expect(node.textContent).toContain("Проверьте сервис в настройках");
+    // А оживший сервис закрывает карточку.
+    f.recover.mockImplementation(async () => { f.servers = [{ id: "enki-images", signature: "s", state: "connected", tools: ["generate_image"] }]; });
+    await act(async () => node.querySelector("button")!.click());
+    expect(node.textContent).toBe("");
+  } finally { act(() => root.unmount()); vi.useRealTimers(); }
+});
+
 it("retains discovery recovery across a UI reload with only the scoped startup notice", async () => {
   f.running = false; f.servers = []; f.notices = [{ text: "Генератор: Не удалось подключиться к сервису MCP. Действия сервиса при подключении не запускались." }];
   f.recover.mockRejectedValue(Error("Сервис не ответил"));

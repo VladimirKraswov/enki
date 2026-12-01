@@ -34,6 +34,8 @@ export function McpRecoveryNotice({ sessionId, directory }: { sessionId: string;
   const failed = state.servers.filter(server => server.state === "error");
   const hasFailure = failed.length > 0 || (sameChat && !state.servers.length && notices.some(n => isMcpStartupNotice(n.text)));
   const [busy, setBusy] = useState(false), [error, setError] = useState("");
+  // Разбуждение эффекта, когда наступила очередь следующей автопопытки.
+  const [tick, setTick] = useState(0);
   const live = useRef(true), inFlight = useRef<string | null>(null), currentKey = useRef(key);
   currentKey.current = key;
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
@@ -47,14 +49,26 @@ export function McpRecoveryNotice({ sessionId, directory }: { sessionId: string;
   }, [sessionId, directory, key]);
   useEffect(() => {
     if (state.servers.length && state.servers.every(server => server.state === "connected")) { budget.connected(key); if (error) setError(""); }
-    if (state.connected && canRecover && hasFailure && !state.running && !state.sending && !busy && inFlight.current !== key && budget.claim(key)) void run();
-  }, [state.connected, state.running, state.sending, state.servers, canRecover, key, busy, hasFailure, run, error]);
+    if (state.connected && canRecover && hasFailure && !state.running && !state.sending && !busy && inFlight.current !== key) {
+      // Раньше здесь было ровно одно право на попытку: если сервис не ответил из-за
+      // мигнувшей сети, карточка оставалась до конца сессии, хотя сервис уже ожил.
+      const wait = budget.waitMs(key);
+      if (wait === 0) { if (budget.claim(key)) void run(); }
+      else if (Number.isFinite(wait)) {
+        const timer = setTimeout(() => setTick(value => value + 1), wait);
+        return () => clearTimeout(timer);
+      }
+    }
+  }, [state.connected, state.running, state.sending, state.servers, canRecover, key, busy, hasFailure, run, error, tick]);
   if (!state.connected || (!hasFailure && !busy && !error)) return null;
+  const retryHint = Number.isFinite(budget.waitMs(key))
+    ? "Пробую подключить заново сам, как только сервис ответит."
+    : "Проверьте сервис в настройках или повторите подключение.";
   const message = busy ? "Переподключаю инструменты…"
     : state.running || state.sending ? budget.hasAttempted(key)
       ? "Не все инструменты подключились. Можно повторить подключение после текущего ответа."
       : "Не все инструменты подключились. Повторим подключение после текущего ответа."
-      : error || "Не удалось подключить инструменты. Проверьте сервис в настройках или повторите подключение.";
+      : (error ? error + " " : "Не удалось подключить инструменты. ") + retryHint;
   const label = failed.length ? failed.map(s => SERVICE_NAMES[s.id] ?? s.id).join(", ") : "Подключение инструментов";
   return <div className="mcp-recovery-notice workspace-progress" role="status">
     <span><strong>{label}: </strong>{message} Генерация и другие действия не повторяются.</span>
