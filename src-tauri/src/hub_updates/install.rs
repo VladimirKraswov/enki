@@ -79,6 +79,8 @@ impl Plan {
         let target = std::env::var_os("APPIMAGE")
             .map(PathBuf::from)
             .unwrap_or(exe);
+        #[cfg(target_os = "macos")]
+        target_writeness(&target, &probe_writable)?;
         Ok(Self {
             artifact: artifact.into(),
             target,
@@ -257,6 +259,15 @@ pub fn rollback_plan() -> Result<Plan, String> {
     let source = PathBuf::from(record["path"].as_str().ok_or("Invalid backup record")?);
     let hash = record["hash"].as_str().ok_or("Invalid backup hash")?;
     let version = record["version"].as_str().ok_or("Invalid backup version")?;
+    // Цель проверяется до долгого копирования: с read-only тома откат всё
+    // равно не установится, а копия уже займёт гигабайты.
+    let target = std::env::current_exe()
+        .map_err(|e| e.to_string())?
+        .ancestors()
+        .find(|p| p.extension().is_some_and(|x| x == "app"))
+        .ok_or("Enki application bundle not found")?
+        .to_path_buf();
+    target_writeness(&target, &probe_writable)?;
     let dir = root()?.join(format!("build-{hash}"));
     if fs::symlink_metadata(&dir).is_ok() {
         return Err("Каталог отката уже существует; повторите после очистки подготовки".into());
@@ -276,12 +287,6 @@ pub fn rollback_plan() -> Result<Plan, String> {
         let _ = fs::remove_dir_all(&dir);
         return Err("Резервную копию не удалось проверить при подготовке отката".into());
     }
-    let current = std::env::current_exe().map_err(|e| e.to_string())?;
-    let target = current
-        .ancestors()
-        .find(|p| p.extension().is_some_and(|x| x == "app"))
-        .ok_or("Enki application bundle not found")?
-        .to_path_buf();
     Ok(Plan {
         artifact,
         target,
@@ -501,6 +506,38 @@ impl BundleOps for SystemBundle {
     }
 }
 /// Bytes available on the volume that holds `path`.
+/// Приложение иногда запускают прямо со смонтированного образа диска: тогда
+/// цель установки — read-only том, установщик умирает с кодом 1, а владелец
+/// видит «Установщик завершился с кодом Some(1)». Права каталога о томе ничего
+/// не говорят, поэтому проверяется фактическая запись пробником.
+#[cfg(any(target_os = "macos", test))]
+fn target_writeness(
+    target: &Path,
+    probe: &dyn Fn(&Path) -> std::io::Result<()>,
+) -> Result<(), String> {
+    let Some(dir) = target.parent() else {
+        return Ok(());
+    };
+    match probe(dir) {
+        Ok(()) => Ok(()),
+        Err(e) => Err(format!(
+            "Обновление не может заменить {}: том недоступен для записи ({}). Если Enki запущен с образа диска (например из /Volumes/...), перенесите Enki.app в /Applications и запускайте его оттуда.",
+            target.display(),
+            e
+        )),
+    }
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn probe_writable(dir: &Path) -> std::io::Result<()> {
+    use std::io::Write;
+    let probe = dir.join(format!(".enki-update-probe-{}", std::process::id()));
+    let mut file = fs::File::create(&probe)?;
+    file.write_all(b"")?;
+    drop(file);
+    fs::remove_file(&probe)
+}
+
 #[cfg(any(target_os = "macos", test))]
 fn free_bytes(path: &Path) -> Option<u64> {
     #[cfg(unix)]
@@ -811,6 +848,35 @@ fn reopen(target: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn an_unwritable_install_target_names_the_volume_instead_of_some_1() {
+        // Так выглядит запуск с образа диска: цель есть, записи на неё нет.
+        let target = PathBuf::from("/Volumes/Enki/Enki.app");
+        let refusal = target_writeness(&target, &|_| {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "Read-only file system",
+            ))
+        })
+        .err()
+        .unwrap_or_default();
+        assert!(refusal.contains("/Volumes/Enki/Enki.app"), "{refusal}");
+        assert!(refusal.contains("Read-only file system"), "{refusal}");
+        assert!(refusal.contains("/Applications"), "{refusal}");
+        assert!(!refusal.contains("Some(1)"), "{refusal}");
+        assert!(target_writeness(&target, &|_| Ok(())).is_ok());
+    }
+
+    #[test]
+    fn the_probe_leaves_nothing_behind_and_fails_on_a_missing_directory() {
+        let root = std::env::temp_dir().join(format!("enki-target-probe-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        assert!(probe_writable(&root).is_ok());
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
+        assert!(probe_writable(&root.join("missing")).is_err());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
     #[test]
     fn a_failing_tool_reports_its_own_reason_not_only_a_code() {
         let mut cmd = Command::new("/bin/sh");
