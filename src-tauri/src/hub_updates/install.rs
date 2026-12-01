@@ -602,9 +602,15 @@ fn dir_size(path: &Path) -> u64 {
 fn copy_tree(from: &Path, to: &Path) -> Result<(), String> {
     let meta = fs::symlink_metadata(from).map_err(|e| format!("{}: {e}", from.display()))?;
     if meta.file_type().is_symlink() {
-        let target = fs::read_link(from).map_err(|e| format!("{}: {e}", from.display()))?;
+        // Ссылку сохраняем ссылкой только там, где это умеет ОС без особых прав.
+        // На Windows резервный путь — копия содержимого, и читать саму ссылку
+        // незачем (иначе компилятор rightly ругается на неиспользуемую переменную).
         #[cfg(unix)]
-        std::os::unix::fs::symlink(&target, to).map_err(|e| format!("{}: {e}", to.display()))?;
+        {
+            let target = fs::read_link(from).map_err(|e| format!("{}: {e}", from.display()))?;
+            std::os::unix::fs::symlink(&target, to)
+                .map_err(|e| format!("{}: {e}", to.display()))?;
+        }
         #[cfg(not(unix))]
         fs::copy(from, to).map_err(|e| format!("{}: {e}", to.display()))?;
         return Ok(());
