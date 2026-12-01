@@ -395,60 +395,33 @@ loaded=false, status=loading/error, maintenance!=serving или чужом model
 Ни inspect, ни watchdog не запускают inference и не повторяют промпт.
 См. [инструкцию Strata](../services/strata/README.md).
 
-## RTX5090: Ornith 122B на PolyStrata — 2026-11-14
+## RTX5090: одна локальная модель — Qwen (с 2026-12-01)
 
-Ornith переведён с llama.cpp на `strata-poly` с теми же проверенными UD-Q4_K_XL
-шардами, контекстом 131072 и встроенным MTP. Публичные provider/model ID и
-порт gateway 1921 не изменились, поэтому отдельного релиза Desktop не требуется.
-PolyStrata слушает только loopback 1923; Hub по-прежнему координирует общий GPU
-и целые ходы. На этой VM холодный prefill 65K ускорился примерно с 207 до
-2199,6 tok/s, decode после длинного prompt — до 34,3 tok/s; повторный prompt
-переиспользовал 65052 токена. Tool JSON и ответ Enki проверены. Qwen и llama.cpp
-не стартуют автоматически вместе с Ornith: Qwen запускается явным выбором,
-llama.cpp оставлен выключенным fallback. Подробности и точный pinned commit:
-[services/ornith](../services/ornith/README.md).
+Ornith 1.5-122B выведен из эксплуатации по решению владельца: из локального
+осталась `qwen38-flash-next`, остальное — облачные модели. Линия была короткой и
+закрыта осознанно: 14 ноября Ornith прошёл llama.cpp → PolyStrata → Infernix
+NVFP4 (артефакт 75,3 ГБ, контекст 262 144, decode 45,5 tok/s при 65K, тёплый
+цикл переключения 50–58 с). Замеры, pinned-коммитыengine и описание сервиса —
+в Git: `38d6ed6`, `891d19f`, `63a701a` (`services/infernix`, `services/ornith`
+удалены вместе с сервисом).
 
-## RTX5090: Ornith NVFP4 на Infernix — 2026-11-14
+Что осталось на VM 5200 (`192.168.31.71`):
 
-С 14 ноября Ornith работает на Infernix `8200dfa` с NVFP4-артефактом
-`wallawalla47/Ornith-1.5-122B-NVFP4-Infernix` (75.3 GB, SHA-256 проверен),
-CUDA13.4, `--max-context 262144 --max-concurrency 1 --kv-dtype int8
---spec mtp --draft-tokens 3 --host-context-mib 4096`. Публичный model ID
-остаётся `ornith15-122b`; Pi `contextWindow` обновлён до262144.
+| Сервис | Адрес | Роль |
+| --- | --- | --- |
+| `strata-api.service` | 127.0.0.1:1920 | Strata Qwen Flash Next NVFP4 |
+| `model-gateway.service` | 192.168.31.71:1921 | единый аутентифицированный вход для клиентов |
+| `nginx` | 1919 | прежний URL inference для старых клиентов |
 
-VM 5200 закреплена за host NUMA node 0: 236 GiB выделено (231 GiB видно гостю),
-все 40 аппаратных потоков. Остальные VM и хост — node 1; V100 остановлена и память
-не резервирует. Оба inference-сервиса имеют доступ ко всем CPU/node0, но работают
-по очереди: Infernix — 24 CPU expert workers, Qwen — автоматические 32 из40.
+`/srv/models` занимает только `qwen38-flash-next-strata` (121 ГБ). Юнитов
+`ornith-*` / `infernix` в VM нет, а каталог Hub отдаёт `local-qwen`, `deepseek`
+и `kimi-coding` — вторая локальная модель не предлагается ни агенту, ни клиенту.
+Контракт gateway (раздел выше) не менялся: он по-прежнему сверяет сохранённый
+выбор с `ActiveState` и health сервисов, а не только с `active.json`, и ждёт
+прогрева вместо ложного `ready`.
 
-Decode Infernix —45.5 tok/s при65K и39.1 при220K; холодный prefill3942/3447 tok/s,
-220K prompt —67.4 с. Без thinking максимальная измеренная скорость: Qwen110.6
-на коротком и115.3 при~52K, Ornith63.6 на прогретом коротком и52.1 при~52K;
-медианы короткой серии101.1 и54.9. Методика:
-[SPEED-2026-11-14](../services/model-eval/SPEED-2026-11-14.md). Тёплый цикл: Ornith→Qwen50 с, Qwen→Ornith58 с; первый
-Qwen после ребута холодный (112 с). Это достигнуто выделенным node0, CPU-team24
-и MTP3; baseline auto6 был30.9 tok/s. PolyStrata/llama.cpp/Q4 GGUF удалены;
-на VM остались только Qwen/Strata и Ornith/Infernix. Подробности:
-[services/infernix](../services/infernix/README.md).
-
-## RTX5090: восстановление после power-loss — 2026-11-15
-
-После потери питания VM5200 запускается штатно: `onboot=1`,
-`startup order=21, up=180, down=180`, хост-служба `pve-guests` включена.
-Внутри VM `ornith-infernix` включена, а `strata-api` намеренно оставлена
-`disabled`: две модели не должны одновременно занимать RTX 5090.
-
-Gateway стартует после `ornith-infernix` (`After=`) и при старте сверяет
-сохранённый выбор с фактическим состоянием сервисов, а не только с
-`active.json`. Проверяются `ActiveState` (`active`, `activating`, `reloading`)
-и health выбранной модели; таймаут health означает «не готово», а не падение
-gateway. Если сохранён Qwen, а Qwen-сервис не запущен, gateway поднимает его в
-фоне (при необходимости останавливая Infernix); если сохранён Ornith и он
-греется, статус остаётся `warming` и не выдаёт ложный `ready`. Остановленный
-сервис даёт `failed`, а не `server_not_ready` после отправки запроса.
-
-Проверка 2026-11-15: два контролируемых reboot VM5200, после второго gateway
-`NRestarts=0`; Qwen автоматически загрузилась и ответила через gateway. Полный
-цикл Qwen→Ornith→Qwen завершился `ready`, обе модели ответили; при ручном
-рестарте gateway не запускает вторую модель. Отдельный Desktop-релиз для этого
-серверного изменения не требуется, публичные URL и model ID не менялись.
+Автозапуск после потери питания остался: VM 5200 `onboot=1`,
+`startup order=21, up=180, down=180` — проверялось двумя контролируемыми
+перезагрузками 2026-11-15, после второй Qwen поднялась сама и ответила через
+gateway. Полный цикл переключения между двумя моделями больше не проверяется:
+второй модели нет.

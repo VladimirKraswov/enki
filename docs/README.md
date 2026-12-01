@@ -33,7 +33,7 @@
 ## Сервисы и встроенные ресурсы
 
 Операторские инструкции: [Hub](../services/hub/README.md),
-[ASR](../services/asr/README.md), [изображения](../services/images/README.md),
+[ASR](../services/asr/README.md), [генерация изображений](IMAGE-GENERATION.md),
 [Strata](../services/strata/README.md), [V100](../services/v100/README.md).
 Публикация клиента сама по себе не развёртывает серверные службы.
 

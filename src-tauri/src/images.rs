@@ -11,11 +11,17 @@ pub struct Settings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_model: Option<String>,
 }
+/// Authenticated image route of the Hub. It used to default to an nginx proxy on
+/// CT201, the host of the retired CPU generator; that proxy now only forwards this
+/// same route, so a new installation goes straight to the gateway.
+pub const HUB_ENDPOINT: &str = "https://192.168.31.223:8443/api/images";
+/// The previous default, kept only to recognise settings nobody ever edited.
+pub const LEGACY_PROXY_ENDPOINT: &str = "http://192.168.31.59:8080/api/images";
 impl Default for Settings {
     fn default() -> Self {
         Self {
             enabled: false,
-            endpoint: "http://192.168.31.59:8080/api/images".into(),
+            endpoint: HUB_ENDPOINT.into(),
             default_model: None,
         }
     }
@@ -186,6 +192,54 @@ struct LegacySettings {
     model: Option<String>,
 }
 pub(crate) fn migrate_hub_settings_at(root: &std::path::Path) -> Result<(), String> {
+    migrate_hub_v1_at(root)?;
+    migrate_default_endpoint_at(root)
+}
+/// Addresses nobody ever chose still point at the CT201 proxy. Only that exact
+/// untouched default is moved, a chosen endpoint is never touched. A settings file
+/// this step cannot read is not this step's problem (the strict reader reports it),
+/// so it only records that the step has passed.
+fn migrate_default_endpoint_at(root: &std::path::Path) -> Result<(), String> {
+    let marker = root.join("image-endpoint-hub-v2.json");
+    let config = root.join("image-generation.json");
+    let backup = root.join("image-generation.before-endpoint-v2.json");
+    for p in [&marker, &config, &backup] {
+        if p.is_symlink() {
+            return Err("Миграция генератора не поддерживает ссылки".into());
+        }
+    }
+    if marker.exists() {
+        return Ok(());
+    }
+    let done = |root: &std::path::Path| -> Result<(), String> {
+        fs::write(root.join("image-endpoint-hub-v2.json"), "{}")
+            .map_err(|_| "Не удалось записать отметку миграции генератора".to_string())
+    };
+    if !config.exists() {
+        return done(root);
+    }
+    if fs::metadata(&config)
+        .map_err(|_| "Настройки недоступны")?
+        .len()
+        > 16384
+    {
+        return Err("Слишком большие настройки генератора".into());
+    }
+    let raw = fs::read_to_string(&config).map_err(|_| "Настройки недоступны")?;
+    let Ok(mut settings) = serde_json::from_str::<Settings>(&raw) else {
+        return done(root);
+    };
+    if settings.endpoint == LEGACY_PROXY_ENDPOINT {
+        settings.endpoint = HUB_ENDPOINT.to_string();
+        let new = serde_json::to_string_pretty(&settings).map_err(|_| "Некорректные настройки")?;
+        if new.trim() != raw.trim() {
+            fs::write(&backup, raw).map_err(|_| "Не удалось сохранить копию настроек")?;
+            fs::write(&config, new).map_err(|_| "Не удалось сохранить настройки генератора")?;
+        }
+    }
+    done(root)
+}
+fn migrate_hub_v1_at(root: &std::path::Path) -> Result<(), String> {
     let marker = root.join("image-hub-v1.json");
     let config = root.join("image-generation.json");
     let backup = root.join("image-generation.before-hub-v1.json");
@@ -314,6 +368,74 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
     #[test]
+    fn an_untouched_default_endpoint_moves_to_the_hub() {
+        let root = std::env::temp_dir().join(format!(
+            "enki-image-default-endpoint-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&root).unwrap();
+        // An installation that finished the Hub migration but never edited the address.
+        let before = Settings {
+            enabled: true,
+            endpoint: LEGACY_PROXY_ENDPOINT.to_string(),
+            default_model: None,
+        };
+        let raw = serde_json::to_string_pretty(&before).unwrap();
+        fs::write(root.join("image-generation.json"), &raw).unwrap();
+        fs::write(root.join("image-hub-v1.json"), "{}").unwrap();
+        migrate_hub_settings_at(&root).unwrap();
+        let after: Settings =
+            serde_json::from_str(&fs::read_to_string(root.join("image-generation.json")).unwrap())
+                .unwrap();
+        assert_eq!(after.endpoint, HUB_ENDPOINT);
+        assert!(after.enabled);
+        assert_eq!(
+            fs::read_to_string(root.join("image-generation.before-endpoint-v2.json")).unwrap(),
+            raw
+        );
+        // Restart-safe: the second run changes nothing.
+        let migrated = fs::read_to_string(root.join("image-generation.json")).unwrap();
+        fs::remove_file(root.join("image-endpoint-hub-v2.json")).unwrap();
+        migrate_hub_settings_at(&root).unwrap();
+        assert_eq!(
+            fs::read_to_string(root.join("image-generation.json")).unwrap(),
+            migrated
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn a_chosen_endpoint_survives_the_default_move() {
+        let root = std::env::temp_dir().join(format!(
+            "enki-image-chosen-endpoint-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&root).unwrap();
+        let chosen = Settings {
+            enabled: true,
+            endpoint: "http://192.168.31.59:8080/api/images/".to_string(),
+            default_model: None,
+        };
+        let raw = serde_json::to_string_pretty(&chosen).unwrap();
+        fs::write(root.join("image-generation.json"), &raw).unwrap();
+        fs::write(root.join("image-hub-v1.json"), "{}").unwrap();
+        migrate_hub_settings_at(&root).unwrap();
+        // Not byte-identical to the old default (a trailing slash) — must stay as chosen.
+        assert_eq!(
+            fs::read_to_string(root.join("image-generation.json")).unwrap(),
+            raw
+        );
+        assert!(!root
+            .join("image-generation.before-endpoint-v2.json")
+            .exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
     fn hub_migration_leaves_an_already_current_file_alone() {
         let root = std::env::temp_dir().join(format!(
             "enki-hub-current-{}",
@@ -428,11 +550,7 @@ pub async fn image_asset(window: tauri::WebviewWindow, file_url: String) -> Resu
         return local;
     }
     let route = format!("/jobs/{id}/images/{name}");
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(30))
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(|_| "Не удалось подключиться к генератору")?;
+    let client = http_client(30).map_err(|_| "Не удалось подключиться к генератору")?;
     let mut response = client
         .get(format!(
             "{}{}",
@@ -474,6 +592,22 @@ pub async fn image_asset(window: tauri::WebviewWindow, file_url: String) -> Resu
 fn valid_job_id(value: &str) -> bool {
     value.len() == 36 && value.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
 }
+/// Both routes live on the Hub, which answers HTTPS with a private CA. hub.rs adds
+/// that root to its own client; the image client needs the same anchor, otherwise a
+/// new installation whose default is the Hub fails TLS before the first request.
+fn http_client(timeout: u64) -> Result<reqwest::Client, String> {
+    let mut builder = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(timeout))
+        .redirect(reqwest::redirect::Policy::none());
+    if let Some(pem) = crate::hub::root_certificate() {
+        if let Ok(cert) = reqwest::Certificate::from_pem(pem.as_bytes()) {
+            builder = builder.add_root_certificate(cert);
+        }
+    }
+    builder
+        .build()
+        .map_err(|_| "Не удалось создать соединение".to_string())
+}
 async fn image_api(method: &str, route: &str, timeout: u64) -> Result<reqwest::Response, String> {
     let settings = read()?;
     if !settings.enabled {
@@ -485,11 +619,7 @@ async fn image_api(method: &str, route: &str, timeout: u64) -> Result<reqwest::R
     if key.is_empty() {
         return Err("Ключ генератора не задан в настройках Enki".into());
     }
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(timeout))
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(|_| "Не удалось создать соединение")?;
+    let client = http_client(timeout)?;
     let url = format!("{}{}", settings.endpoint.trim_end_matches('/'), route);
     let request = if method == "DELETE" {
         client.delete(url)

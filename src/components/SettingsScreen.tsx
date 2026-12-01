@@ -33,7 +33,7 @@ export const SETTINGS_SECTIONS = [
   { id: "sounds", title: "Звуки", group: "Приложение", icon: "mic", description: "Звуки уведомлений: завершение, ответ, ошибка, таймер", keywords: "звук уведомление сигнал загрузка свой файл" },
   { id: "typing", title: "Ввод текста", group: "Приложение", icon: "file", description: "Автоправки, заглавные буквы и проверка орфографии при наборе", keywords: "автокоррекция autocorrect заглавные spellcheck подсказки root английские слова" },
   { id: "usage", title: "Использование", group: "Приложение", icon: "monitor", description: "Расход токенов по моделям и дням", keywords: "метрики статистика токены модель кэш расход" },
-  { id: "images", title: "Изображения", group: "Общие возможности", icon: "file", description: "Генерация изображений и наборов иконок", keywords: "CPU OpenVINO API картинки рисование текстуры icons" },
+  { id: "images", title: "Изображения", group: "Общие возможности", icon: "file", description: "Генерация изображений и наборов иконок", keywords: "сервер API картинки рисование генерация правка текстуры icons" },
   { id: "voice", title: "Диктовка", group: "Приложение", icon: "mic", description: "Распознавание речи, модель и язык", keywords: "голос микрофон ASR GigaAM ключ API" },
   { id: "hub", title: "Облачная библиотека", group: "Общие возможности", icon: "file", description: "Общие пакеты, история и метрики устройств", keywords: "облако hub синхронизация история устройства" },
   { id: "capabilities", title: "Навыки и инструменты", group: "Общие возможности", icon: "file", description: "Общий каталог навыков и MCP для агента Enki", keywords: "skills tools MCP источники инструменты общие Pi" },

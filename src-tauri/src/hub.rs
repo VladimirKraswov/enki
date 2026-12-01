@@ -253,6 +253,16 @@ fn validate(c: &Config) -> Result<(), String> {
     }
     Ok(())
 }
+/// PEM root of the configured Hub, or None when Hub is not configured. Another
+/// HTTPS client that talks to the same endpoint (image generation) adds it as a
+/// trust anchor instead of asking the owner to install the certificate in the OS
+/// keychain; verification stays on, only the anchor is added.
+pub(crate) fn root_certificate() -> Option<String> {
+    load()
+        .ok()
+        .filter(|c| !c.certificate.is_empty())
+        .map(|c| c.certificate)
+}
 fn client(c: &Config) -> Result<reqwest::blocking::Client, String> {
     let mut b = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(20))
