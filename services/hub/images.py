@@ -90,6 +90,21 @@ def _binary_request(path: str, timeout: float = 120) -> bytes:
         return response.read()
 
 
+def preview_jpeg(frame: bytes) -> bytes | None:
+    """Extract a preview picture from a ComfyUI binary WebSocket frame.
+
+    The frame is a small header (type byte, node id) followed by JPEG, and the
+    header layout has changed between ComfyUI releases. The picture is therefore
+    located by its markers rather than by an offset: a frame that does not hold a
+    complete JPEG returns nothing instead of a broken image in the interface.
+    """
+    start = frame.find(b"\xff\xd8")
+    end = frame.rfind(b"\xff\xd9")
+    if start < 0 or end <= start or end - start > 512 * 1024:
+        return None
+    return frame[start:end + 2]
+
+
 def _upload_png(filename: str, payload: bytes) -> str:
     boundary = "----hub" + uuid.uuid4().hex
     body = b"".join([
@@ -121,12 +136,13 @@ def free_engine_memory() -> None:
 
 
 class ProgressSocket:
-    """Minimal ComfyUI WebSocket reader: step counters for one prompt id."""
+    """Minimal ComfyUI WebSocket reader: step counters and preview frames for one prompt id."""
 
-    def __init__(self, prompt_id: str, client_id: str, on_progress):
+    def __init__(self, prompt_id: str, client_id: str, on_progress, on_preview=None):
         self.prompt_id = prompt_id
         self.client_id = client_id
         self.on_progress = on_progress
+        self.on_preview = on_preview
         self.stop = threading.Event()
         self.thread = threading.Thread(target=self._run, daemon=True)
 
@@ -170,6 +186,16 @@ class ProgressSocket:
                 data = self._read(connection, length) if length else b""
                 if opcode == 0x8:
                     return
+                if opcode == 0x2:
+                    # Preview frames arrive as binary: JPEG behind a ComfyUI header.
+                    # They are a courtesy to the interface, never a reason to lose
+                    # the step counters, so a failing handler is swallowed here.
+                    if header[0] & 0x80 and self.on_preview is not None:
+                        try:
+                            self.on_preview(data)
+                        except Exception:  # noqa: BLE001 - previews must not break the socket reader
+                            pass
+                    continue
                 if opcode not in (0x1, 0x0):
                     continue
                 payload += data
@@ -523,6 +549,9 @@ class Images:
         self.db = self.root / "images.sqlite"
         self.token_file = Path(os.environ.get("ENKI_HUB_IMAGES_TOKEN_FILE", "/etc/enki-hub/images.token"))
         self.lock = threading.RLock()
+        # Latest intermediate frame per job, in memory only: it is a few tens of
+        # kilobytes of JPEG that mean nothing once the finished PNG exists.
+        self._previews: "dict[str, bytes]" = {}
         self.pending: "queue.Queue[str]" = queue.Queue()
         self.current: str | None = None
         self.current_prompt: str | None = None
@@ -610,6 +639,23 @@ class Images:
             raise ImagesError(404, "job_not_found", "Задача не найдена")
         return row
 
+    def _remember_preview(self, job_id: str, frame: bytes) -> None:
+        """Keep the newest intermediate frame while the job is still alive."""
+        image = preview_jpeg(frame)
+        if not image:
+            return
+        with self.lock:
+            if self._state(job_id) not in ("queued", "running"):
+                return
+            self._previews[job_id] = image
+
+    def preview(self, job_id: str) -> bytes:
+        with self.lock:
+            image = self._previews.get(job_id)
+        if not image:
+            raise ImagesError(404, "preview_missing", "Промежуточного кадра ещё нет")
+        return image
+
     def _view(self, row: sqlite3.Row) -> dict:
         images = json.loads(row["images"] or "[]")
         view = {
@@ -624,6 +670,11 @@ class Images:
             "width": row["width"], "height": row["height"], "seed": row["seed"],
             "images": [{**image, "url": f"/api/images/jobs/{row['id']}/images/{image['name']}"} for image in images],
         }
+        # Clients poll a preview only after the service says one exists, so the
+        # interface does not spend a request per second on jobs that never send one.
+        with self.lock:
+            if row["id"] in self._previews:
+                view["progress"]["preview"] = True
         if row["state"] == "failed":
             view["error"] = {"code": row["error_code"], "message": row["error_message"]}
         return view
@@ -782,6 +833,9 @@ class Images:
         assignments = ", ".join(f"{key}=?" for key in fields)
         with self._connection() as connection:
             connection.execute(f"UPDATE jobs SET {assignments} WHERE id=?", (*fields.values(), job_id))
+        if fields.get("state") in ("completed", "failed", "cancelled"):
+            with self.lock:
+                self._previews.pop(job_id, None)
 
     def _fail(self, job_id: str, code: str, message: str):
         # A cancelled job stays cancelled: an engine error after interrupt must not rewrite it.
@@ -889,7 +943,8 @@ class Images:
         """Follow the engine until this prompt has a history entry, reporting real
         step counters on the way. Returns the entry; the PNG comes from it directly."""
         reader = ProgressSocket(prompt_id, client_id,
-                                lambda step, total: self._on_step(job_id, step, total)).start()
+                                lambda step, total: self._on_step(job_id, step, total),
+                                lambda frame: self._remember_preview(job_id, frame)).start()
         deadline = time.time() + 1800
         try:
             while time.time() < deadline:
@@ -943,6 +998,8 @@ class Images:
                 return handler.respond(200, path.read_bytes(), "image/png")
             if len(parts) == 3 and parts[0] == "jobs" and parts[2] == "metadata" and method == "GET":
                 return handler.respond(200, self.metadata(parts[1]))
+            if len(parts) == 3 and parts[0] == "jobs" and parts[2] == "preview" and method == "GET":
+                return handler.respond(200, self.preview(parts[1]), "image/jpeg")
             raise ImagesError(404, "not_found", "Маршрут не найден")
         except ImagesError as error:
             handler.close_connection = True

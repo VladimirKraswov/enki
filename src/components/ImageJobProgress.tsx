@@ -8,10 +8,13 @@ import { useAppSelector } from "../state/store";
 
 interface JobView {
   id: string; state: string; mode?: string; width?: number; height?: number;
-  progress?: { phase?: string; step?: number; steps?: number; percent?: number; eta_seconds?: number };
+  progress?: { phase?: string; step?: number; steps?: number; percent?: number; eta_seconds?: number; preview?: boolean };
   error?: { code?: string; message?: string };
 }
 const POLL_MS = 1500;
+// Intermediate frames change once every couple of steps, so a second poll per frame
+// would only move the same picture again.
+const PREVIEW_POLL_MS = 1200;
 function failureMessage(error: unknown) { return error instanceof Error ? error.message : String(error); }
 
 export default function ImageJobProgress({ jobId, directory, hasImages, knownState, liveJob }: {
@@ -21,7 +24,9 @@ export default function ImageJobProgress({ jobId, directory, hasImages, knownSta
   const [result, setResult] = useState<ImageResult | null>(null), [resultError, setResultError] = useState("");
   const [fetching, setFetching] = useState(false), [cancelling, setCancelling] = useState(false);
   const [refresh, setRefresh] = useState(0), [retryResult, setRetryResult] = useState(0);
+  const [preview, setPreview] = useState("");
   const pollGeneration = useRef(0);
+  const previewGeneration = useRef(0);
   const receivingProgress = liveJob?.live === true;
   const knownTerminal = !!knownState && !jobActive(knownState);
   const nativeTerminal = !!job && !jobActive(job.state);
@@ -44,6 +49,27 @@ export default function ImageJobProgress({ jobId, directory, hasImages, knownSta
 
   const currentJob = receivingProgress && (!job || jobActive(job.state)) ? liveJob : job;
   const state = knownTerminal && (!currentJob || jobActive(currentJob.state)) ? knownState! : currentJob?.state ?? knownState ?? "queued";
+  // While sampling the engine sends coarse pictures of the canvas. The card asks for
+  // them only after the service says one exists, so a device whose engine stays
+  // silent spends no requests on previews at all.
+  const wantsPreview = jobActive(state) && currentJob?.progress?.preview === true;
+  useEffect(() => {
+    const generation = ++previewGeneration.current;
+    setPreview("");
+    if (!wantsPreview) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const current = () => previewGeneration.current === generation;
+    const read = async () => {
+      try {
+        const value = await capabilityNative<string>("image_job_preview", { jobId });
+        if (current() && typeof value === "string" && value) setPreview(value);
+      } catch { /* a frame that has not arrived yet is not a failure worth showing */ }
+      if (current()) timer = setTimeout(() => void read(), PREVIEW_POLL_MS);
+    };
+    void read();
+    return () => { ++previewGeneration.current; clearTimeout(timer); };
+  }, [jobId, wantsPreview]);
+
   useEffect(() => {
     if (state !== "completed" || hasImages || result || !directory) return;
     let current = true;
@@ -79,8 +105,11 @@ export default function ImageJobProgress({ jobId, directory, hasImages, knownSta
   const label = pollError && active ? "Не удалось проверить задание" : active ? jobPhaseLabel(currentJob?.progress)
     : failed ? "Генерация не удалась" : state === "cancelled" ? "Генерация отменена" : "Генерация завершена";
   return <div className={`image-job-card${failed ? " failed" : ""}`} aria-live="polite">
-    {running && <div className="image-skeleton" style={{ aspectRatio: imageRatio(currentJob?.width, currentJob?.height) }} aria-hidden>
-      <span className="image-skeleton-shimmer" />
+    {running && <div className="image-skeleton" style={{ aspectRatio: imageRatio(currentJob?.width, currentJob?.height) }} aria-hidden={!preview}>
+      {preview
+        ? <img className="image-preview" src={preview} alt="Промежуточный кадр генерации" />
+        : <span className="image-skeleton-shimmer" />}
+      {preview && <span className="image-preview-note">черновик</span>}
     </div>}
     <p className="image-job-head">
       {running ? <span className="tool-spinner" aria-hidden /> : <span className={`image-job-dot ${state}`} aria-hidden />}

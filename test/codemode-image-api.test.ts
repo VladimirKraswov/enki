@@ -1,7 +1,7 @@
 // Code Mode's `$.image` must tolerate the shapes a model actually produces and
 // never bury the image files under oversized vision payloads.
 import { expect, it } from "vitest";
-import { makeImageApi } from "../src-tauri/resources/shared/codemode-core.mjs";
+import { makeImageApi, imageProgress } from "../src-tauri/resources/shared/codemode-core.mjs";
 
 const calls: Array<{ name: string; args: any }> = [];
 const run = async (name: string, args: any) => {
@@ -36,4 +36,47 @@ it("waits long enough for a best-quality draw instead of aborting it", async () 
   }, { sessionID: "s", directory: "/d" }, undefined as never);
   const result = await api2.draw("x", { quality: "best" });
   expect(result.images).toHaveLength(1);
+});
+
+it("keeps the measured ETA in the progress it reports", () => {
+  const reported = imageProgress({
+    id: "j-eta", state: "running", width: 1024, height: 1024,
+    progress: { phase: "sampling", step: 6, steps: 40, percent: 15, eta_seconds: 42 },
+  });
+  // The live card shows a measured ETA or nothing at all — dropping the field here
+  // was enough to make Code Mode generations look silent while they really ran.
+  expect(reported).toMatchObject({ progress: { phase: "sampling", step: 6, steps: 40, percent: 15, eta_seconds: 42 } });
+  const damaged = imageProgress({ id: "j-eta", state: "running", progress: { phase: "sampling", eta_seconds: "42" } });
+  expect(damaged?.progress?.eta_seconds).toBeUndefined();
+  // The flag that an intermediate frame exists travels the same way, or the live
+  // card never learns that a coarse picture is ready.
+  const framed = imageProgress({ id: "j-eta", state: "running", progress: { phase: "sampling", preview: true } });
+  expect(framed?.progress?.preview).toBe(true);
+  expect(imageProgress({ id: "j-eta", state: "running", progress: { phase: "sampling" } })?.progress?.preview).toBeUndefined();
+});
+
+it("hands back a slow job with its numbers instead of waiting to be killed", async () => {
+  const streamed: any[] = [];
+  const api3 = makeImageApi(async (name: string) => {
+    if (name === "generate_image") return { id: "j-slow", state: "running" };
+    if (name === "image_status")
+      return { id: "j-slow", state: "running", progress: { phase: "sampling", step: 2, steps: 40, percent: 5, eta_seconds: 600 } };
+    return {};
+  }, { sessionID: "s", directory: "/d" }, undefined as never, (status: unknown) => streamed.push(status));
+  const result = await api3.draw("x", { quality: "best" });
+  expect(result.state).toBe("pending");
+  expect(result.progress).toMatchObject({ percent: 5, eta_seconds: 600 });
+  expect(result.note).toMatch(/600 с/);
+  // The job is not cancelled: the id and the ETA reach both the agent and the card.
+  expect(result.id).toBe("j-slow");
+  expect(streamed.at(-1)).toMatchObject({ id: "j-slow", progress: { eta_seconds: 600 } });
+  // A timeout must not be answered with a second generation, so the answer says so.
+  expect(result.note).toContain("request_key");
+});
+
+it("passes the format hint through when an id was retyped badly", async () => {
+  const api4 = makeImageApi(async () => {
+    throw Error("Некорректный идентификатор задания: нужен UUID из 36 символов (8-4-4-4-12) без пробелов");
+  }, { sessionID: "s", directory: "/d" }, undefined as never);
+  await expect(api4.status("6c9f… 1234")).rejects.toThrow(/без пробелов/);
 });

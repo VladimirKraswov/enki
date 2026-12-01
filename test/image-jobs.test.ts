@@ -29,3 +29,14 @@ it('keeps live Code Mode phase and step from the registered Pi tool name',()=>{
  expect(imageJobRefs([part])).toEqual([{...output,live:true}]);
  expect(imageJobRefs([tool('mesh_enki_images_image_status',output)])).toEqual([{id:ID,state:'running',mode:'text-to-image'}]);
 });
+it('passes the intermediate-frame flag to the live card and drops unknown fields',()=>{
+ const part=tool('mesh_codemode_code_execute',state({progress:{phase:'sampling',step:3,steps:8,percent:38,preview:true,invented:'x'}}));
+ part.state!.status='running';
+ const progress=imageJobRefs([part])[0].progress!;
+ expect(progress).toMatchObject({phase:'sampling',step:3,steps:8,percent:38,preview:true});
+ expect((progress as Record<string, unknown>).invented).toBeUndefined();
+ // Without the flag the card never asks for frames.
+ const silent=tool('mesh_codemode_code_execute',state({progress:{phase:'sampling',step:1,steps:8,percent:12}}));
+ silent.state!.status='running';
+ expect(imageJobRefs([silent])[0].progress!.preview).toBeUndefined();
+});

@@ -107,3 +107,15 @@ it('recovers a temporary read-only outage before submitting one generation',asyn
   expect((await run('generate_image',{prompt:'stone',request_key:'one'})).id).toBe(JOB);expect(reads).toBe(2);expect(posts).toBe(1);
  }finally{await fs.rm(dir,{recursive:true,force:true})}
 });
+
+it('says what a whole job id looks like when an id arrives damaged', async () => {
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'enki-images-id-'));try{
+  const config=path.join(dir,'settings.json');await fs.writeFile(config,JSON.stringify({enabled:true,endpoint:'http://127.0.0.1/api/images'}));
+  let asked=0;const run=createImages({configFile:config,cwd:dir,fetcher:async(url:string,options:any)=>{asked++;return new Response(url.endsWith('/health')?health:JSON.stringify(job()),{status:200})}});
+  // A retyped id with a stray space, and a truncated one: both must be told what a
+  // whole id looks like instead of a bare refusal the model cannot act on.
+  await expect(run('image_status',{job_id:JOB+' '})).rejects.toThrow(/без пробелов/);
+  await expect(run('cancel_image',{job_id:'01234567'})).rejects.toThrow(/8-4-4-4-12/);
+  expect(asked).toBe(0); // rejected locally, the service was not queried
+ }finally{await fs.rm(dir,{recursive:true,force:true})}
+});

@@ -54,7 +54,22 @@ export function imageProgress(value) {
   const phase = PHASES.has(progress?.phase) ? progress.phase : undefined;
   return {
     id, state, mode: typeof mode === "string" ? mode : undefined, width: number(width), height: number(height),
-    progress: progress ? { phase, step: number(progress.step), steps: number(progress.steps), percent: number(progress.percent) } : undefined,
+    progress: progress ? {
+      phase,
+      step: number(progress.step),
+      steps: number(progress.steps),
+      percent: number(progress.percent),
+      // The ETA is measured by the service from real step intervals. Dropping it
+      // here made the live card silent: it shows a measured ETA or nothing, and the
+      // stream that feeds it while Code Mode waits came through this function.
+      // A field the service did not measure stays absent rather than nullish: the
+      // card distinguishes "no measurement yet" from a value, and so do the tests
+      // of this contract.
+      ...(number(progress.eta_seconds) === undefined ? {} : { eta_seconds: number(progress.eta_seconds) }),
+      // The same holds for the flag that an intermediate frame exists: without it
+      // the live card never learns that a coarse picture is ready to be shown.
+      ...(progress.preview === true ? { preview: true } : {}),
+    } : undefined,
   };
 }
 
@@ -78,8 +93,12 @@ export function makeImageApi(run, context, signal, onProgress, onVision) {
         throw new PublicError("Модель не поддерживает Vision. Запросите ссылки с includeVision=false.");
       if (reason.startsWith("Достигнут предел"))
         throw new PublicError("Достигнут предел попыток генерации для этой просьбы. Проверьте существующее задание.");
-      if (reason.startsWith("Некорректный идентификатор задания") || reason.startsWith("Задание не найдено"))
-        throw new PublicError("Задание не найдено. Проверьте id из generate или edit.");
+      if (reason.startsWith("Некорректный идентификатор задания"))
+        // The service-side message already explains the expected shape; swallowing
+        // it into "не найдено" sent the model off to invent a new id.
+        throw new PublicError(reason.slice(0, 300));
+      if (reason.startsWith("Задание не найдено"))
+        throw new PublicError("Задание не найдено. Проверьте id из generate или edit — без пробелов и сокращений.");
       throw new PublicError(SERVICE_ERROR);
     }
     stop(signal);
@@ -121,14 +140,33 @@ export function makeImageApi(run, context, signal, onProgress, onVision) {
       if (job.state === "completed") return api.get(job.id, include_vision === true);
       if (TERMINAL.has(job.state)) return job;
       const deadline = Date.now() + DRAW_TIMEOUT_MS;
+      // Fetching the finished PNGs must also fit into this call.
+      const reserveSeconds = 20;
+      let last;
       while (Date.now() < deadline) {
         const remaining = Math.max(0, (deadline - Date.now()) / 1000);
         const state = await api.status(job.id, Math.min(15, remaining));
         if (state?.state === "completed") return api.get(job.id, include_vision === true);
         if (TERMINAL.has(state?.state)) return state;
+        last = state;
+        // The service measures the ETA from real step intervals. When it says the
+        // frame needs more time than this call has left, that is said at once:
+        // polling until the sandbox kills the script would trade a clear answer for
+        // a timeout text. The card in the chat keeps watching the job either way,
+        // so the picture still arrives without the agent.
+        const eta = number(state?.progress?.eta_seconds);
+        if (eta !== undefined && eta + reserveSeconds > remaining) {
+          return {
+            id: job.id, state: "pending", progress: state.progress,
+            note: `По замерам сервиса рисование займёт ещё ~${Math.round(eta)} с, а у этого вызова осталось ~${Math.round(remaining)} с. Задание продолжается: проверьте $.image.status(job.id), затем $.image.get(job.id). Новое задание с другим request_key потратит вторую попытку на эту просьбу.`,
+          };
+        }
         await sleep(1000, signal);
       }
-      return { id: job.id, state: "pending", note: "Время ожидания истекло. Продолжите проверку через $.image.status(job)." };
+      return {
+        id: job.id, state: "pending", ...(last?.progress ? { progress: last.progress } : {}),
+        note: "Время ожидания истекло, задание продолжается на сервисе. Продолжите проверку через $.image.status(job), затем $.image.get(job). Новое задание с другим request_key потратит вторую попытку на эту просьбу.",
+      };
     },
   };
   return api;
@@ -306,7 +344,7 @@ export async function execute(code, run, context, signal, options = {}) {
 }
 
 export const MANIFEST = `Code Mode выполняет тело async-функции с SDK $.image. Лимит кода 8 КиБ UTF-8, результата 64 КиБ UTF-8.
-  await $.image.draw(prompt, {quality, width, height, seed, variants, request_key, include_vision}) — создать, дождаться и получить результат. Успех: {id,state:"completed",enkiImages:1,status:"completed",images:[{name,url,width,height}]}. Отказ или отмена возвращают состояние задания. При истечении ожидания в ответе остаётся id: проверьте его через status. Для долгой best-генерации сначала используйте generate, затем отдельные status и get.
+  await $.image.draw(prompt, {quality, width, height, seed, variants, request_key, include_vision}) — создать, дождаться и получить результат. Успех: {id,state:"completed",enkiImages:1,status:"completed",images:[{name,url,width,height}]}. Отказ или отмена возвращают состояние задания. При истечении ожидания возвращается {id,state:"pending",progress} с объяснением по замерам сервиса: задание не отменяется, проверьте его через status и get. Для долгой best-генерации сначала используйте generate, затем отдельные status и get.
   await $.image.generate(prompt, {quality, width, height, seed, variants, request_key}) — создать задание. await $.image.edit(instruction, {source,strength,quality,width,height,seed,variants,request_key}) — создать правку. Оба возвращают {id,state}. source: "latest" или "attachment:N".
-  await $.image.status(job, waitSeconds) — состояние с progress.phase, progress.step, progress.steps и progress.percent, когда их сообщает сервис. waitSeconds: 0–20. await $.image.get(job, includeVision) — сохранить PNG и вернуть ссылки. includeVision: boolean, бинарный Vision доступен отдельно от JSON. await $.image.cancel(job) — отменить. await $.image.inputs() — доступные исходники.
+  await $.image.status(job, waitSeconds) — состояние с progress.phase, progress.step, progress.steps, progress.percent, progress.eta_seconds и progress.preview, когда их сообщает сервис. waitSeconds: 0–20. await $.image.get(job, includeVision) — сохранить PNG и вернуть ссылки. includeVision: boolean, бинарный Vision доступен отдельно от JSON. await $.image.cancel(job) — отменить. await $.image.inputs() — доступные исходники.
   job — id строкой или объект {id}, {job_id} или {jobId}. Явно ожидайте каждый вызов SDK и возвращайте только JSON-совместимое значение.`;

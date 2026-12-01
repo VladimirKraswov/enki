@@ -14,8 +14,13 @@ Environment=HF_HUB_ENABLE_HF_TRANSFER=1
 # conv3d fail on this card and --fp16-vae produces black frames (both measured).
 # Attention goes through PyTorch SDPA because flash-attn does not build for sm_70,
 # and 1 GiB stays reserved for the driver.
+# Previews are decoded from the latent directly (no TAESD file exists for this
+# latent space): the interface then shows a coarse picture while the job runs
+# instead of an empty placeholder. Measured: intermediate frames agree with the
+# finished image in colour, and the engine sends one every couple of steps.
 ExecStart=/home/vladimir/comfy-vf/bin/python main.py --listen 0.0.0.0 --port 8188 \
-  --fp16-unet --fp16-text-enc --use-pytorch-cross-attention --reserve-vram 1
+  --fp16-unet --fp16-text-enc --use-pytorch-cross-attention --reserve-vram 1 \
+  --preview-method latent2rgb
 Restart=on-failure
 RestartSec=10
 TimeoutStartSec=300

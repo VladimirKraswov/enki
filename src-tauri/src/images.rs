@@ -336,6 +336,23 @@ pub async fn image_settings(
 mod tests {
     use super::*;
     #[test]
+    fn a_preview_frame_becomes_a_data_url_and_oversized_answers_are_refused() {
+        // Nothing to show is a valid answer, not an error: the card keeps its
+        // placeholder. The same holds for a service that returned something huge.
+        assert!(preview_data_url(&[]).is_none());
+        assert!(preview_data_url(&vec![0xffu8; 512 * 1024 + 1]).is_none());
+        let url = preview_data_url(b"\xff\xd8\xff\xd9").expect("a real frame");
+        assert!(url.starts_with("data:image/jpeg;base64,"));
+        assert_eq!(
+            url,
+            format!("data:image/jpeg;base64,{}", {
+                use base64::Engine;
+                base64::engine::general_purpose::STANDARD.encode(b"\xff\xd8\xff\xd9")
+            })
+        );
+    }
+
+    #[test]
     fn hub_migration_drops_retired_fields_and_keeps_the_endpoint() {
         let root = std::env::temp_dir().join(format!(
             "enki-hub-migration-{}",
@@ -680,6 +697,46 @@ pub async fn image_job(
     )
     .await
 }
+/// The newest coarse frame of a running job, as a data URL. An empty string means
+/// "nothing to show yet", which the interface answers with its placeholder instead
+/// of a broken picture.
+#[tauri::command]
+pub async fn image_job_preview(
+    window: tauri::WebviewWindow,
+    job_id: String,
+) -> Result<String, String> {
+    if window.label() != "main" {
+        return Err("Недоступно в этом окне".into());
+    }
+    if !valid_job_id(&job_id) {
+        return Err("Некорректное задание".into());
+    }
+    let response = image_api("GET", &format!("/jobs/{job_id}/preview"), 10).await?;
+    // A queued job or a silent engine answers 404; that is the normal case for a
+    // decorative frame, so it is not reported as a failure of the card.
+    if !response.status().is_success() {
+        return Ok(String::new());
+    }
+    let bytes = response
+        .bytes()
+        .await
+        .map_err(|_| "Ответ сервиса оборвался".to_string())?;
+    Ok(preview_data_url(&bytes).unwrap_or_default())
+}
+
+/// A preview is a JPEG of a few tens of kilobytes. Anything far above that is a
+/// confused service, and the card must not be fed a megabyte per second.
+fn preview_data_url(bytes: &[u8]) -> Option<String> {
+    if bytes.is_empty() || bytes.len() > 512 * 1024 {
+        return None;
+    }
+    use base64::Engine;
+    Some(format!(
+        "data:image/jpeg;base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(bytes)
+    ))
+}
+
 /// Load a model into the engine now. Returns the progress job, so the settings
 /// screen can show a real bar instead of a spinner that means nothing.
 #[tauri::command]

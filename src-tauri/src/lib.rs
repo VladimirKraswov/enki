@@ -201,6 +201,7 @@ pub fn run() {
             images::image_settings,
             images::image_asset,
             images::image_job,
+            images::image_job_preview,
             images::image_job_cancel,
             images::image_model_warm,
             media_helper::media_helper_settings,

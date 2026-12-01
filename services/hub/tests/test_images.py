@@ -114,6 +114,36 @@ class ImagesService(unittest.TestCase):
             db.execute("UPDATE jobs SET state='completed', eta_seconds=12 WHERE id='eta-job'")
         self.assertNotIn("eta_seconds", images.progress_of(self.service._row("eta-job")))
 
+    def test_preview_frame_is_located_by_markers_not_by_an_offset(self):
+        # ComfyUI puts a header (type byte, node id) in front of the JPEG and has
+        # changed that layout between releases, so the picture is found by markers.
+        frame = b"\x01\x00\x010" + b"\xff\xd8" + b"jpeg-body" + b"\xff\xd9"
+        self.assertEqual(images.preview_jpeg(frame), b"\xff\xd8jpeg-body\xff\xd9")
+        self.assertIsNone(images.preview_jpeg(b"\x01\x00\x010\xff\xd8 unfinished"))
+        self.assertIsNone(images.preview_jpeg(b"not a picture at all"))
+
+    def test_intermediate_frame_is_visible_only_while_the_job_lives(self):
+        self._queue("preview-job")
+        self.service.stop()  # the worker would otherwise terminalize the job under us
+        self.service._remember_preview("preview-job", b"\x01\x00\x010\xff\xd8body\xff\xd9")
+        self.assertEqual(self.service.preview("preview-job"), b"\xff\xd8body\xff\xd9")
+        # The job view says a preview exists, so a client does not poll for nothing.
+        self.assertTrue(self.service.job("preview-job")["progress"].get("preview"))
+        # Next to the finished PNG an intermediate frame means nothing.
+        self.service._update("preview-job", state="completed", phase="done", finished=time.time())
+        with self.assertRaises(images.ImagesError) as refused:
+            self.service.preview("preview-job")
+        self.assertEqual(refused.exception.code, "preview_missing")
+        self.assertNotIn("preview", self.service.job("preview-job")["progress"])
+
+    def test_a_frame_without_a_complete_picture_is_not_stored(self):
+        self._queue("preview-broken")
+        self.service.stop()
+        self.service._remember_preview("preview-broken", b"\x01\x00\x010\xff\xd8")
+        with self.assertRaises(images.ImagesError) as refused:
+            self.service.preview("preview-broken")
+        self.assertEqual(refused.exception.status, 404)
+
     def test_out_of_memory_text_is_recognised_and_generic_errors_are_not(self):
         for text in ("CUDA out of memory. Tried to allocate 2.00 GiB",
                      "allocation on device failed",

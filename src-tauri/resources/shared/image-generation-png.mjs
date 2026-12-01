@@ -10,6 +10,9 @@ import crypto from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 
 export const JOB_ID = /^[a-f0-9-]{36}$/;
+/** A weak model that retyped an id usually broke it (a stray space, a truncated
+ * tail), so the error says what a whole one looks like instead of just refusing. */
+export const BAD_JOB_ID = 'Некорректный идентификатор задания: нужен UUID из 36 символов (8-4-4-4-12) без пробелов — скопируйте id из ответа generate целиком';
 export const IMAGE_NAME = /^image-\d{2}\.png$/;
 export const MAX_IMAGE_BYTES = 8 * 1048576;
 const STORE = ['.enki', 'generated-images'];

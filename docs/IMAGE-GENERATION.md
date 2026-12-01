@@ -15,10 +15,11 @@ anything itself. The Hub CT206 `enki-hub` is the only gateway and calls ComfyUI 
 
 - `GET /health` → `{status: ready|degraded, model:{id,title,steps,multiple,max_side,max_pixels,max_items,modes}, engine:{name,device,vram_total_mib,vram_free_mib}, queue:{pending,running}}`;
 - `POST /jobs` → **201** job. Body: `prompt`, `width`, `height`, `seed`, `items[]` (≤8), `source_image.data_base64`, `strength` 0…1. Unknown fields are ignored;
-- `GET /jobs/{id}` → job with `state`, `progress:{phase,step,steps,percent,eta_seconds?}`, `images[]` and `error` when failed;
+- `GET /jobs/{id}` → job with `state`, `progress:{phase,step,steps,percent,eta_seconds?,preview?}`, `images[]` and `error` when failed;
 - `GET /jobs?state=&limit=` — recent jobs;
 - `DELETE /jobs/{id}` — cancel a queued or running job (the Hub interrupts ComfyUI);
 - `GET /jobs/{id}/images/{name}` — PNG;
+- `GET /jobs/{id}/preview` — the newest intermediate frame as `image/jpeg` while the job samples, `404 preview_missing` when there is none;
 - `GET /jobs/{id}/metadata` — request and inference parameters.
 
 Models (`models` in `/health`, `model` in the job body; a job remembers its model):
@@ -57,8 +58,12 @@ Measured through the Hub gateway on this V100 (`--fp16-unet`, `--fp16-text-enc`)
 | runtime check | `torch 2.14.1+cu130` | `arch_list` has **no sm_70**: this VM runs the `volta-forever` shim (device reports capability 7,5), so timings are not native-Volta numbers |
 
 Engine flags (`/etc/systemd/system/comfyui.service`): `--fp16-unet --fp16-text-enc
---use-pytorch-cross-attention --reserve-vram 1`. Volta has fp16 tensor cores and no bf16/fp8 hardware, so the
-unet and the int8 encoder compute in fp16 and attention uses PyTorch SDPA (no flash-attn on sm_70).
+--use-pytorch-cross-attention --reserve-vram 1 --preview-method latent2rgb`. Volta has fp16 tensor cores
+and no bf16/fp8 hardware, so the unet and the int8 encoder compute in fp16 and attention uses PyTorch
+SDPA (no flash-attn on sm_70). Intermediate frames are decoded from the latent directly because no TAESD
+decoder exists for this latent space: measured on a 512² job, the frames already carry the colours of the
+finished picture (share of red pixels 63…66% against 66% in the result), which is why the interface shows
+them as a draft.
 **`--fp32-vae` breaks this box**: the VAE decodes through cuDNN conv3d and fails with
 `CUDNN_STATUS_EXECUTION_FAILED_CUDART` under the shim, so the VAE keeps the engine default.
 
@@ -68,7 +73,11 @@ the engine message, and non-memory errors are never retried.
 
 `variants` (1–4) renders the same prompt one seed apart for a choice. `best` is the default for edits, not a special request: on this model it is 8 steps at CFG 8, about 31 s.
 
-States: `queued → running → completed | failed | cancelled`. Progress is real: step counters arrive from ComfyUI over its WebSocket, so `sampling 1/4 … 4/4` and percent are actual sampling, not a timer. `eta_seconds` appears from the second step on: the Hub divides the measured interval between the last two step events by the remaining steps. It is absent before the first interval (a single point measures nothing) and is never derived from a wall clock in the UI. Limits: sides 256–1536, multiples of 16, `width×height ≤ 1048576`, prompt ≤ 2000 characters, source ≤ 8 MiB.
+States: `queued → running → completed | failed | cancelled`. Progress is real: step counters arrive from ComfyUI over its WebSocket, so `sampling 1/4 … 4/4` and percent are actual sampling, not a timer. `eta_seconds` appears from the second step on: the Hub divides the measured interval between the last two step events by the remaining steps. It is absent before the first interval (a single point measures nothing) and is never derived from a wall clock in the UI. While sampling, ComfyUI also pushes coarse pictures of
+the canvas: the Hub keeps the newest one in memory per job, sets `progress.preview` in the job view and
+serves the bytes at `/jobs/{id}/preview`. That flag is what tells a client to ask, so a device whose engine
+sends no frames makes no preview requests at all, and a stored frame is dropped as soon as the job reaches
+a terminal state — next to the finished PNG a draft means nothing. Limits: sides 256–1536, multiples of 16, `width×height ≤ 1048576`, prompt ≤ 2000 characters, source ≤ 8 MiB.
 
 ## Code layout: one contract per layer
 

@@ -10,7 +10,7 @@ import fs from 'node:fs/promises';
 import { isIP } from 'node:net';
 import { imageContext, imageBytes, reserveImage, recordImage, latestImage, rememberImage, withImageState } from './image-generation-context.mjs';
 import { bounded, wait, createRequest } from './image-generation-http.mjs';
-import { JOB_ID, IMAGE_NAME, assertPng, saveImage, readStoredImage, sha256 } from './image-generation-png.mjs';
+import { JOB_ID, BAD_JOB_ID, IMAGE_NAME, assertPng, saveImage, readStoredImage, sha256 } from './image-generation-png.mjs';
 import { buildJobPayload, isSameRequest } from './image-generation-request.mjs';
 
 export { bounded };
@@ -123,7 +123,7 @@ export function createImages({ configFile, cwd = process.cwd(), fetcher = fetch,
 
     if (name === 'image_status') {
       if (!args.job_id) return await request(c, '/health', { signal, timeout: 12000 });
-      if (!JOB_ID.test(args.job_id)) throw Error('Некорректный идентификатор задания');
+      if (!JOB_ID.test(args.job_id)) throw Error(BAD_JOB_ID);
       const end = Date.now() + Math.max(0, Math.min(20, Number(args.wait_seconds ?? 20))) * 1000;
       let state;
       do {
@@ -136,7 +136,7 @@ export function createImages({ configFile, cwd = process.cwd(), fetcher = fetch,
     }
 
     if (name === 'cancel_image') {
-      if (!JOB_ID.test(args.job_id)) throw Error('Некорректный идентификатор задания');
+      if (!JOB_ID.test(args.job_id)) throw Error(BAD_JOB_ID);
       return await request(c, '/jobs/' + args.job_id, { method: 'DELETE', signal });
     }
 

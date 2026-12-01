@@ -11,7 +11,8 @@
       "--fp16-unet",
       "--fp16-text-enc",
       "--use-pytorch-cross-attention",
-      "--reserve-vram 1"
+      "--reserve-vram 1",
+      "--preview-method latent2rgb"
     ],
     "forbidden_flags": {
       "--fp32-vae": "cuDNN conv3d fails here with CUDNN_STATUS_EXECUTION_FAILED_CUDART (measured by running it)",

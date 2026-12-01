@@ -72,3 +72,26 @@ it('uses live Code Mode progress without a duplicate native poll',async()=>{
  await render({hasImages:true,knownState:'completed'});
  expect(node.textContent).toBe('');
 });
+it('shows the coarse frame the engine sends while sampling',async()=>{
+ calls.invoke.mockImplementation(async (command:string)=>command==='image_job'
+  ?{id:ID,state:'running',progress:{phase:'sampling',step:3,steps:8,percent:38,preview:true}}
+  :command==='image_job_preview'?'data:image/jpeg;base64,AAAA'
+  :{id:ID,state:'running'});
+ await render({hasImages:false});
+ await act(async()=>{await new Promise(resolve=>setTimeout(resolve,0))});
+ expect(calls.invoke).toHaveBeenCalledWith('image_job_preview',{jobId:ID});
+ const image=node.querySelector('img.image-preview');
+ expect(image?.getAttribute('src')).toBe('data:image/jpeg;base64,AAAA');
+ expect(image?.getAttribute('alt')).toBe('Промежуточный кадр генерации');
+ // The placeholder shimmer is replaced, and the frame is named a draft, so nobody
+  // mistakes it for the finished picture.
+ expect(node.querySelector('.image-skeleton-shimmer')).toBeNull();
+ expect(node.textContent).toContain('черновик');
+});
+it('asks nothing about previews while the engine sends none',async()=>{
+ calls.invoke.mockResolvedValue({id:ID,state:'running',progress:{phase:'sampling',step:1,steps:8,percent:12}});
+ await render({hasImages:false});
+ await act(async()=>{await new Promise(resolve=>setTimeout(resolve,0))});
+ expect(calls.invoke.mock.calls.filter(call=>call[0]==='image_job_preview').length).toBe(0);
+ expect(node.querySelector('.image-skeleton-shimmer')).not.toBeNull();
+});
