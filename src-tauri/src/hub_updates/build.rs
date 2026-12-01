@@ -370,6 +370,12 @@ impl Build {
                 fs::remove_dir_all(p).map_err(|e| e.to_string())?;
             }
         }
+        // Общий кеш относится к тем же сборкам: «очистить» обязан вернуть место,
+        // иначе он переживал бы любую чистку и рос бесконтрольно.
+        #[cfg(not(windows))]
+        if let Some(shared) = shared_target_dir(shared_cache_disabled()) {
+            fs::remove_dir_all(shared).map_err(|e| e.to_string())?;
+        }
         // The short Windows cargo cache lives outside the builds root; it is
         // named after the same digest and belongs to the builds being cleared.
         #[cfg(windows)]
@@ -525,13 +531,38 @@ fn fresh_attempt(root: &Path, digest: &str) -> Result<PathBuf, String> {
 /// Cargo cache location. Windows must keep the linker's absolute paths short;
 /// the cache lives in TEMP and cleanup recognizes both the short and the legacy
 /// full-digest names.
+///
+/// На unix каталог один на машину. Раньше каждая попытка сборки получала свой
+/// свежий `target`: сторонние crate'ы перекомпилировались заново при каждом
+/// обновлении (замер на этом Mac: 5м15с против 2м38с в прогретом каталоге), а
+/// папки попыток держали по 2.7 ГБ. Если общий каталог недоступен или выключен,
+/// сборка честно возвращается к прежнему пути.
 fn native_target_dir(digest: &str, attempt: &Path) -> PathBuf {
     if cfg!(windows) {
-        std::env::temp_dir().join(native_target_name(digest, true))
-    } else {
-        attempt.join("src-tauri/target")
+        return std::env::temp_dir().join(native_target_name(digest, true));
     }
+    shared_target_dir(shared_cache_disabled()).unwrap_or_else(|| attempt.join("src-tauri/target"))
 }
+
+/// Общий кеш можно выключить переменной окружения без перевыпуска приложения.
+fn shared_cache_disabled() -> bool {
+    std::env::var("ENKI_BUILD_SHARED_TARGET").is_ok_and(|value| value == "0")
+}
+
+/// Каталог `target-cache` рядом с папками сборок; `None`, если его не удалось
+/// создать или в него нельзя записать (тогда сборка не теряет шанс собраться).
+fn shared_target_dir(disabled: bool) -> Option<PathBuf> {
+    if disabled {
+        return None;
+    }
+    let dir = root().ok()?.join("target-cache");
+    fs::create_dir_all(&dir).ok()?;
+    let probe = dir.join(".enki-writable");
+    fs::write(&probe, b"").ok()?;
+    let _ = fs::remove_file(&probe);
+    Some(dir)
+}
+
 fn short_hash(value: &str) -> bool {
     value.len() == 16
         && value
@@ -896,6 +927,30 @@ mod tests {
     fn status_is_renderable_before_any_build() {
         assert_eq!(Build::default().status()["stage"], "idle");
     }
+    /// Смысл общего кеша: разные попытки обязаны получать один каталог, иначе
+    /// сторонние crate'ы пересобираются на каждом обновлении (5м15с вместо 2м38с).
+    #[cfg(not(windows))]
+    #[test]
+    fn attempts_share_one_cargo_cache_and_can_fall_back_to_it() {
+        let one = shared_target_dir(false).expect("на этой машине кеш сборки доступен");
+        assert_eq!(Some(one.clone()), shared_target_dir(false));
+        assert!(one.ends_with("target-cache"));
+        // Главное наблюдение: два разных вызова сборки (разные digest и папки
+        // попыток) ведут в один каталог. Если это снова станет по-другому,
+        // сторонние crate'ы опять соберутся с нуля.
+        assert_eq!(
+            native_target_dir(&"a".repeat(64), Path::new("/x/attempt-one")),
+            native_target_dir(&"b".repeat(64), Path::new("/x/attempt-two")),
+            "разные попытки обязаны делить один каталог сборки"
+        );
+        assert!(
+            shared_target_dir(true).is_none(),
+            "выключенный кеш обязан возвращать прежний путь попытки"
+        );
+        // Чистка попыток не имеет права съесть общий кеш: она удаляет только `build-*`.
+        assert!(!build_dir_name("target-cache"));
+    }
+
     #[test]
     fn windows_build_names_leave_room_for_nested_node_modules() {
         let digest = "ab".repeat(32);
@@ -917,7 +972,10 @@ mod tests {
         let digest = "a".repeat(64);
         let target = native_target_dir(&digest, attempt);
         #[cfg(not(windows))]
-        assert_eq!(target, attempt.join("src-tauri/target"));
+        assert!(
+            target == attempt.join("src-tauri/target") || target.ends_with("target-cache"),
+            "каталог должен быть либо общим кешем, либо прежним путём попытки: {target:?}"
+        );
         #[cfg(windows)]
         {
             assert!(target.starts_with(std::env::temp_dir()));
