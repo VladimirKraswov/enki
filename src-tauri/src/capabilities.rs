@@ -70,6 +70,18 @@ const FILES: &[(&str, &str)] = &[
         include_str!("../resources/shared/image-generation-context.mjs"),
     ),
     (
+        "image-generation-http.mjs",
+        include_str!("../resources/shared/image-generation-http.mjs"),
+    ),
+    (
+        "image-generation-png.mjs",
+        include_str!("../resources/shared/image-generation-png.mjs"),
+    ),
+    (
+        "image-generation-request.mjs",
+        include_str!("../resources/shared/image-generation-request.mjs"),
+    ),
+    (
         "codemode.mjs",
         include_str!("../resources/shared/codemode.mjs"),
     ),

@@ -63,6 +63,34 @@ the engine message, and non-memory errors are never retried.
 
 States: `queued → running → completed | failed | cancelled`. Progress is real: step counters arrive from ComfyUI over its WebSocket, so `sampling 1/4 … 4/4` and percent are actual sampling, not a timer. `eta_seconds` appears from the second step on: the Hub divides the measured interval between the last two step events by the remaining steps. It is absent before the first interval (a single point measures nothing) and is never derived from a wall clock in the UI. Limits: sides 256–1536, multiples of 16, `width×height ≤ 1048576`, prompt ≤ 2000 characters, source ≤ 8 MiB.
 
+## Code layout: one contract per layer
+
+The same facts (model files, limits, presets, engine flags) used to be repeated in
+four places. After the refactor each has exactly one owner, and tests fail when a
+layer stops agreeing with its neighbour.
+
+| Слой | Где живёт контракт | Что его охраняет |
+|---|---|---|
+| Движок на V100 | `services/v100/comfyui/comfyui.service` (флаги запуска) и `vendor.json` (файлы моделей, адреса, запрещённые флаги) | `services/hub/tests/test_vendor_contract.py`: имена файлов, флаги unit и адрес движка сверяются с реестром Hub |
+| Сервис Hub | `services/hub/images.py`: `ModelSpec` — один объект на модель (лимиты, пресеты, файлы, сигмы, граф ComfyUI), `validate_request` — чистая валидация тела запроса, `Images` — очередь и HTTP | `services/hub/tests/test_images.py`: лимиты берутся из модели задания, а не из «текущей по умолчанию»; `JOB_COLUMNS` сверяется с реальной таблицей; метаданные старых строк читаются после переименования пресета |
+| Клиент Enki | `src-tauri/resources/shared/image-generation-http.mjs` (транспорт и формулировки ошибок), `-png.mjs` (что считается PNG и куда он кладётся), `-request.mjs` (тело задания, ограничиваемое контрактом из `/health`), `-core.mjs` (только диспетчер инструментов) | `test/shared-module-graph.test.ts`: каждый соседний импорт модуля встроен в `capabilities.rs`, иначе собранный сломается у пользователя |
+
+Client limits come from the service through `/health`; nothing is duplicated as a
+constant. A job always carries the model it was created with, and validation,
+progress and metadata read that model's spec.
+
+`strength` is accepted, stored and reported in metadata, but the Qwen-Image 2.1 edit
+template samples the reference through the encoder and exposes no denoise knob, so
+the graph currently ignores it (it was inert before the refactor as well: passed
+through four layers and never used). Wiring it needs engine measurements, not a guess.
+
+Hub tests must be discovered from their own directory — several files import
+siblings by module name:
+
+```
+cd services/hub/tests && python3 -m unittest discover -s . -p "test_*.py"
+```
+
 ## Shared MCP `enki-images / «Генерация изображений»`
 
 - `image_inputs`: list this session’s attached originals and the last generated result, plus Vision capability and remaining attempts;

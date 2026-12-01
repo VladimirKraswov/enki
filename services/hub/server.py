@@ -8,40 +8,29 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path, PurePosixPath
 from urllib.parse import parse_qs, urlsplit
 import importlib.util
-_memory_spec = importlib.util.spec_from_file_location('enki_memory', Path(__file__).with_name('memory.py'))
-_memory_module = importlib.util.module_from_spec(_memory_spec)
-_memory_spec.loader.exec_module(_memory_module)
-_device_spec = importlib.util.spec_from_file_location('enki_device_updates', Path(__file__).with_name('device_updates.py'))
-_device_module = importlib.util.module_from_spec(_device_spec)
-_device_spec.loader.exec_module(_device_module)
-_release_spec = importlib.util.spec_from_file_location('enki_releases', Path(__file__).with_name('releases.py'))
-_release_module = importlib.util.module_from_spec(_release_spec)
-_release_spec.loader.exec_module(_release_module)
-_native_spec = importlib.util.spec_from_file_location('enki_native_updates', Path(__file__).with_name('native_updates.py'))
-_native_module = importlib.util.module_from_spec(_native_spec)
-_native_spec.loader.exec_module(_native_module)
-_catalog_spec = importlib.util.spec_from_file_location('enki_model_catalog', Path(__file__).with_name('model_catalog.py'))
-_catalog_module = importlib.util.module_from_spec(_catalog_spec)
-_catalog_spec.loader.exec_module(_catalog_module)
-_services_spec = importlib.util.spec_from_file_location('enki_model_services', Path(__file__).with_name('model_services.py'))
-_services_module = importlib.util.module_from_spec(_services_spec)
-_services_spec.loader.exec_module(_services_module)
+import sys
 
-_images_spec = importlib.util.spec_from_file_location('enki_images', Path(__file__).with_name('images.py'))
-_images_module = importlib.util.module_from_spec(_images_spec)
-_images_spec.loader.exec_module(_images_module)
 
-_cache_spec = importlib.util.spec_from_file_location('enki_build_cache', Path(__file__).with_name('build_cache.py'))
-_cache_module = importlib.util.module_from_spec(_cache_spec)
-_cache_spec.loader.exec_module(_cache_module)
+def _load(name: str, filename: str):
+    """Load a sibling module by path. Registration before execution matters: a module
+    that declares dataclasses resolves its own class annotations through sys.modules."""
+    spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name(filename))
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
 
-_workshop_spec = importlib.util.spec_from_file_location('enki_workshop', Path(__file__).with_name('workshop.py'))
-_workshop_module = importlib.util.module_from_spec(_workshop_spec)
-_workshop_spec.loader.exec_module(_workshop_module)
 
-_remote_spec = importlib.util.spec_from_file_location('enki_remote', Path(__file__).with_name('remote.py'))
-_remote_module = importlib.util.module_from_spec(_remote_spec)
-_remote_spec.loader.exec_module(_remote_module)
+_memory_module = _load('enki_memory', 'memory.py')
+_device_module = _load('enki_device_updates', 'device_updates.py')
+_release_module = _load('enki_releases', 'releases.py')
+_native_module = _load('enki_native_updates', 'native_updates.py')
+_catalog_module = _load('enki_model_catalog', 'model_catalog.py')
+_services_module = _load('enki_model_services', 'model_services.py')
+_images_module = _load('enki_images', 'images.py')
+_cache_module = _load('enki_build_cache', 'build_cache.py')
+_workshop_module = _load('enki_workshop', 'workshop.py')
+_remote_module = _load('enki_remote', 'remote.py')
 
 MAX_BODY = 2 * 1024 * 1024
 KINDS = {'skill', 'prompt', 'tool', 'template', 'runbook'}

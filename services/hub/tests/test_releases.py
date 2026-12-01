@@ -1,6 +1,8 @@
-import base64, hashlib, importlib.util, io, json, tempfile, unittest, zipfile
+import sys, base64, hashlib, importlib.util, io, json, tempfile, unittest, zipfile
 from pathlib import Path
-spec=importlib.util.spec_from_file_location('hub',Path(__file__).parents[1]/'server.py');m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
+spec=importlib.util.spec_from_file_location('hub',Path(__file__).parents[1]/'server.py');m = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = m
+spec.loader.exec_module(m)
 b64=lambda b:base64.b64encode(b).decode()
 def package(kind,version='1.0.0',files=None):
     files=files or ({'index.html':'UI'} if kind=='hot' else {k:'source' for k in ['package.json','package-lock.json','src-tauri/Cargo.toml','src-tauri/Cargo.lock','src-tauri/tauri.conf.json']})

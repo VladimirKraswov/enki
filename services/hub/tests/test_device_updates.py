@@ -1,7 +1,9 @@
-import base64,copy,hashlib,importlib.util,json,tempfile,unittest
+import sys, base64,copy,hashlib,importlib.util,json,tempfile,unittest
 from pathlib import Path
 from unittest.mock import patch
-spec=importlib.util.spec_from_file_location('device_hub',Path(__file__).parents[1]/'server.py');m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
+spec=importlib.util.spec_from_file_location('device_hub',Path(__file__).parents[1]/'server.py');m = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = m
+spec.loader.exec_module(m)
 d=m._device_module
 b64=lambda b:base64.b64encode(b).decode()
 def candidate(version='1.0.0'):

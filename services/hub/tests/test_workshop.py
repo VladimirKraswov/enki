@@ -1,11 +1,14 @@
 import base64
 import importlib.util
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 spec = importlib.util.spec_from_file_location('hub_workshop_test', Path(__file__).parents[1]/'server.py')
 m = importlib.util.module_from_spec(spec)
+# dataclasses in a module loaded by path need it registered first.
+sys.modules[spec.name] = m
 spec.loader.exec_module(m)
 
 

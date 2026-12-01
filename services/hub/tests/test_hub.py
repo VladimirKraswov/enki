@@ -1,6 +1,8 @@
-import importlib.util, json, math, tempfile, time, unittest
+import sys, importlib.util, json, math, tempfile, time, unittest
 from pathlib import Path
-spec=importlib.util.spec_from_file_location('hub',Path(__file__).parents[1]/'server.py');m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
+spec=importlib.util.spec_from_file_location('hub',Path(__file__).parents[1]/'server.py');m = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = m
+spec.loader.exec_module(m)
 class Store(unittest.TestCase):
  def setUp(self):
   self.tmp=tempfile.TemporaryDirectory();self.h=m.Hub(Path(self.tmp.name));self.key=self.h.provision('Mac','macos');self.a=self.h.authenticate(self.key['token']);self.admin=self.h.authenticate(self.h.provision('Owner','other',True)['token'])

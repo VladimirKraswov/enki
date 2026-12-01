@@ -8,12 +8,14 @@ file is unchanged (OSError); after it the new content may be visible
 (PublicationUncertain). Each platform's REAL primitive runs on that platform;
 flags and failure classification are verified everywhere with injected ports.
 """
-import importlib.util, os, tempfile, unittest
+import sys, importlib.util, os, tempfile, unittest
 from pathlib import Path
 from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location('hub_durable', Path(__file__).parents[1] / 'durable.py')
 d = importlib.util.module_from_spec(spec)
+# dataclasses in a module loaded by path need it registered first.
+sys.modules[spec.name] = d
 spec.loader.exec_module(d)
 
 

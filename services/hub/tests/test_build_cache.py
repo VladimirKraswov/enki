@@ -1,12 +1,14 @@
 import importlib.util
 import io
 from pathlib import Path
-import tempfile
+import sys, tempfile
 import time
 import unittest
 
 spec=importlib.util.spec_from_file_location('cache',Path(__file__).resolve().parents[1]/'build_cache.py')
-m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
+m = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = m
+spec.loader.exec_module(m)
 
 class CacheTests(unittest.TestCase):
     def setUp(self):

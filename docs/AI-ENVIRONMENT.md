@@ -23,7 +23,8 @@ Enki: интерфейс + нативный супервизор
 | CT206, Hub | Библиотека, модели, аренды, память, подписанные релизы | [Hub](HUB.md), [сервис](../services/hub/README.md) |
 | VM5200, RTX 5090 | Strata и Qwen Flash Next; inference gateway | [Strata](../services/strata/README.md) |
 | VM5100, V100 | Профили Qwen/Gemma/Artemis и переключение движков | [V100](../services/v100/README.md) |
-| CT201, CPU Inference | ASR и генерация/редактирование изображений | [ASR](../services/asr/README.md), [изображения](../services/images/README.md) |
+| CT201, CPU Inference | ASR; прежний CPU-генератор изображений (история) | [ASR](../services/asr/README.md) |
+| VM5400, V100 | Движок генерации изображений ComfyUI (Qwen-Image 2.1 Turbo) | [Изображения](IMAGE-GENERATION.md), [unit](../services/v100/comfyui/comfyui.service) |
 | Выбранный SSH-хост | Собственное проверенное Enki Runtime и рабочие файлы | [Удалённый runtime](REMOTE-RUNTIME.md) |
 
 Адрес Hub, сертификат и ключ устройства задаются на клиенте. Реестр управления

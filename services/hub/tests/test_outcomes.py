@@ -1,6 +1,8 @@
-import importlib.util,json,tempfile,time,unittest
+import sys, importlib.util,json,tempfile,time,unittest
 from pathlib import Path
-sp=importlib.util.spec_from_file_location('hub',Path(__file__).parents[1]/'server.py');m=importlib.util.module_from_spec(sp);sp.loader.exec_module(m)
+sp=importlib.util.spec_from_file_location('hub',Path(__file__).parents[1]/'server.py');m = importlib.util.module_from_spec(sp)
+sys.modules[sp.name] = m
+sp.loader.exec_module(m)
 class Outcomes(unittest.TestCase):
  def setUp(self):
   self.tmp=tempfile.TemporaryDirectory();self.h=m.Hub(Path(self.tmp.name));p=self.h.provision('Mac','macos');self.a=self.h.authenticate(p['token'])

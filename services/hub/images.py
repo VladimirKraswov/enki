@@ -1,17 +1,26 @@
 """Enki Hub images service.
 
 The Hub is the single gateway for image generation and editing: callers talk to
-the Hub, the Hub talks to ComfyUI (Qwen-Image-Edit 2511 on a Tesla V100).
+the Hub, the Hub talks to ComfyUI (Qwen-Image 2.1 Turbo on a Tesla V100).
+
+Layout of this module — one file because the Hub runs it as one unit:
+
+  * `ModelSpec` — the whole model contract in one place: limits, sampling presets,
+    vendor files, the sigma schedule and the ComfyUI graph. Adding a model means
+    adding one entry to `MODELS`, not editing the queue, the API or the worker.
+  * `validate_request` — pure request validation, no database and no engine.
+  * `Images` — SQLite queue, one worker thread, and the thin HTTP surface.
 
 Design
-  * one model, one workflow — no model/material selection, no compatibility shims;
-  * jobs live in SQLite next to the Hub database, images on disk under the Hub data dir;
+  * one job is one `ModelSpec`; limits and presets always come from that spec,
+    never from a global "current model";
   * progress is real: step counters arrive over the ComfyUI WebSocket, not by polling;
   * states: queued -> running -> completed | failed | cancelled (cancel interrupts ComfyUI).
 
 API (all under /api/images, Authorization: Bearer <token>)
-  GET    /health                     service, model and queue status
+  GET    /health                     service, models and queue status
   POST   /jobs                       create a job            -> 201 job
+  POST   /model                      warm a model into VRAM   -> 202 job
   GET    /jobs?state=&limit=         list recent jobs
   GET    /jobs/<id>                  one job with progress
   DELETE /jobs/<id>                  cancel a queued or running job
@@ -22,7 +31,6 @@ from __future__ import annotations
 
 import base64
 import contextlib
-import hashlib
 import hmac
 import json
 import os
@@ -35,71 +43,38 @@ import time
 import urllib.parse
 import urllib.request
 import uuid
+from dataclasses import dataclass, field
 from pathlib import Path
 
 COMFY = os.environ.get("ENKI_HUB_IMAGES_COMFY", "http://192.168.31.96:8188")
 
-# Qwen-Image 2.1 Turbo is the only model on this GPU. It ships an explicit sigma
-# schedule (official ComfyUI template): 8 intervals from 1.0 to 0, sampled with
-# euler. The step count is not free to choose, so quality presets change CFG only.
-QWEN21_TURBO_SIGMAS = "1.0, 0.978453, 0.95418, 0.926626, 0.89508, 0.845148, 0.704534, 0.414568, 0"
+# Generation modes, spelled once.
+TEXT_TO_IMAGE = "text-to-image"
+IMAGE_EDIT = "image-edit"
 
-MODELS = {
-    "qwen-image-2.1-turbo": {
-        "id": "qwen-image-2.1-turbo",
-        "title": "Qwen-Image 2.1 Turbo",
-        "modes": ["text-to-image", "image-edit"],
-        "multiple": 16,
-        "max_side": 1536,
-        "max_pixels": 1048576,
-        "default_quality": "fast",
-        # Text-to-image takes the vendor recipe for the turbo checkpoint: CFG 1.
-        # An edit takes the vendor recipe for editing: CFG 8, which keeps the
-        # reference far closer than CFG 1 does (measured: correlation 0.41 vs 0.27).
-        "quality_by_mode": {"text-to-image": "fast", "image-edit": "best"},
-        "default_steps": 8,
-        "qualities": {
-            "fast": {"steps": 8, "cfg": 1.0},
-            "balanced": {"steps": 8, "cfg": 4.0},
-            "best": {"steps": 8, "cfg": 8.0},
-        },
-        "files": {
-            "unet": "qwen_image_2.1_turbo_bf16.safetensors",
-            "clip": "qwen3vl_8b_int8_convrot.safetensors",
-            "clip_type": "qwen_image",
-            "vae": "qwen_image_2.1_vae_bf16.safetensors",
-        },
-        "sigmas": QWEN21_TURBO_SIGMAS,
-        # Vendor cache node: auto uses spare VRAM then RAM, lossless storage.
-        "cache": {"device": "auto", "dtype": "default"},
-    },
-}
-DEFAULT_MODEL = "qwen-image-2.1-turbo"
-DEFAULT_T2I_MODEL = DEFAULT_MODEL
-DEFAULT_EDIT_MODEL = DEFAULT_MODEL
-
-DEFAULT_QUALITY = "fast"
-MAX_VARIANTS = 4
-
-PRIMARY = MODELS[DEFAULT_MODEL]
-MODEL_ID = PRIMARY["id"]
-MODEL_TITLE = PRIMARY["title"]
-STEPS = PRIMARY["qualities"][PRIMARY["default_quality"]]["steps"]  # progress default
-MULTIPLE = PRIMARY["multiple"]
-MAX_SIDE = PRIMARY["max_side"]
-MAX_PIXELS = PRIMARY["max_pixels"]
+# Limits shared by every model (request shape, not model behaviour).
 MAX_PROMPT = 2000
 MAX_ITEMS = 8
+MAX_ITEM_LENGTH = 160
+MAX_VARIANTS = 4
 MAX_SOURCE_BYTES = 8 * 1024 * 1024
 MAX_BODY = 16 * 1024 * 1024
+MIN_SIDE = 256
 KEEP_JOBS = 200
 STATES = ("queued", "running", "completed", "failed", "cancelled")
+JOB_COLUMNS = ("id", "state", "created", "mode", "width", "height", "seed", "phase",
+               "step", "steps", "prompts", "images", "model", "request")
 
 
 class ImagesError(Exception):
     def __init__(self, status: int, code: str, message: str):
         super().__init__(message)
         self.status, self.code, self.message = status, code, message
+
+
+# ---------------------------------------------------------------- engine client
+# Everything that speaks ComfyUI lives here: plain HTTP, the multipart upload,
+# the WebSocket progress reader and the memory-retry helpers.
 
 
 def _json_request(path: str, body: dict | None = None, timeout: float = 1800) -> dict:
@@ -143,22 +118,6 @@ def free_engine_memory() -> None:
     except Exception:  # noqa: BLE001 - the retry itself reports the real state
         pass
     time.sleep(2)
-
-
-def progress_of(row: sqlite3.Row) -> dict:
-    """Phase, step and percent, plus an ETA measured from real sampling intervals.
-
-    The ETA is stored when step events arrive; a single point measures nothing, so
-    it appears from the second step on and never includes model loading. A UI that
-    receives no ETA must not invent a clock.
-    """
-    steps = row["steps"] or STEPS
-    step = min(row["step"] or 0, steps)
-    percent = 100 if row["state"] == "completed" else round(100 * step / steps)
-    progress = {"phase": row["phase"] or row["state"], "step": step, "steps": steps, "percent": percent}
-    if row["state"] == "running" and row["eta_seconds"] and row["eta_seconds"] > 0:
-        progress["eta_seconds"] = int(row["eta_seconds"])
-    return progress
 
 
 class ProgressSocket:
@@ -247,13 +206,313 @@ class ProgressSocket:
             return
         if message.get("data", {}).get("prompt_id") not in (None, self.prompt_id):
             return
-        kind = message.get("type")
         data = message.get("data") or {}
-        if kind == "progress":
-            try:
-                self.on_progress(int(data.get("value") or 0), int(data.get("max") or STEPS))
-            except Exception:  # noqa: BLE001 - прогресс не должен ломать чтение сокета
-                pass
+        if message.get("type") != "progress":
+            return
+        try:
+            self.on_progress(int(data.get("value") or 0), int(data.get("max") or 1))
+        except Exception:  # noqa: BLE001 - progress must not break the socket reader
+            pass
+
+
+# ------------------------------------------------------------------ model contract
+
+
+@dataclass(frozen=True)
+class Preset:
+    """One sampling preset. Step count is fixed by the model's sigma schedule, so a
+    preset changes guidance only."""
+
+    steps: int
+    cfg: float
+
+    def as_dict(self) -> dict:
+        return {"steps": self.steps, "cfg": self.cfg}
+
+
+@dataclass(frozen=True)
+class ModelSpec:
+    """Everything the service needs to know about one model: what it can do, what
+    it is allowed to produce, which files it uses and how to ask the engine for it.
+
+    A job resolves its spec once, at submit time; validation, progress and metadata
+    then read the same values, so limits can never disagree with the graph."""
+
+    id: str
+    title: str
+    modes: tuple[str, ...]
+    qualities: dict[str, Preset]
+    files: dict[str, str]
+    sigmas: str
+    quality_by_mode: dict[str, str] = field(default_factory=dict)
+    default_quality: str = "fast"
+    multiple: int = 16
+    max_side: int = 1536
+    max_pixels: int = 1024 * 1024
+    cache: dict[str, str] = field(default_factory=dict)
+    sampler: str = "euler"
+
+    # ---- presets -------------------------------------------------------
+    def has_quality(self, quality: str) -> bool:
+        return quality in self.qualities
+
+    def preset(self, quality: str | None) -> Preset:
+        """The named preset, falling back to the model default instead of raising:
+        a stored job may name a preset that a later release renamed."""
+        return self.qualities.get(quality or "", self.qualities[self.default_quality])
+
+    def steps(self, quality: str | None) -> int:
+        return self.preset(quality).steps
+
+    def guidance(self, quality: str | None) -> float:
+        return self.preset(quality).cfg
+
+    def quality_for(self, mode: str, requested: str | None) -> str:
+        """The recipe for a mode unless the caller asked for a preset explicitly."""
+        return requested or self.quality_by_mode.get(mode, self.default_quality)
+
+    # ---- request limits ------------------------------------------------
+    def clamp_side(self, value, default: int, name: str) -> int:
+        try:
+            number = int(value if value is not None else default)
+        except (TypeError, ValueError):
+            raise ImagesError(422, "invalid_size", f"{name}: целое число")
+        if number < MIN_SIDE or number > self.max_side:
+            raise ImagesError(422, "invalid_size", f"{name}: от {MIN_SIDE} до {self.max_side}")
+        return number - (number % self.multiple)
+
+    # ---- descriptions for /health --------------------------------------
+    def limits(self) -> dict:
+        """The wire shape clients use to clamp their own inputs."""
+        return {"id": self.id, "title": self.title, "steps": self.steps(self.default_quality),
+                "multiple": self.multiple, "max_side": self.max_side, "max_pixels": self.max_pixels,
+                "max_items": MAX_ITEMS, "max_variants": MAX_VARIANTS,
+                "default_quality": self.default_quality,
+                "qualities": {name: preset.as_dict() for name, preset in self.qualities.items()},
+                "quality_by_mode": dict(self.quality_by_mode), "modes": list(self.modes)}
+
+    def summary(self) -> dict:
+        """What a client needs to offer the model (and to warm it up)."""
+        return {"id": self.id, "title": self.title, "modes": list(self.modes),
+                "default_quality": self.default_quality, "qualities": sorted(self.qualities)}
+
+    # ---- engine graph --------------------------------------------------
+    def graph(self, *, width: int, height: int, seed: int, prompt: str,
+              cfg: float, reference: str | None = None) -> dict:
+        """ComfyUI graph for this model: its own sigma schedule, euler, CFG from the
+        preset. A reference image goes into the encoder as a VAE latent, the way the
+        official edit template does it, and the edit samples the reference size."""
+        encode: dict = {"clip": ["clip", 0], "prompt": prompt, "negative_prompt": "",
+                        "resolution": max(width, height)}
+        if reference:
+            encode["vae"] = ["vae", 0]
+            encode["images"] = {"image_1": ["load", 0]}
+        graph = {
+            "unet": {"class_type": "UNETLoader",
+                     "inputs": {"unet_name": self.files["unet"], "weight_dtype": "default"}},
+            "clip": {"class_type": "CLIPLoader",
+                     "inputs": {"clip_name": self.files["clip"], "type": self.files["clip_type"]}},
+            "vae": {"class_type": "VAELoader", "inputs": {"vae_name": self.files["vae"]}},
+            "encode": {"class_type": "TextEncodeQwenImage21", "inputs": encode},
+            "noise": {"class_type": "RandomNoise", "inputs": {"noise_seed": seed}},
+            "sampler_sel": {"class_type": "KSamplerSelect", "inputs": {"sampler_name": self.sampler}},
+            "sigmas": {"class_type": "ManualSigmas", "inputs": {"sigmas": self.sigmas}},
+            "guider": {"class_type": "CFGGuider",
+                       "inputs": {"model": ["cache", 0], "positive": ["encode", 0],
+                                  "negative": ["encode", 1], "cfg": cfg}},
+            "cache": {"class_type": "QwenImage21Cache",
+                      "inputs": {"model": ["unet", 0],
+                                 "device": self.cache.get("device", "auto"),
+                                 "dtype": self.cache.get("dtype", "default")}},
+            "sampler": {"class_type": "SamplerCustomAdvanced",
+                        "inputs": {"noise": ["noise", 0], "guider": ["guider", 0],
+                                   "sampler": ["sampler_sel", 0], "sigmas": ["sigmas", 0]}},
+            "decode": {"class_type": "VAEDecode", "inputs": {"samples": ["sampler", 0], "vae": ["vae", 0]}},
+            "save": {"class_type": "SaveImage", "inputs": {"images": ["decode", 0], "filename_prefix": "hub"}},
+        }
+        if reference:
+            graph["load"] = {"class_type": "LoadImage", "inputs": {"image": reference}}
+            graph["sampler"]["inputs"]["latent_image"] = ["encode", 2]
+        else:
+            graph["latent"] = {"class_type": "EmptyLatentImage",
+                               "inputs": {"width": width, "height": height, "batch_size": 1}}
+            graph["sampler"]["inputs"]["latent_image"] = ["latent", 0]
+        return graph
+
+
+# Qwen-Image 2.1 Turbo is the only model on this GPU. It ships an explicit sigma
+# schedule (official ComfyUI template): 8 intervals from 1.0 to 0, sampled with
+# euler. The step count is not free to choose, so quality presets change CFG only.
+QWEN21_TURBO_SIGMAS = "1.0, 0.978453, 0.95418, 0.926626, 0.89508, 0.845148, 0.704534, 0.414568, 0"
+
+# Text-to-image takes the vendor recipe for the turbo checkpoint: CFG 1. An edit
+# takes the vendor recipe for editing: CFG 8, which keeps the reference far closer
+# than CFG 1 does (measured: correlation 0.41 vs 0.27).
+QWEN21_TURBO = ModelSpec(
+    id="qwen-image-2.1-turbo",
+    title="Qwen-Image 2.1 Turbo",
+    modes=(TEXT_TO_IMAGE, IMAGE_EDIT),
+    qualities={"fast": Preset(8, 1.0), "balanced": Preset(8, 4.0), "best": Preset(8, 8.0)},
+    quality_by_mode={TEXT_TO_IMAGE: "fast", IMAGE_EDIT: "best"},
+    files={"unet": "qwen_image_2.1_turbo_bf16.safetensors",
+           "clip": "qwen3vl_8b_int8_convrot.safetensors",
+           "clip_type": "qwen_image",
+           "vae": "qwen_image_2.1_vae_bf16.safetensors"},
+    sigmas=QWEN21_TURBO_SIGMAS,
+    # Vendor cache node: auto uses spare VRAM then RAM, lossless storage.
+    cache={"device": "auto", "dtype": "default"},
+)
+
+MODELS: dict[str, ModelSpec] = {QWEN21_TURBO.id: QWEN21_TURBO}
+DEFAULT_MODEL = QWEN21_TURBO.id
+
+
+def resolve_model(model_id) -> ModelSpec:
+    """The spec behind a requested id, or a 422 naming what is available."""
+    model = MODELS.get(str(model_id or "").strip().lower())
+    if model is None:
+        raise ImagesError(422, "invalid_model", "model: " + ", ".join(MODELS))
+    return model
+
+
+def model_of(row: sqlite3.Row) -> ModelSpec:
+    """The spec a stored job belongs to. Never raises: a job written by an older
+    release must still be readable after its model disappears from the registry."""
+    stored = row["model"] if "model" in row.keys() else None
+    return MODELS.get(stored or DEFAULT_MODEL, MODELS[DEFAULT_MODEL])
+
+
+# ------------------------------------------------------------------ request body
+
+
+@dataclass(frozen=True)
+class JobRequest:
+    """A validated job: everything the queue and the engine need, already legal."""
+
+    model: ModelSpec
+    mode: str
+    prompt: str
+    items: tuple[str, ...]
+    width: int
+    height: int
+    seed: int
+    quality: str
+    variants: int
+    strength: float | None
+    source: bytes | None
+
+    @property
+    def steps(self) -> int:
+        return self.model.steps(self.quality)
+
+    @property
+    def prompts(self) -> list[str]:
+        return list(self.items) or [self.prompt] * self.variants
+
+    def as_dict(self) -> dict:
+        return {"prompt": self.prompt, "items": list(self.items), "width": self.width,
+                "height": self.height, "seed": self.seed, "strength": self.strength,
+                "source": self.source is not None, "quality": self.quality,
+                "variants": self.variants, "model": self.model.id}
+
+
+def validate_request(data: dict) -> JobRequest:
+    """Check a POST /jobs body against the requested model's contract.
+
+    Pure on purpose: no database, no engine, so every rule is testable in isolation.
+    Error codes and messages are the public contract of the service."""
+    if not isinstance(data, dict):
+        raise ImagesError(400, "invalid_body", "Нужен JSON-объект")
+    prompt = str(data.get("prompt") or "").strip()
+    if not prompt or len(prompt) > MAX_PROMPT:
+        raise ImagesError(422, "invalid_prompt", f"prompt: от 1 до {MAX_PROMPT} символов")
+    items_raw = data.get("items") or []
+    if not isinstance(items_raw, list) or len(items_raw) > MAX_ITEMS:
+        raise ImagesError(422, "invalid_items", f"items: не больше {MAX_ITEMS} строк")
+    items = tuple(str(item).strip()[:MAX_ITEM_LENGTH] for item in items_raw if str(item).strip())
+
+    source_data = data.get("source_image")
+    mode = IMAGE_EDIT if source_data is not None else TEXT_TO_IMAGE
+    model = resolve_model(data.get("model") or DEFAULT_MODEL)
+    if source_data is not None and IMAGE_EDIT not in model.modes:
+        raise ImagesError(422, "model_does_not_edit",
+                          f"{model.title} не редактирует изображения: выберите "
+                          + ", ".join(key for key, item in MODELS.items() if IMAGE_EDIT in item.modes))
+
+    requested = data.get("quality")
+    quality = model.quality_for(mode, None if requested is None else str(requested).strip().lower())
+    if not model.has_quality(quality):
+        raise ImagesError(422, "invalid_quality", "quality: " + ", ".join(model.qualities))
+
+    try:
+        variants = int(data.get("variants") if data.get("variants") is not None else 1)
+    except (TypeError, ValueError):
+        raise ImagesError(422, "invalid_variants", "variants: целое число")
+    if variants < 1 or variants > MAX_VARIANTS:
+        raise ImagesError(422, "invalid_variants", f"variants: от 1 до {MAX_VARIANTS}")
+    if variants > 1 and items:
+        raise ImagesError(422, "invalid_variants", "variants и items вместе не поддерживаются")
+
+    width = model.clamp_side(data.get("width"), 1024, "width")
+    height = model.clamp_side(data.get("height"), 1024, "height")
+    if width * height > model.max_pixels:
+        raise ImagesError(422, "invalid_size", f"Не больше {model.max_pixels} пикселей")
+    try:
+        seed = int(data.get("seed") if data.get("seed") is not None else 42)
+    except (TypeError, ValueError):
+        raise ImagesError(422, "invalid_seed", "seed: целое число")
+
+    source = _validated_source(source_data, items)
+    strength = _validated_strength(data.get("strength"), source)
+    return JobRequest(model=model, mode=mode, prompt=prompt, items=items, width=width, height=height,
+                      seed=seed, quality=quality, variants=variants, strength=strength, source=source)
+
+
+def _validated_source(source_data, items: tuple[str, ...]) -> bytes | None:
+    if source_data is None:
+        return None
+    if not isinstance(source_data, dict) or not source_data.get("data_base64"):
+        raise ImagesError(422, "invalid_source", "source_image: нужен data_base64")
+    if items:
+        raise ImagesError(422, "invalid_source", "Редактирование принимает один исходник и один prompt")
+    try:
+        source = base64.b64decode(source_data["data_base64"], validate=False)
+    except Exception:  # noqa: BLE001
+        raise ImagesError(422, "invalid_source", "source_image: некорректный base64")
+    if len(source) > MAX_SOURCE_BYTES:
+        raise ImagesError(413, "source_too_large", "Исходник до 8 МиБ")
+    return source
+
+
+def _validated_strength(strength, source: bytes | None) -> float | None:
+    if strength is None:
+        return None
+    try:
+        value = min(1.0, max(0.0, float(strength)))
+    except (TypeError, ValueError):
+        raise ImagesError(422, "invalid_strength", "strength: число от 0 до 1")
+    if source is None:
+        raise ImagesError(422, "invalid_strength", "strength применим только с source_image")
+    return value
+
+
+def progress_of(row: sqlite3.Row, steps_default: int | None = None) -> dict:
+    """Phase, step and percent, plus an ETA measured from real sampling intervals.
+
+    The ETA is stored when step events arrive; a single point measures nothing, so
+    it appears from the second step on and never includes model loading. A UI that
+    receives no ETA must not invent a clock.
+    """
+    steps = row["steps"] or steps_default or 1
+    step = min(row["step"] or 0, steps)
+    percent = 100 if row["state"] == "completed" else round(100 * step / steps)
+    progress = {"phase": row["phase"] or row["state"], "step": step, "steps": steps, "percent": percent}
+    if row["state"] == "running" and row["eta_seconds"] and row["eta_seconds"] > 0:
+        progress["eta_seconds"] = int(row["eta_seconds"])
+    return progress
+
+
+# ---------------------------------------------------------------------- service
 
 
 class Images:
@@ -318,6 +577,19 @@ class Images:
                                "WHERE state IN ('queued','running')")
         os.chmod(self.db, 0o600)
 
+    def _insert(self, job_id: str, *, state: str, mode: str, width: int, height: int, seed: int,
+                steps: int, prompts: list[str], model: str, request: dict) -> None:
+        """One place that writes a job row, so the column list cannot drift."""
+        placeholders = ", ".join("?" for _ in JOB_COLUMNS)
+        values = {"id": job_id, "state": state, "created": time.time(), "mode": mode, "width": width,
+                  "height": height, "seed": seed, "phase": state, "step": 0, "steps": steps,
+                  "prompts": json.dumps(prompts, ensure_ascii=False), "images": "[]",
+                  "model": model, "request": json.dumps(request, ensure_ascii=False)}
+        with self.lock, self._connection() as connection:
+            connection.execute(
+                f"INSERT INTO jobs({', '.join(JOB_COLUMNS)}) VALUES({placeholders})",
+                tuple(values[column] for column in JOB_COLUMNS))
+
     def _trim(self):
         with self._connection() as connection:
             stale = connection.execute(
@@ -338,28 +610,27 @@ class Images:
             raise ImagesError(404, "job_not_found", "Задача не найдена")
         return row
 
-    @staticmethod
-    def _view(row: sqlite3.Row) -> dict:
-        prompts = json.loads(row["prompts"] or "[]")
+    def _view(self, row: sqlite3.Row) -> dict:
         images = json.loads(row["images"] or "[]")
-        steps = row["steps"] or STEPS
-        step = min(row["step"] or 0, steps)
-        percent = 100 if row["state"] == "completed" else round(100 * step / steps)
         view = {
             "id": row["id"],
             "state": row["state"],
             "mode": row["mode"],
-            "model": (row["model"] if "model" in row.keys() else None) or DEFAULT_MODEL,
+            "model": model_of(row).id,
             "created_at": row["created"],
             "started_at": row["started"],
             "finished_at": row["finished"],
-            "progress": progress_of(row),
+            "progress": progress_of(row, model_of(row).steps(self._request_of(row).get("quality"))),
             "width": row["width"], "height": row["height"], "seed": row["seed"],
             "images": [{**image, "url": f"/api/images/jobs/{row['id']}/images/{image['name']}"} for image in images],
         }
         if row["state"] == "failed":
             view["error"] = {"code": row["error_code"], "message": row["error_message"]}
         return view
+
+    @staticmethod
+    def _request_of(row: sqlite3.Row) -> dict:
+        return json.loads(row["request"] or "{}")
 
     # ---------- auth ----------
     def _token(self) -> str:
@@ -371,6 +642,9 @@ class Images:
 
     # ---------- public ----------
     def health(self) -> dict:
+        """Readiness plus the contract clients clamp their own inputs against.
+
+        The engine is asked live: 'ready' only ever means ComfyUI answered."""
         engine, status = {}, "degraded"
         try:
             stats = _json_request("/system_stats", timeout=8)
@@ -384,110 +658,31 @@ class Images:
         with self.lock:
             running = 1 if self.current else 0
             pending = self.pending.qsize()
+        default = MODELS[DEFAULT_MODEL]
         return {
             "status": status,
-            "model": {"id": MODEL_ID, "title": MODEL_TITLE, "steps": STEPS, "multiple": MULTIPLE,
-                      "max_side": MAX_SIDE, "max_pixels": MAX_PIXELS, "max_items": MAX_ITEMS,
-                      "max_variants": MAX_VARIANTS, "default_quality": DEFAULT_QUALITY,
-                      "qualities": {name: {"steps": preset["steps"], "cfg": preset["cfg"]}
-                                    for name, preset in PRIMARY["qualities"].items()},
-                      "quality_by_mode": PRIMARY["quality_by_mode"],
-                      "modes": PRIMARY["modes"]},
-            "defaults": {"text-to-image": DEFAULT_T2I_MODEL, "image-edit": DEFAULT_EDIT_MODEL},
-            "models": [{"id": model["id"], "title": model["title"], "modes": model["modes"],
-                        "default_quality": model["default_quality"],
-                        "qualities": sorted(model["qualities"].keys())}
-                       for model in MODELS.values()],
+            "model": default.limits(),
+            "defaults": {TEXT_TO_IMAGE: DEFAULT_MODEL, IMAGE_EDIT: DEFAULT_MODEL},
+            "models": [model.summary() for model in MODELS.values()],
             "engine": engine,
             "queue": {"pending": pending, "running": running},
         }
 
     def submit(self, data: dict) -> dict:
-        if not isinstance(data, dict):
-            raise ImagesError(400, "invalid_body", "Нужен JSON-объект")
-        prompt = str(data.get("prompt") or "").strip()
-        if not prompt or len(prompt) > MAX_PROMPT:
-            raise ImagesError(422, "invalid_prompt", f"prompt: от 1 до {MAX_PROMPT} символов")
-        items_raw = data.get("items") or []
-        if not isinstance(items_raw, list) or len(items_raw) > MAX_ITEMS:
-            raise ImagesError(422, "invalid_items", f"items: не больше {MAX_ITEMS} строк")
-        items = [str(item).strip()[:160] for item in items_raw if str(item).strip()]
-        editing = data.get("source_image") is not None
-        model_id = str(data.get("model") or (DEFAULT_EDIT_MODEL if editing else DEFAULT_T2I_MODEL)).strip().lower()
-        model = MODELS.get(model_id)
-        if model is None:
-            raise ImagesError(422, "invalid_model", "model: " + ", ".join(MODELS))
-        presets = model["qualities"]
-        # An edit follows the vendor's editing recipe (higher CFG keeps the
-        # reference); a fresh picture follows the turbo text-to-image recipe.
-        default_quality = model["quality_by_mode"].get("image-edit" if editing else "text-to-image",
-                                                       model["default_quality"])
-        quality = str(data.get("quality") or default_quality).strip().lower()
-        if quality not in presets:
-            raise ImagesError(422, "invalid_quality", "quality: " + ", ".join(presets))
-        try:
-            variants = int(data.get("variants") if data.get("variants") is not None else 1)
-        except (TypeError, ValueError):
-            raise ImagesError(422, "invalid_variants", "variants: целое число")
-        if variants < 1 or variants > MAX_VARIANTS:
-            raise ImagesError(422, "invalid_variants", f"variants: от 1 до {MAX_VARIANTS}")
-        if variants > 1 and items:
-            raise ImagesError(422, "invalid_variants", "variants и items вместе не поддерживаются")
-        width = self._dimension(data.get("width"), 1024, "width")
-        height = self._dimension(data.get("height"), 1024, "height")
-        if width * height > MAX_PIXELS:
-            raise ImagesError(422, "invalid_size", f"Не больше {MAX_PIXELS} пикселей")
-        try:
-            seed = int(data.get("seed") if data.get("seed") is not None else 42)
-        except (TypeError, ValueError):
-            raise ImagesError(422, "invalid_seed", "seed: целое число")
-        source = None
-        source_data = data.get("source_image")
-        if source_data is not None:
-            if not isinstance(source_data, dict) or not source_data.get("data_base64"):
-                raise ImagesError(422, "invalid_source", "source_image: нужен data_base64")
-            if items:
-                raise ImagesError(422, "invalid_source", "Редактирование принимает один исходник и один prompt")
-            try:
-                source = base64.b64decode(source_data["data_base64"], validate=False)
-            except Exception:  # noqa: BLE001
-                raise ImagesError(422, "invalid_source", "source_image: некорректный base64")
-            if len(source) > MAX_SOURCE_BYTES:
-                raise ImagesError(413, "source_too_large", "Исходник до 8 МиБ")
-        strength = data.get("strength")
-        if strength is not None:
-            try:
-                strength = min(1.0, max(0.0, float(strength)))
-            except (TypeError, ValueError):
-                raise ImagesError(422, "invalid_strength", "strength: число от 0 до 1")
-            if source is None:
-                raise ImagesError(422, "invalid_strength", "strength применим только с source_image")
-        if source is not None and "image-edit" not in model["modes"]:
-            raise ImagesError(422, "model_does_not_edit",
-                              f"{model['title']} не редактирует изображения: выберите "
-                              + ", ".join(key for key, item in MODELS.items() if "image-edit" in item["modes"]))
+        request = validate_request(data)
         job_id = str(uuid.uuid4())
-        mode = "image-edit" if source else "text-to-image"
-        prompts = items or [prompt] * variants
-        steps = presets[quality]["steps"]
-        request = {"prompt": prompt, "items": items, "width": width, "height": height,
-                   "seed": seed, "strength": strength, "source": bool(source),
-                   "quality": quality, "variants": variants, "model": model_id}
-        with self.lock, self._connection() as connection:
-            connection.execute(
-                "INSERT INTO jobs(id,state,created,mode,width,height,seed,phase,step,steps,prompts,images,model,request) "
-                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                (job_id, "queued", time.time(), mode, width, height, seed, "queued", 0, steps,
-                 json.dumps(prompts, ensure_ascii=False), "[]", model_id,
-                 json.dumps(request, ensure_ascii=False)))
-        if source is not None:
+        self._insert(job_id, state="queued", mode=request.mode, width=request.width,
+                     height=request.height, seed=request.seed, steps=request.steps,
+                     prompts=request.prompts, model=request.model.id, request=request.as_dict())
+        if request.source is not None:
             folder = self.files / job_id
             folder.mkdir(parents=True, exist_ok=True, mode=0o700)
-            (folder / "source.png").write_bytes(source)
-        # Публикуем задачу только после коммита: воркер не должен увидеть несуществующую строку.
+            (folder / "source.png").write_bytes(request.source)
+        # The job is published only after the commit: the worker must never see a
+        # row that does not exist yet.
         self.pending.put(job_id)
         self._trim()
-        return self._view(self._row(job_id))
+        return self.job(job_id)
 
     def warmup(self, data: dict) -> dict:
         """Load a model into the engine now and report progress as a job.
@@ -498,22 +693,15 @@ class Images:
         """
         if not isinstance(data, dict):
             raise ImagesError(400, "invalid_body", "Нужен JSON-объект")
-        model_id = str(data.get("model") or "").strip().lower()
-        model = MODELS.get(model_id)
-        if model is None:
-            raise ImagesError(422, "invalid_model", "model: " + ", ".join(MODELS))
+        model = resolve_model(data.get("model"))
         job_id = str(uuid.uuid4())
         request = {"prompt": "warmup", "items": [], "width": 256, "height": 256, "seed": 1,
-                   "strength": None, "source": False, "quality": "fast", "variants": 1,
-                   "model": model_id, "warmup": True}
-        with self.lock, self._connection() as connection:
-            connection.execute(
-                "INSERT INTO jobs(id,state,created,mode,width,height,seed,phase,step,steps,prompts,images,model,request) "
-                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                (job_id, "queued", time.time(), "warmup", 256, 256, 1, "queued", 0, 1,
-                 json.dumps(["warmup"]), "[]", model_id, json.dumps(request, ensure_ascii=False)))
+                   "strength": None, "source": False, "quality": model.default_quality,
+                   "variants": 1, "model": model.id, "warmup": True}
+        self._insert(job_id, state="queued", mode="warmup", width=256, height=256, seed=1,
+                     steps=1, prompts=["warmup"], model=model.id, request=request)
         self.pending.put(job_id)
-        return self._view(self._row(job_id))
+        return self.job(job_id)
 
     def job(self, job_id: str) -> dict:
         return self._view(self._row(job_id))
@@ -532,14 +720,18 @@ class Images:
         return {"items": [self._view(row) for row in rows]}
 
     def metadata(self, job_id: str) -> dict:
+        """What actually produced this job, read back through the same spec that
+        validated it. An unknown preset in an old row falls back to the default
+        instead of failing, because metadata must stay readable."""
         row = self._row(job_id)
-        return {"id": row["id"], "state": row["state"], "request": json.loads(row["request"] or "{}"),
-                "inference": {"model": (row["model"] if "model" in row.keys() else None) or MODEL_ID,
-                              "quality": json.loads(row["request"] or "{}").get("quality", DEFAULT_QUALITY),
-                              "steps": row["steps"] or STEPS,
-                              "guidance": MODELS[(row["model"] if "model" in row.keys() else None) or MODEL_ID]
-                              ["qualities"][json.loads(row["request"] or "{}").get("quality", DEFAULT_QUALITY)]["cfg"],
-                              "sampler": "euler"},
+        request = self._request_of(row)
+        model = model_of(row)
+        quality = request.get("quality") if model.has_quality(request.get("quality") or "") \
+            else model.default_quality
+        return {"id": row["id"], "state": row["state"], "request": request,
+                "inference": {"model": model.id, "quality": quality,
+                              "steps": row["steps"] or model.steps(quality),
+                              "guidance": model.guidance(quality), "sampler": model.sampler},
                 "images": json.loads(row["images"] or "[]")}
 
     def cancel(self, job_id: str) -> dict:
@@ -565,17 +757,6 @@ class Images:
         if not path.is_file():
             raise ImagesError(404, "image_not_found", "Изображение не найдено")
         return path
-
-    # ---------- validation helpers ----------
-    @staticmethod
-    def _dimension(value, default: int, name: str) -> int:
-        try:
-            number = int(value if value is not None else default)
-        except (TypeError, ValueError):
-            raise ImagesError(422, "invalid_size", f"{name}: целое число")
-        if number < 256 or number > MAX_SIDE:
-            raise ImagesError(422, "invalid_size", f"{name}: от 256 до {MAX_SIDE}")
-        return number - (number % MULTIPLE)
 
     # ---------- worker ----------
     def _worker(self):
@@ -603,11 +784,14 @@ class Images:
             connection.execute(f"UPDATE jobs SET {assignments} WHERE id=?", (*fields.values(), job_id))
 
     def _fail(self, job_id: str, code: str, message: str):
-        # Отменённая задача остаётся отменённой: ошибка движка после interrupt её не переписывает.
+        # A cancelled job stays cancelled: an engine error after interrupt must not rewrite it.
         if self._row(job_id)["state"] == "cancelled":
             return
         self._update(job_id, state="failed", phase="failed", finished=time.time(),
                      error_code=code, error_message=message)
+
+    def _state(self, job_id: str) -> str:
+        return self._row(job_id)["state"]
 
     def _run(self, job_id: str):
         with self.lock:
@@ -618,56 +802,63 @@ class Images:
             self.current_prompt = None
             self._update(job_id, state="running", started=time.time(), phase="prepare", step=0)
         prompts = json.loads(row["prompts"] or "[]")
-        request = json.loads(row["request"] or "{}")
+        request = self._request_of(row)
         (self.files / job_id).mkdir(parents=True, exist_ok=True, mode=0o700)
         image_name = None
         if request.get("source"):
             self._update(job_id, phase="upload")
             image_name = _upload_png(f"source-{job_id[:8]}.png", (self.files / job_id / "source.png").read_bytes())
-        denoise = 1.0
-        if image_name and request.get("strength") is not None:
-            denoise = round(0.55 + 0.45 * float(request["strength"]), 3)
+        # NOTE: `strength` is validated, stored and reported in metadata, but the
+        # Qwen-Image-2.1 edit template samples the reference through the encoder and
+        # exposes no denoise knob, so the graph currently ignores it. It is kept in the
+        # contract because clients already send it; wiring it needs engine measurements.
         produced = []
         for index, prompt in enumerate(prompts, start=1):
-            try:
-                png = self._generate(row, request, prompt, job_id, index, image_name, denoise)
-            except ImagesError as error:
-                if not is_out_of_memory(error.message):
-                    raise
-                # One controlled retry: free the engine cache, then run the same
-                # prompt once. A second failure is reported as the job's error.
-                self._update(job_id, phase="prepare")
-                free_engine_memory()
-                png = self._generate(row, request, prompt, job_id, index, image_name, denoise)
+            png = self._generate_with_retry(row, request, prompt, job_id, index, image_name)
             name = f"image-{index:02d}.png"
             (self.files / job_id / name).write_bytes(png)
             produced.append({"name": name, "prompt": prompt, "seed": row["seed"], "width": row["width"],
                              "height": row["height"], "bytes": len(png)})
             self._update(job_id, images=json.dumps(produced, ensure_ascii=False))
-        if self._row(job_id)["state"] == "cancelled":
+        if self._state(job_id) == "cancelled":
             return
-        self._update(job_id, state="completed", phase="done", step=row["steps"] or STEPS, finished=time.time())
+        self._update(job_id, state="completed", phase="done",
+                     step=self._row(job_id)["steps"], finished=time.time())
 
-    def _generate(self, row, request, prompt, job_id, index, image_name, denoise) -> bytes:
-        if self._row(job_id)["state"] == "cancelled":
-            raise ImagesError(409, "cancelled", "Задача отменена")
-        model_id = (row["model"] if "model" in row.keys() else None) or DEFAULT_MODEL
-        model = MODELS.get(model_id, MODELS[DEFAULT_MODEL])
-        presets = model["qualities"]
-        quality = presets.get(request.get("quality") or model["default_quality"], presets[model["default_quality"]])
-        if request.get("warmup"):
-            # One step is enough to prove the weights are resident; the image itself
-            # is a by-product and is never shown to the user.
-            quality = {**quality, "steps": 1}
-        graph = self._workflow_qwen21(row["width"], row["height"], row["seed"] + index - 1, prompt,
-                                      quality, model["files"], model.get("cache"), image_name, denoise)
+    def _generate_with_retry(self, row, request, prompt, job_id, index, image_name) -> bytes:
+        """Generate one image; after an out-of-memory failure, free the engine and
+        try the same prompt exactly once. A second failure is the job's error."""
+        try:
+            return self._generate(row, request, prompt, job_id, index, image_name)
+        except ImagesError as error:
+            if not is_out_of_memory(error.message):
+                raise
+            self._update(job_id, phase="prepare")
+            free_engine_memory()
+            return self._generate(row, request, prompt, job_id, index, image_name)
+
+    def _generate(self, row, request, prompt, job_id, index, image_name) -> bytes:
+        model = model_of(row)
+        quality = request.get("quality")
+        # A warm-up is one step: enough to prove the weights are resident, and its
+        # image is a by-product that is never shown.
+        steps = 1 if request.get("warmup") else model.steps(quality)
+        graph = model.graph(width=row["width"], height=row["height"], seed=row["seed"] + index - 1,
+                            prompt=prompt, cfg=model.guidance(quality), reference=image_name)
         client_id = f"hub-{job_id[:8]}"
+        prompt_id = self._submit_graph(job_id, graph, client_id)
+        entry = self._watch(job_id, prompt_id, client_id, steps)
+        return self._png_of(entry)
+
+    def _submit_graph(self, job_id: str, graph: dict, client_id: str) -> str:
+        if self._state(job_id) == "cancelled":
+            raise ImagesError(409, "cancelled", "Задача отменена")
         submitted = _json_request("/prompt", {"prompt": graph, "client_id": client_id})
         prompt_id = submitted.get("prompt_id")
         if not prompt_id:
             raise ImagesError(502, "engine_rejected", "ComfyUI не принял задачу")
         with self.lock:
-            cancelled = self._row(job_id)["state"] == "cancelled"
+            cancelled = self._state(job_id) == "cancelled"
             if not cancelled:
                 self.current_prompt = prompt_id
         if cancelled:
@@ -676,38 +867,44 @@ class Images:
             except Exception:  # noqa: BLE001 - cancellation remains authoritative
                 pass
             raise ImagesError(409, "cancelled", "Задача отменена")
+        return prompt_id
 
-        def on_progress(step, steps):
-            # ETA from the interval between consecutive step events, never from a
-            # single point and never including model loading.
-            now = time.time()
-            with self.lock:
-                current = self._row(job_id)
-                previous_at, previous_step = current["sampling_last"], current["sampling_step"]
-                eta = current["eta_seconds"]
-                if previous_at and previous_step and step > previous_step and step < steps:
-                    per_step = (now - previous_at) / (step - previous_step)
-                    if per_step > 0:
-                        eta = max(1, round(per_step * (steps - step)))
-                self._update(job_id, phase="sampling", step=step, steps=steps, sampling_last=now,
-                             sampling_step=step, eta_seconds=eta,
-                             sampling_started=current["sampling_started"] or now)
+    def _on_step(self, job_id: str, step: int, steps: int) -> None:
+        """ETA from the interval between consecutive step events, never from a
+        single point and never including model loading."""
+        now = time.time()
+        with self.lock:
+            current = self._row(job_id)
+            previous_at, previous_step = current["sampling_last"], current["sampling_step"]
+            eta = current["eta_seconds"]
+            if previous_at and previous_step and step > previous_step and step < steps:
+                per_step = (now - previous_at) / (step - previous_step)
+                if per_step > 0:
+                    eta = max(1, round(per_step * (steps - step)))
+            self._update(job_id, phase="sampling", step=step, steps=steps, sampling_last=now,
+                         sampling_step=step, eta_seconds=eta,
+                         sampling_started=current["sampling_started"] or now)
 
-        reader = ProgressSocket(prompt_id, client_id, on_progress).start()
+    def _watch(self, job_id: str, prompt_id: str, client_id: str, steps: int) -> dict:
+        """Follow the engine until this prompt has a history entry, reporting real
+        step counters on the way. Returns the entry; the PNG comes from it directly."""
+        reader = ProgressSocket(prompt_id, client_id,
+                                lambda step, total: self._on_step(job_id, step, total)).start()
         deadline = time.time() + 1800
-        entry = None
-        while time.time() < deadline:
-            history = _json_request(f"/history/{prompt_id}", timeout=30)
-            if prompt_id in history:
-                entry = history[prompt_id]
-                break
-            if self._row(job_id)["state"] == "cancelled":
-                reader.stop.set()
-                raise ImagesError(409, "cancelled", "Задача отменена")
-            time.sleep(1)
-        reader.stop.set()
-        if entry is None:
+        try:
+            while time.time() < deadline:
+                entry = _json_request(f"/history/{prompt_id}", timeout=30).get(prompt_id)
+                if entry is not None:
+                    return entry
+                if self._state(job_id) == "cancelled":
+                    raise ImagesError(409, "cancelled", "Задача отменена")
+                time.sleep(1)
             raise ImagesError(504, "engine_timeout", "ComfyUI не завершил задачу за 30 минут")
+        finally:
+            reader.stop.set()
+
+    @staticmethod
+    def _png_of(entry: dict) -> bytes:
         if (entry.get("status") or {}).get("status_str") == "error":
             raise ImagesError(502, "engine_error", "ComfyUI вернул ошибку генерации")
         outputs = [image for output in (entry.get("outputs") or {}).values() for image in output.get("images", [])]
@@ -718,48 +915,6 @@ class Images:
                                         "subfolder": image.get("subfolder", ""),
                                         "type": image.get("type", "output")})
         return _binary_request(f"/view?{query}")
-
-    @staticmethod
-    def _workflow_qwen21(width: int, height: int, seed: int, prompt: str, quality: dict, files: dict,
-                         cache: dict | None = None, image_name: str | None = None, denoise: float = 1.0) -> dict:
-        """Qwen-Image 2.1 Turbo graph: the model's own sigma schedule, euler, CFG
-        from the preset. A reference image goes into the encoder as a VAE latent,
-        the same way the official edit template does it."""
-        encode = {"clip": ["clip", 0], "prompt": prompt, "negative_prompt": "", "resolution": max(width, height)}
-        if image_name:
-            encode["vae"] = ["vae", 0]
-            encode["images"] = {"image_1": ["load", 0]}
-        graph = {
-            "unet": {"class_type": "UNETLoader", "inputs": {"unet_name": files["unet"], "weight_dtype": "default"}},
-            "clip": {"class_type": "CLIPLoader", "inputs": {"clip_name": files["clip"], "type": files["clip_type"]}},
-            "vae": {"class_type": "VAELoader", "inputs": {"vae_name": files["vae"]}},
-            "encode": {"class_type": "TextEncodeQwenImage21", "inputs": encode},
-            "noise": {"class_type": "RandomNoise", "inputs": {"noise_seed": seed}},
-            "sampler_sel": {"class_type": "KSamplerSelect", "inputs": {"sampler_name": "euler"}},
-            "sigmas": {"class_type": "ManualSigmas", "inputs": {"sigmas": files.get("sigmas", QWEN21_TURBO_SIGMAS)}},
-            "guider": {"class_type": "CFGGuider",
-                       "inputs": {"model": ["cache", 0], "positive": ["encode", 0],
-                                  "negative": ["encode", 1], "cfg": quality["cfg"]}},
-            "cache": {"class_type": "QwenImage21Cache",
-                      "inputs": {"model": ["unet", 0],
-                                 "device": (cache or {}).get("device", "auto"),
-                                 "dtype": (cache or {}).get("dtype", "default")}},
-            "sampler": {"class_type": "SamplerCustomAdvanced",
-                        "inputs": {"noise": ["noise", 0], "guider": ["guider", 0],
-                                   "sampler": ["sampler_sel", 0], "sigmas": ["sigmas", 0],
-                                   "latent_image": ["latent", 0]}},
-            "decode": {"class_type": "VAEDecode", "inputs": {"samples": ["sampler", 0], "vae": ["vae", 0]}},
-            "save": {"class_type": "SaveImage", "inputs": {"images": ["decode", 0], "filename_prefix": "hub"}},
-        }
-        if image_name:
-            # An edit samples the reference size, so the empty latent is not used.
-            graph["load"] = {"class_type": "LoadImage", "inputs": {"image": image_name}}
-            del graph["sampler"]["inputs"]["latent_image"]
-            graph["sampler"]["inputs"]["latent_image"] = ["encode", 2]
-        else:
-            graph["latent"] = {"class_type": "EmptyLatentImage",
-                               "inputs": {"width": width, "height": height, "batch_size": 1}}
-        return graph
 
     # ---------- HTTP ----------
     def handle(self, handler, action: str):

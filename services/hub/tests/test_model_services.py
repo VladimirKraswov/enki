@@ -2,6 +2,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import sys
 import tempfile
 import threading
 import unittest
@@ -10,6 +11,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 spec = importlib.util.spec_from_file_location("hub", Path(__file__).parents[1] / "server.py")
 m = importlib.util.module_from_spec(spec)
+# dataclasses in a module loaded by path need it registered first.
+sys.modules[spec.name] = m
 spec.loader.exec_module(m)
 
 

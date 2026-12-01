@@ -1,7 +1,9 @@
-import importlib.util,json,tempfile,time,unittest,uuid
+import sys, importlib.util,json,tempfile,time,unittest,uuid
 from pathlib import Path
 from unittest.mock import patch
-sp=importlib.util.spec_from_file_location('hub',Path(__file__).parents[1]/'server.py');m=importlib.util.module_from_spec(sp);sp.loader.exec_module(m)
+sp=importlib.util.spec_from_file_location('hub',Path(__file__).parents[1]/'server.py');m = importlib.util.module_from_spec(sp)
+sys.modules[sp.name] = m
+sp.loader.exec_module(m)
 class ProjectMemory(unittest.TestCase):
  def setUp(self):
   self.tmp=tempfile.TemporaryDirectory();self.h=m.Hub(Path(self.tmp.name));self.a=self.h.authenticate(self.h.provision('Mac','macos')['token']);self.b=self.h.authenticate(self.h.provision('Windows','windows')['token']);self.project=str(uuid.uuid4());self.call({'action':'project','id':self.project,'title':'Project'})

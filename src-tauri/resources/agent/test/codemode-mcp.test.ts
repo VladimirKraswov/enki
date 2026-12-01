@@ -23,7 +23,9 @@ it("delivers the image service's intermediate progress over stdio and returns th
     await new Promise<void>((resolve, reject) => service.listen(0, "127.0.0.1", resolve).once("error", reject));
     const address = service.address();
     if (!address || typeof address === "string") throw Error("missing loopback test address");
-    for (const file of ["codemode.mjs", "codemode-core.mjs", "image-generation-core.mjs", "image-generation-context.mjs"])
+    for (const file of ["codemode.mjs", "codemode-core.mjs", "image-generation-core.mjs",
+      "image-generation-context.mjs", "image-generation-http.mjs", "image-generation-png.mjs",
+      "image-generation-request.mjs"])
       await copyFile(new URL(`../../shared/${file}`, import.meta.url), path.join(root, file));
     await symlink(fileURLToPath(new URL("../node_modules", import.meta.url)), path.join(root, "node_modules"), "junction");
     const config = path.join(root, "images.json");

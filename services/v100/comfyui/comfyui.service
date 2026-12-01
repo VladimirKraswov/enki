@@ -1,0 +1,24 @@
+[Unit]
+Description=Enki image engine (ComfyUI, Qwen-Image 2.1 Turbo)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=vladimir
+WorkingDirectory=/home/vladimir/comfyui
+Environment=PATH=/home/vladimir/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=HF_HUB_ENABLE_HF_TRANSFER=1
+# V100 has fp16 tensor cores and no bf16/fp8 hardware, so the unet and the text
+# encoder run in fp16. The VAE keeps its default precision: --fp32-vae makes cuDNN
+# conv3d fail on this card and --fp16-vae produces black frames (both measured).
+# Attention goes through PyTorch SDPA because flash-attn does not build for sm_70,
+# and 1 GiB stays reserved for the driver.
+ExecStart=/home/vladimir/comfy-vf/bin/python main.py --listen 0.0.0.0 --port 8188 \
+  --fp16-unet --fp16-text-enc --use-pytorch-cross-attention --reserve-vram 1
+Restart=on-failure
+RestartSec=10
+TimeoutStartSec=300
+
+[Install]
+WantedBy=multi-user.target

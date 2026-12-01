@@ -1,4 +1,6 @@
+import dataclasses
 import importlib.util
+import sys
 import tempfile
 import time
 import json
@@ -8,6 +10,8 @@ from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location("images", Path(__file__).parents[1] / "images.py")
 images = importlib.util.module_from_spec(spec)
+# dataclasses in this module need the module registered before it executes.
+sys.modules["images"] = images
 spec.loader.exec_module(images)
 
 
@@ -187,8 +191,8 @@ class ImagesService(unittest.TestCase):
     def test_a_model_that_cannot_edit_refuses_a_source_image(self):
         # The guard stays even with one model: a future text-only entry must not
         # silently ignore a reference image.
-        only_t2i = {"text-only": {**images.MODELS["qwen-image-2.1-turbo"], "id": "text-only",
-                                  "modes": ["text-to-image"]}}
+        only_t2i = {"text-only": dataclasses.replace(images.MODELS["qwen-image-2.1-turbo"],
+                                                     id="text-only", modes=("text-to-image",))}
         with patch.dict(images.MODELS, only_t2i, clear=True):
             with self.assertRaises(images.ImagesError) as error:
                 self.service.submit({"prompt": "test", "model": "text-only",
@@ -197,8 +201,8 @@ class ImagesService(unittest.TestCase):
 
     def test_qwen21_graph_uses_its_own_sigma_schedule_and_the_vendor_cache(self):
         model = images.MODELS["qwen-image-2.1-turbo"]
-        graph = self.service._workflow_qwen21(768, 512, 5, "a red fox", model["qualities"]["fast"],
-                                              model["files"], model.get("cache"))
+        graph = model.graph(width=768, height=512, seed=5, prompt="a red fox",
+                            cfg=model.guidance("fast"))
         self.assertEqual(graph["unet"]["inputs"]["unet_name"], "qwen_image_2.1_turbo_bf16.safetensors")
         self.assertEqual(graph["clip"]["inputs"]["type"], "qwen_image")
         self.assertEqual(graph["sampler"]["class_type"], "SamplerCustomAdvanced")
@@ -210,12 +214,15 @@ class ImagesService(unittest.TestCase):
         self.assertEqual(graph["guider"]["inputs"]["model"], ["cache", 0])
         self.assertEqual(graph["guider"]["inputs"]["cfg"], 1.0)
         self.assertEqual(graph["latent"]["inputs"]["width"], 768)
+        self.assertEqual(graph["latent"]["inputs"]["height"], 512)
+        self.assertEqual(graph["sampler"]["inputs"]["latent_image"], ["latent", 0])
+        # No reference image in a text-to-image graph.
         self.assertNotIn("load", graph)
 
     def test_qwen21_edit_graph_samples_the_reference_size(self):
         model = images.MODELS["qwen-image-2.1-turbo"]
-        graph = self.service._workflow_qwen21(768, 768, 5, "make it blue", model["qualities"]["best"],
-                                              model["files"], model.get("cache"), "source.png", 0.8)
+        graph = model.graph(width=768, height=768, seed=5, prompt="make it blue",
+                            cfg=model.guidance("best"), reference="source.png")
         self.assertEqual(graph["load"]["class_type"], "LoadImage")
         self.assertEqual(graph["encode"]["inputs"]["images"], {"image_1": ["load", 0]})
         self.assertEqual(graph["encode"]["inputs"]["vae"], ["vae", 0])
@@ -244,7 +251,7 @@ class ImagesService(unittest.TestCase):
         view = self.service.warmup({"model": "qwen-image-2.1-turbo"})
         captured = {}
 
-        def fake_generate(row, request, prompt, job_id, index, image_name, denoise):
+        def fake_generate(row, request, prompt, job_id, index, image_name):
             captured["request"] = request
             return b"png"
 
@@ -253,32 +260,60 @@ class ImagesService(unittest.TestCase):
         self.assertTrue(captured["request"].get("warmup"))
         self.assertEqual(self.service._row(view["id"])["steps"], 1)
 
-    # ---------- Qwen-Image 2.1 Turbo ----------
-    def test_qwen21_graph_uses_its_own_sigma_schedule_and_guider(self):
-        model = images.MODELS["qwen-image-2.1-turbo"]
-        graph = self.service._workflow_qwen21(768, 512, 5, "a red fox", model["qualities"]["fast"], model["files"])
-        self.assertEqual(graph["unet"]["inputs"]["unet_name"], "qwen_image_2.1_turbo_bf16.safetensors")
-        self.assertEqual(graph["clip"]["inputs"]["type"], "qwen_image")
-        self.assertEqual(graph["sampler"]["class_type"], "SamplerCustomAdvanced")
-        self.assertEqual(graph["sigmas"]["inputs"]["sigmas"], images.QWEN21_TURBO_SIGMAS)
-        self.assertEqual(graph["sampler_sel"]["inputs"]["sampler_name"], "euler")
-        self.assertEqual(graph["guider"]["inputs"]["cfg"], 1.0)
-        self.assertEqual(graph["latent"]["inputs"]["width"], 768)
-        self.assertEqual(graph["latent"]["inputs"]["height"], 512)
-        # No reference image in a text-to-image graph.
-        self.assertNotIn("load", graph)
-        self.assertEqual(graph["sampler"]["inputs"]["latent_image"], ["latent", 0])
+    # ---------- the model contract is the only source of limits ----------
+    def test_the_job_row_and_the_insert_helper_cannot_drift_apart(self):
+        """A column added to the table but not to JOB_COLUMNS (or the other way
+        round) breaks every insert; the guard fails at review time, not in prod."""
+        with self.service._connection() as connection:
+            columns = {row[1] for row in connection.execute("PRAGMA table_info(jobs)")}
+        self.assertTrue(set(images.JOB_COLUMNS) <= columns,
+                        f"JOB_COLUMNS names columns the table lacks: {set(images.JOB_COLUMNS) - columns}")
 
-    def test_qwen21_edit_graph_samples_the_reference_size(self):
-        model = images.MODELS["qwen-image-2.1-turbo"]
-        graph = self.service._workflow_qwen21(768, 768, 5, "make it blue", model["qualities"]["best"],
-                                              model["files"], model.get("cache"), "source.png", 0.8)
-        self.assertEqual(graph["load"]["class_type"], "LoadImage")
-        self.assertEqual(graph["encode"]["inputs"]["images"], {"image_1": ["load", 0]})
-        self.assertEqual(graph["encode"]["inputs"]["vae"], ["vae", 0])
-        self.assertEqual(graph["sampler"]["inputs"]["latent_image"], ["encode", 2])
-        self.assertNotIn("latent", graph)
-        self.assertEqual(graph["guider"]["inputs"]["cfg"], 8.0)
+    def test_each_model_carries_its_own_limits_instead_of_the_default_model(self):
+        # A smaller model must clamp to its own contract, not to Qwen's.
+        small = dataclasses.replace(images.QWEN21_TURBO, id="small", max_side=512,
+                                    max_pixels=250_000, multiple=8,
+                                    qualities={"fast": images.Preset(4, 1.0)})
+        with patch.dict(images.MODELS, {"small": small}, clear=True):
+            self.assertEqual(images.validate_request({"prompt": "test", "model": "small",
+                                                      "width": 500, "height": 500}).width, 496)
+            with self.assertRaises(images.ImagesError) as side:
+                images.validate_request({"prompt": "test", "model": "small", "width": 1024})
+            self.assertIn("от 256 до 512", side.exception.message)
+            with self.assertRaises(images.ImagesError) as area:
+                images.validate_request({"prompt": "test", "model": "small", "width": 512, "height": 512})
+            self.assertEqual(area.exception.code, "invalid_size")
+
+    def test_validation_is_pure_and_never_touches_the_database_or_the_engine(self):
+        """validate_request is a function of the body: no queue, no SQLite, no ComfyUI."""
+        request = images.validate_request({"prompt":  " a cat ", "items": ["  one ", ""]})
+        self.assertEqual(request.prompt, "a cat")
+        self.assertEqual(request.items, ("one",))
+        self.assertEqual(request.mode, images.TEXT_TO_IMAGE)
+        # Text-to-image takes the turbo recipe, an edit takes the editing recipe.
+        self.assertEqual(request.quality, "fast")
+        edited = images.validate_request({"prompt": "test", "model": images.DEFAULT_MODEL,
+                                          "source_image": {"data_base64": "AAAA"}})
+        self.assertEqual((edited.mode, edited.quality), (images.IMAGE_EDIT, "best"))
+        # An explicit preset still wins over the recipe.
+        chosen = images.validate_request({"prompt": "test", "quality": "balanced"})
+        self.assertEqual(chosen.quality, "balanced")
+        self.assertEqual((chosen.width, chosen.height, chosen.seed), (1024, 1024, 42))
+        # A set of items replaces the plain prompt entirely.
+        self.assertEqual(request.prompts, ["one"])
+        self.assertEqual(images.validate_request({"prompt": "test", "variants": 3}).prompts,
+                         ["test"] * 3)
+
+    def test_metadata_survives_a_preset_that_a_later_release_renamed(self):
+        """Old rows stay readable: an unknown preset falls back to the model default."""
+        view = self.service.submit({"prompt": "test"})
+        self.service._update(view["id"], request=json.dumps(
+            {"prompt": "test", "quality": "ultra", "width": 1024, "height": 1024, "seed": 42,
+             "source": False, "variants": 1, "model": images.DEFAULT_MODEL}))
+        meta = self.service.metadata(view["id"])
+        self.assertEqual(meta["inference"]["quality"], images.MODELS[images.DEFAULT_MODEL].default_quality)
+        self.assertEqual(meta["inference"]["guidance"], 1.0)
+        self.assertEqual(meta["inference"]["sampler"], "euler")
 
     def test_qwen21_accepts_both_modes_and_its_own_presets(self):
         t2i = self.service.submit({"prompt": "test", "model": "qwen-image-2.1-turbo"})
