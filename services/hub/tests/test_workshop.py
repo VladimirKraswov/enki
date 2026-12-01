@@ -111,6 +111,39 @@ class Exchange(unittest.TestCase):
         self.assertEqual(agents[0]['device'], self.win['id'])
         self.assertNotIn('online', agents[0])
 
+    def test_piggybacked_session_history_never_loses_the_real_request(self):
+        # Приложение привязывает к каждому обмену пакет session-history (`records`),
+        # иногда как null. Раньше Hub считал поле неизвестным и отбрасывал весь
+        # запрос: агенты не регистрировались, а диагностика не сохранялась.
+        for records in (None, [{'id': 'call-1', 'error': 'timeout'}]):
+            registered = self.call('presence', self.win, {'agent':'enki','session':'win-session','records':records})
+            self.assertEqual(registered, {'device':self.win['id'], 'agent':'enki',
+                                         'session':'win-session', 'registered':True})
+        self.assertEqual([a['session'] for a in self.call('status')['agents']], ['win-session'])
+        log = self.call('logs', self.win, dict(requestId='log-1', agent='enki', session='win-session',
+                          level='error', code='runtime.prepare', operation='call-1', detail='code 1',
+                          records=[{'id':'call-1','error':'timeout'}]))
+        stored = self.call('logs', self.win, query={'session':['win-session']})['items'][0]['payload']
+        self.assertNotIn('records', stored)
+        self.assertEqual(stored['code'], 'runtime.prepare')
+        message = self.call('messages', data=self.message())
+        ack = dict(id=message['id'], agent='workshop', session='win-session', records=None)
+        self.assertEqual(self.call('ack', self.win, ack), {'id':message['id'], 'acknowledged':True})
+
+    def test_piggybacked_session_history_is_still_validated(self):
+        for body in ({'agent':'enki','session':'win-session','records':'trace'},
+                     {'agent':'enki','session':'win-session','records':[3]},
+                     {'agent':'enki','session':'win-session','records':[{'id':'x'}]*201},
+                     {'agent':'enki','session':'win-session','model':'gpt'},
+                     {'agent':'enki','records':None}):
+            with self.subTest(body=sorted(body)), self.assertRaises(m.Fault) as error:
+                self.call('presence', self.win, body)
+            self.assertEqual(error.exception.status, 400)
+        with self.assertRaises(m.Fault) as error:
+            self.call('logs', self.win, dict(requestId='log-1', agent='enki', session='win-session',
+                          level='error', code='runtime.prepare', operation='call-1', detail='', records={'id':'x'}))
+        self.assertEqual(error.exception.status, 400)
+
     def test_automatic_ingest_failures_are_retrievable_by_original_session_and_device(self):
         record = dict(engine='pi',sessionId='win-session',id='reply',role='assistant',created=1,
                       tools=[dict(id='tool-1',name='bash',status='error',error='password=hidden timeout',durationMs=1800000)])

@@ -8,6 +8,35 @@ import hashlib
 import json
 import re
 import time
+import os
+
+WORKSHOP_LOCK = '/var/lib/enki-hub/workshop-lock.json'
+
+def _workshop_lock():
+    try:
+        raw = open(WORKSHOP_LOCK, encoding='utf-8').read()
+        if len(raw) > 4096: raise ValueError()
+        return json.loads(raw)
+    except Exception:
+        return None
+
+def _write_workshop_lock(value):
+    tmp = WORKSHOP_LOCK + '.tmp'
+    if value is None:
+        try: os.unlink(WORKSHOP_LOCK)
+        except FileNotFoundError: pass
+        return
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump(value, f, ensure_ascii=False)
+        f.flush(); os.fsync(f.fileno())
+    os.replace(tmp, WORKSHOP_LOCK)
+
+def workshop_lock_held_for(actor_id):
+    lock = _workshop_lock()
+    if not lock: return None
+    if lock.get('device') == actor_id: return None
+    return lock
+
 from pathlib import PurePosixPath
 
 
@@ -42,15 +71,29 @@ class Workshop:
             raise self.Fault(400, 'Некорректный идентификатор обмена.')
         return value
 
+    def telemetry(self, value):
+        """Приложения привязывают к обмену пакетик session-history (`records`).
+        Он приходит и как `null`, и как список; хранится он отдельным путём
+        (/api/ingest), поэтому здесь он только проверяется и отбрасывается.
+        Раньше это поле считалось «неизвестным» и отбрасывался весь запрос:
+        присутствие агентов и диагностика не записывались ни с одного устройства."""
+        if value is None:
+            return
+        if (not isinstance(value, list) or len(value) > 200
+                or any(not isinstance(record, dict) or len(record) > 64 for record in value)):
+            raise self.Fault(400, 'Некорректный привязанный пакет истории.')
+
     def normalize(self, kind, data):
         common = {'requestId', 'agent', 'session'}
+        # `records` — служебное поле клиента, а не часть сообщения.
         allowed = {
-            'changes': common | {'baseCommit', 'commit', 'files', 'summary'},
-            'messages': common | {'recipient', 'recipientAgent', 'recipientSession', 'text', 'change'},
-            'logs': common | {'level', 'code', 'operation', 'detail', 'observed'},
+            'changes': common | {'baseCommit', 'commit', 'files', 'summary', 'records'},
+            'messages': common | {'recipient', 'recipientAgent', 'recipientSession', 'text', 'change', 'records'},
+            'logs': common | {'level', 'code', 'operation', 'detail', 'observed', 'records'},
         }[kind]
         if not isinstance(data, dict) or set(data) - allowed:
             raise self.Fault(400, 'Неизвестные поля обмена.')
+        self.telemetry(data.get('records'))
         result = {k: self.identity(data.get(k, '')) for k in common}
         if kind == 'changes':
             for key in ('baseCommit', 'commit'):
@@ -140,10 +183,26 @@ class Workshop:
                     WHERE d.revoked=0 ORDER BY a.seen DESC LIMIT 201''')]
             return {'schema': 1, 'device': actor['id'], 'devices': devices, 'execution': False,
                     'agents': agents[:200], 'agentsTruncated': len(agents)>200,
-                    'capabilities': ['changes', 'messages', 'logs', 'ack', 'presence']}
+                    'capabilities': ['changes', 'messages', 'logs', 'ack', 'presence', 'lock'], 'lock': _workshop_lock()}
+        if method == 'POST' and route == 'lock':
+            if not isinstance(data, dict) or data.get('mode') not in ('acquire', 'release'):
+                raise self.Fault(400, 'Нужен режим acquire/release.')
+            if data['mode'] == 'release':
+                _write_workshop_lock(None)
+                return {'lock': None}
+            held = _workshop_lock()
+            if held and held.get('device') != actor['id']:
+                raise self.Fault(409, 'Мастерская уже занята на другом устройстве.')
+            lock = {'device': actor['id'], 'agent': self.identity(data.get('agent', ''), 32),
+                    'session': self.identity(data.get('session', ''), 160),
+                    'reason': self.text(data.get('reason', ''), 500), 'since': int(time.time()*1000)}
+            _write_workshop_lock(lock)
+            return {'lock': lock}
         if method == 'POST' and route == 'presence':
-            if not isinstance(data, dict) or set(data) != {'agent', 'session'}:
+            if (not isinstance(data, dict) or set(data) - {'agent', 'session', 'records'}
+                    or not {'agent', 'session'} <= set(data)):
                 raise self.Fault(400, 'Некорректная регистрация агента.')
+            self.telemetry(data.get('records'))
             agent, session = self.identity(data['agent']), self.identity(data['session'])
             with self.lock, self.connection() as c:
                 self.active(c, actor['id'])
@@ -154,8 +213,10 @@ class Workshop:
         if method == 'POST' and route in ('changes', 'messages', 'logs'):
             return self.post(actor, route, data)
         if method == 'POST' and route == 'ack':
-            if not isinstance(data, dict) or set(data) != {'id', 'agent', 'session'}:
+            if (not isinstance(data, dict) or set(data) - {'id', 'agent', 'session', 'records'}
+                    or not {'id', 'agent', 'session'} <= set(data)):
                 raise self.Fault(400, 'Некорректное подтверждение.')
+            self.telemetry(data.get('records'))
             id_, agent, session = (self.identity(data[k]) for k in ('id', 'agent', 'session'))
             with self.lock, self.connection() as c:
                 self.active(c, actor['id'])
