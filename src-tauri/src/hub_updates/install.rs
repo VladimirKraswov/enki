@@ -885,11 +885,28 @@ mod tests {
 
     #[test]
     fn a_failing_tool_reports_its_own_reason_not_only_a_code() {
-        let mut cmd = Command::new("/bin/sh");
-        cmd.args([
-            "-c",
-            "echo 'ditto: /Applications/.Enki-update.app: No space left on device' >&2; exit 1",
-        ]);
+        // Тот же смысл на обеих ОС: инструмент пишет причину в stderr и выходит с
+        // ненулевым кодом. `/bin/sh` существует только в unix, на Windows ту же
+        // роль выполняет PowerShell.
+        #[cfg(windows)]
+        let mut cmd = {
+            let mut cmd = Command::new("powershell");
+            cmd.args([
+                "-NoProfile",
+                "-Command",
+                "Write-Error 'ditto: C:\\Applications\\.Enki-update.app: No space left on device'; exit 1",
+            ]);
+            cmd
+        };
+        #[cfg(not(windows))]
+        let mut cmd = {
+            let mut cmd = Command::new("/bin/sh");
+            cmd.args([
+                "-c",
+                "echo 'ditto: /Applications/.Enki-update.app: No space left on device' >&2; exit 1",
+            ]);
+            cmd
+        };
         let error = successful(&mut cmd, Duration::from_secs(30)).expect_err("must fail");
         assert!(error.contains("No space left on device"), "{error}");
         assert!(error.contains("кодом Some(1)"), "{error}");
@@ -903,9 +920,16 @@ mod tests {
         let artifact = dir.join("enki-preflight-probe.txt");
         fs::write(&artifact, b"x").unwrap();
         assert!(require_space(&dir, &artifact).is_ok());
-        // An impossible requirement fails with both numbers in the message.
-        let error = require_bytes(&dir, u64::MAX / 4).expect_err("no disk holds that");
-        assert!(error.contains("Недостаточно места"), "{error}");
+        // Невыполнимое требование падает с обеими цифрами в сообщении — но только
+        // там, где свободное место вообще известно. На Windows его измерить нечем,
+        // и установка намеренно не блокируется из-за неизвестного тома.
+        match require_bytes(&dir, u64::MAX / 4) {
+            Err(error) => assert!(error.contains("Недостаточно места"), "{error}"),
+            Ok(()) => assert!(
+                free_bytes(&dir).is_none(),
+                "свободное место известно, но невыполнимое требование прошло"
+            ),
+        }
         let _ = fs::remove_file(&artifact);
     }
 

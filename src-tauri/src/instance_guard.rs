@@ -39,13 +39,27 @@ fn lock(root: &Path, name: &str, exclusive: bool) -> Result<fs::File, LockError>
         fs2::FileExt::try_lock_shared(&file)
     };
     result.map_err(|error| {
-        if error.kind() == io::ErrorKind::WouldBlock {
+        if error.kind() == io::ErrorKind::WouldBlock || lock_violation(&error) {
             LockError::Busy
         } else {
             LockError::Other(error.to_string())
         }
     })?;
     Ok(file)
+}
+
+/// Windows сообщает занятую блокировку кодом, а не родом `WouldBlock`, поэтому
+/// занятой файл там выглядел как поломка настройки, а не как «Enki уже запущена».
+/// POSIX-поведение не меняется.
+#[cfg(windows)]
+fn lock_violation(error: &io::Error) -> bool {
+    // ERROR_SHARING_VIOLATION (32) и ERROR_LOCK_VIOLATION (33).
+    matches!(error.raw_os_error(), Some(32) | Some(33))
+}
+
+#[cfg(not(windows))]
+fn lock_violation(_error: &io::Error) -> bool {
+    false
 }
 pub fn desktop() -> Result<fs::File, String> {
     lock(&crate::paths::app_data_dir()?, "native-install.lock", false).map_err(LockError::message)

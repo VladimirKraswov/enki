@@ -797,8 +797,19 @@ mod tests {
             std::env::temp_dir().join(format!("enki-build-stop-{}", attempt_name([7; 16], false)));
         fs::create_dir(&root).unwrap();
         let command = || {
-            let mut cmd = Command::new("/bin/sh");
-            cmd.args(["-c", "sleep 5"]);
+            // Одинаково «долгая» команда на обеих ОС: `/bin/sh` есть только в unix.
+            #[cfg(windows)]
+            let cmd = {
+                let mut cmd = Command::new("powershell");
+                cmd.args(["-NoProfile", "-Command", "Start-Sleep -Seconds 5"]);
+                cmd
+            };
+            #[cfg(not(windows))]
+            let cmd = {
+                let mut cmd = Command::new("/bin/sh");
+                cmd.args(["-c", "sleep 5"]);
+                cmd
+            };
             cmd
         };
         let timeout = Build::default()
