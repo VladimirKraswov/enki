@@ -21,12 +21,26 @@ it("an explicit reserve can still require an even earlier trigger", () => {
   expect(b.reserveTokens).toBe(120_000);
 });
 
-it("never lets the ratio starve the advertised answer budget", () => {
-  const tiny = compactionBudget({ contextWindow: 8_192, maxTokens: 4_096 }, { triggerRatio: 0.9 });
-  expect(tiny.reserveTokens).toBe(8_191);
-  expect(tiny.triggerTokens).toBe(1);
-  const small = compactionBudget({ contextWindow: 32_768, maxTokens: 8_192 }, { triggerRatio: 0.2 });
-  expect(small.reserveTokens).toBe(32_768 - Math.floor(32_768 * 0.2));
+it("keeps half the window for history when the answer budget would fill it", () => {
+  // 4096 output + the 4096 margin equals the whole 8192 window. Reserving all of
+  // it left a trigger point of one token, so every turn compacted again.
+  const tiny = compactionBudget({ contextWindow: 8_192, maxTokens: 4_096 });
+  expect([tiny.reserveTokens, tiny.triggerTokens]).toEqual([4_096, 4_096]);
+  const tinyRatio = compactionBudget({ contextWindow: 8_192, maxTokens: 4_096 }, { triggerRatio: 0.9 });
+  // A late trigger ratio cannot push the reserve past the answer cap either.
+  expect([tinyRatio.reserveTokens, tinyRatio.triggerTokens]).toEqual([4_096, 4_096]);
+  const early = compactionBudget({ contextWindow: 32_768, maxTokens: 8_192 }, { triggerRatio: 0.2 });
+  expect([early.reserveTokens, early.triggerTokens]).toEqual([26_215, 6_553]);
+  // An explicit owner reserve is still honoured as written.
+  expect(compactionBudget({ contextWindow: 32_768, maxTokens: 8_192 }, { reserveTokens: 30_000 }).reserveTokens).toBe(30_000);
+});
+
+it("compacts a Codex-sized window on its own limits, not on the SDK fallback", () => {
+  // provider-composer substitutes 128000/16384 when models.json omits them.
+  const fallback = compactionBudget({ contextWindow: 128_000, maxTokens: 16_384 });
+  expect([fallback.reserveTokens, fallback.triggerTokens]).toEqual([20_480, 107_520]);
+  const declared = compactionBudget({ contextWindow: 400_000, maxTokens: 128_000 });
+  expect([declared.reserveTokens, declared.triggerTokens]).toEqual([132_096, 267_904]);
 });
 
 it("ignores an invalid ratio and detects only owner-configured local providers", () => {

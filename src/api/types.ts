@@ -173,7 +173,7 @@ export interface ModelInfo {
     attachment?: boolean;
     input?: { text?: boolean; image?: boolean; audio?: boolean; video?: boolean; pdf?: boolean };
   };
-  limit?: { context?: number; input?: number; output?: number };
+  limit?: { context?: number; input?: number; output?: number; contextIsDefault?: boolean; outputIsDefault?: boolean };
   variants?: Record<string, ModelVariantInfo> | null;
   status?: string;
   access?: { state: "available" | "unavailable" | "unknown"; kind?: "local" | "paid" | "free" | "subscription"; checkedAt?: number; reason?: string };

@@ -203,7 +203,7 @@ export interface ModelInfoDTO {
     attachment?: boolean;
     input?: { text?: boolean; image?: boolean };
   };
-  limit?: { context?: number; output?: number };
+  limit?: { context?: number; output?: number; contextIsDefault?: boolean; outputIsDefault?: boolean };
   cost?: { input: number; output: number; cacheRead: number; cacheWrite: number };
   variants?: Record<string, { id: string }> | null;
   thinkingLevelMap?: Record<string, string | null>;

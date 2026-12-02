@@ -13,6 +13,11 @@ export function ContextMeter() {
     x === null ? "—" : x.toLocaleString("ru-RU");
   const choice = store.getModelChoice();
   const provider = choice?.providerID ?? null;
+  // A limit the SDK filled in for a model that declares none is not a property
+  // of that model: Codex-class windows are several times 128k, and compaction
+  // started on the fallback would cut history long before the real end.
+  const selected = choice ? store.modelInfo(choice.providerID, choice.modelID) : null;
+  const contextIsDefault = selected?.limit?.contextIsDefault === true;
   const limit = provider ? store.monthlyLimit(provider) : undefined;
   const [quota, setQuota] = useState<ProviderUsage | null>(null);
   const [quotaError, setQuotaError] = useState("");
@@ -108,6 +113,7 @@ export function ContextMeter() {
           <span>Автосжатие</span>
           <b>{c.auto === false ? "Выключено" : "Включено"}</b>
         </div>
+        {contextIsDefault && <p className="muted">Окно {n(c.limit)} — значение среды выполнения по умолчанию, а не предел модели: в models.json у {selected?.name ?? selected?.id ?? "неё"} не указаны contextWindow и maxTokens. Модель может принимать заметно больше, поэтому сжатие начнётся задолго до настоящего предела. Пока лимиты не заданы явно, порогу процентов здесь верить нельзя. Сжатие выполняет сама среда выполнения, а не провайдер.</p>}
         {c.auto && c.limit > 0 && <p className="muted">Сжатие запускается между шагами при заполнении около {Math.round(c.threshold / c.limit * 100)}% окна. Остальное зарезервировано для ответа. Сжатие истории и кэш вычислений — разные механизмы.</p>}
         {store.conversation().capabilities.compaction && <button
           className="btn small"

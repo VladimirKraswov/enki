@@ -11,7 +11,13 @@ export function compactionBudget(model: { contextWindow: number; maxTokens: numb
   // at a fraction of the window instead of at the last possible moment.
   const ratio = Number.isFinite(settings.triggerRatio) && settings.triggerRatio! > 0 && settings.triggerRatio! < 1 ? settings.triggerRatio! : 0;
   const byRatio = ratio > 0 ? window - Math.floor(window * ratio) : 0;
-  const reserveTokens = Math.min(window - 1, Math.max(output + margin, requested, byRatio));
+  // The answer allowance is capped at half the window. Without the cap a model
+  // whose declared output plus the 4096 margin reaches the whole window (for
+  // example 8192/4096) left a trigger point of one token: every turn compacted
+  // again and the summary kept a single token of history. An explicit request
+  // or ratio is an owner decision and is not capped this way.
+  const answer = Math.min(output + margin, Math.floor(window / 2));
+  const reserveTokens = Math.min(window - 1, Math.max(answer, requested, byRatio));
   const recent = Number.isFinite(settings.keepRecentTokens) && settings.keepRecentTokens! >= 0 ? Math.floor(settings.keepRecentTokens!) : 20_000;
   const keepRecentTokens = Math.min(recent, Math.max(1, Math.floor((window - reserveTokens) / 3)));
   return { reserveTokens, keepRecentTokens, triggerTokens: window - reserveTokens };

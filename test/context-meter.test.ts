@@ -2,7 +2,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-const fake = vi.hoisted(() => ({ compact: vi.fn(), running: false, provider: null as { providerID: string; modelID: string } | null, limit: undefined as number | undefined, setMonthlyLimit: vi.fn(), windows: null as unknown, quota: null as unknown }));
+const fake = vi.hoisted(() => ({ compact: vi.fn(), running: false, provider: null as { providerID: string; modelID: string } | null, limit: undefined as number | undefined, setMonthlyLimit: vi.fn(), windows: null as unknown, quota: null as unknown, model: null as unknown }));
 vi.mock("../src/usage/windows", async (original) => {
   const real = await original<typeof import("../src/usage/windows")>();
   return { ...real, loadMonthlyUsage: vi.fn(async () => fake.windows) };
@@ -15,6 +15,7 @@ vi.mock("../src/state/store", () => ({
     compactSession: fake.compact,
     contextInfo: () => ({ limit: 262144, threshold: 229376, used: 1000, percent: 0, auto: false, compacting: false }),
     getModelChoice: () => fake.provider,
+    modelInfo: () => fake.model,
     monthlyLimit: () => fake.limit,
     setMonthlyLimit: fake.setMonthlyLimit,
     client: { providerUsage: async () => { if (!fake.quota) throw new Error('no quota'); return fake.quota; } },
@@ -62,6 +63,23 @@ it("shows monthly Enki consumption and the configured limit next to the context 
   expect(document.body.textContent).toContain("Осталось до лимита");
   expect(document.body.textContent).toContain("6\u00A0000");
   expect(document.body.textContent).toContain("Месяц 40%");
+});
+
+it("says an undeclared context window is a runtime default, not the model's limit", () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  fake.provider = { providerID: "kz-codex", modelID: "gpt-6-sol" };
+  fake.model = { id: "gpt-6-sol", name: "gpt-6-sol", limit: { context: 128_000, output: 16_384, contextIsDefault: true, outputIsDefault: true } };
+  const node = document.createElement("div"); document.body.append(node); root = createRoot(node);
+  act(() => root.render(createElement(ContextMeter)));
+  act(() => document.querySelector<HTMLButtonElement>(".context-trigger")!.click());
+  const text = document.body.textContent ?? "";
+  expect(text).toContain("значение среды выполнения по умолчанию");
+  expect(text).toContain("не указаны contextWindow и maxTokens");
+  expect(text).toContain("Сжатие выполняет сама среда выполнения, а не провайдер");
+  fake.model = { id: "gpt-6-sol", name: "gpt-6-sol", limit: { context: 400_000, output: 128_000 } };
+  act(() => root.render(createElement(ContextMeter)));
+  expect(document.body.textContent ?? "").not.toContain("значение среды выполнения по умолчанию");
 });
 
 it("does not pretend a provider without an official quota API is still loading", async () => {

@@ -17,6 +17,7 @@ import { checkModelAccess } from "../models/check.ts";
 import { probeProviderUsage } from "../models/probe-usage.ts";
 import { accessFor } from "../models/access.ts";
 import { providers } from "../models/catalog.ts";
+import { declaredLimits } from "../models/limits.ts";
 import { VaultCredentialStore } from "../models/credentials.ts";
 import { importLegacyCredentials } from "../models/import-credentials.ts";
 import { OwnerModelsError, readOwnerModels, saveOwnerModels } from "../models/owner-config.ts";
@@ -625,11 +626,18 @@ export function buildRoutes(runtime: Runtime, relay: ClientRelayBroker | null): 
   });
 
   // --------------------------------------------------------------- models
+  // The file the SDK actually reads. Limits absent from it are the SDK's
+  // 128k/16k fallback, not a property of the model.
+  const modelsFile = () => {
+    const projection = runtime.configProjection;
+    return (projection.state === "ready" || projection.state === "blocked") && projection.modelsPath
+      ? projection.modelsPath : path.join(runtime.paths.agentDir, "models.json");
+  };
   r("GET", "/providers", () => {
     void runtime.modelAccess?.refresh();
     const access = runtime.modelAccess?.snapshot();
     const first = runtime.modelRuntime.getAvailableSnapshot().find(m => !access || accessFor(access, m.provider, m.id)?.state === "available");
-    return { ...providers(runtime.modelRuntime, first ? { providerID: first.provider, modelID: first.id } : null, access), checking: runtime.modelAccess?.checking ?? false };
+    return { ...providers(runtime.modelRuntime, first ? { providerID: first.provider, modelID: first.id } : null, access, declaredLimits(modelsFile())), checking: runtime.modelAccess?.checking ?? false };
   });
   /** The provider's own quota (Kimi Code `/usages`): real 5h/weekly/monthly
    * ratios and reset times, resolved with this device's stored credentials. */
@@ -642,7 +650,7 @@ export function buildRoutes(runtime: Runtime, relay: ClientRelayBroker | null): 
     await runtime.modelAccess?.settled(request.signal);
     const access = runtime.modelAccess?.snapshot();
     const first = runtime.modelRuntime.getAvailableSnapshot().find(m => !access || accessFor(access, m.provider, m.id)?.state === "available");
-    return { ...providers(runtime.modelRuntime, first ? { providerID: first.provider, modelID: first.id } : null, access), checking: runtime.modelAccess?.checking ?? false };
+    return { ...providers(runtime.modelRuntime, first ? { providerID: first.provider, modelID: first.id } : null, access, declaredLimits(modelsFile())), checking: runtime.modelAccess?.checking ?? false };
   });
   r("POST", "/providers/refresh", async (request) => {
     const errors = await refreshCatalog(runtime.modelRuntime, AbortSignal.any([request.signal, AbortSignal.timeout(30_000)]));
