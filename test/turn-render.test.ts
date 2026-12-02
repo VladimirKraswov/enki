@@ -184,6 +184,23 @@ it('a new active request cannot revive pending tools from an older turn',()=>{
  expect(document.body.textContent).toContain('выполнение не подтверждено сервером');
 });
 
+it('keeps recovered model errors in one disclosure instead of flooding successful work with alerts',async()=>{
+ const failures=['a','b'].map(id=>({...message(id,'error'),error:{name:'ProviderError',message:'Connection error.'}}));
+ parts('a',[{text:'Текст до обрыва'}]);
+ parts('done',[{text:'Продолжаю работу'},{type:'tool',tool:'bash',state:{status:'completed',input:{command:'true'},output:'ok'}}]);
+ mount([...failures,message('done')],true);
+ await vi.waitFor(()=>expect(document.querySelector('.recovered-model-errors')).not.toBeNull());
+ expect(document.querySelectorAll('.msg-error')).toHaveLength(0);
+ expect(document.querySelector('.recovered-model-errors summary')?.textContent).toContain('сбоев: 2');
+ expect(document.querySelectorAll('.recovered-model-errors p')).toHaveLength(2);
+ expect(document.body.textContent).toContain('Текст до обрыва');
+ // A new, still unresolved failure must remain a current alert.
+ const current={...message('current','error'),error:{name:'ProviderError',message:'Connection error.'}};
+ mount([...failures,message('done'),current]);
+ expect(document.querySelectorAll('.msg-error')).toHaveLength(1);
+ expect(document.querySelectorAll('.recovered-model-errors p')).toHaveLength(2);
+});
+
 it('shows one SDK transport failure with the real retry count but preserves distinct failures',async()=>{
  const failures=['a','b','c','d'].map(id=>({...message(id,'error'),error:{name:'ProviderError',message:'Connection error.'}}));
  mount(failures);

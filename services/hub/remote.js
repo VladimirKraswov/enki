@@ -38,7 +38,7 @@ function setConnection(connected, label) {
   state.connected = connected;
   const node = $('connection'); node.classList.toggle('online', connected);
   if (node.textContent !== label) node.textContent = label;
-  renderAvailability();
+  renderAvailability(); renderFreshness();
 }
 function renderAvailability() {
   const available = state.connected && !!currentDevice()?.online;
@@ -50,7 +50,7 @@ function currentDevice() { return state.devices.find(device => device.id === sta
 function currentSession() { return state.overview?.sessions?.find(session => session.id === state.sessionId); }
 function statusFor(id) { return state.overview?.statuses?.[id]?.type || 'idle'; }
 function statusLabel(status) {
-  return ({ idle: 'Свободна', busy: 'Работает', retry: 'Повтор', waiting: 'Ждёт ответа' })[status] || status;
+  return ({ idle: 'Нет активной задачи', busy: 'Работает', retry: 'Повтор подключения', waiting: 'Ждёт ответа' })[status] || status;
 }
 function attention(sessionID) {
   return (state.overview?.questions || []).some(q => q.sessionID === sessionID)
@@ -112,8 +112,8 @@ async function loadOverview(signal) {
     const device = currentDevice(); state.overview = device?.overview || null;
     state.revision = device?.revision || 0;
     if (state.deviceId) localStorage.setItem('enki.remote.device', state.deviceId);
-    renderDevices(); renderHeader(); renderAvailability();
-    const sessionListSignature = JSON.stringify([state.deviceId, state.overview?.sessions, state.overview?.statuses, state.overview?.questions, state.overview?.permissions]);
+    renderDevices(); renderHeader(); renderAvailability(); renderFreshness();
+    const sessionListSignature = JSON.stringify([state.deviceId, state.overview?.projects, state.overview?.sessions, state.overview?.statuses, state.overview?.questions, state.overview?.permissions]);
     if ($('sessions-dialog').open && state.signatures.sessionList !== sessionListSignature) {
       state.signatures.sessionList = sessionListSignature; renderSessionResults();
     }
@@ -121,6 +121,13 @@ async function loadOverview(signal) {
     if (error?.name === 'AbortError' || selection !== state.selection) return;
     setConnection(false, 'Нет связи с Hub');
   }
+}
+function renderFreshness() {
+  const device = currentDevice(), node = $('snapshot-status');
+  const age = device?.updated ? Math.max(0, Math.floor((Date.now() - device.updated) / 1000)) : null;
+  node.textContent = !device ? 'Выберите компьютер' : age === null ? 'Компьютер ещё не передал данные'
+    : !state.connected || !device.online ? `Нет связи с компьютером · сохранённые данные от ${formatTime(device.updated)}`
+    : `Данные компьютера: ${age < 5 ? 'только что' : age + ' с назад'} · Enki ${device.overview?.version || 'неизвестной версии'}`;
 }
 function renderDevices() {
   const select = $('device-select');
@@ -148,6 +155,7 @@ function renderHeader() {
   $('session-title').textContent = session?.title || 'Выберите чат';
   $('session-path').textContent = session ? projectName(session.directory) : currentDevice()?.name || '';
   $('session-path').title = session?.directory || '';
+  renderFreshness();
   const status = session ? statusFor(session.id) : null;
   const offline = !!session && (!state.connected || !currentDevice()?.online);
   document.querySelector('.stop-button').hidden = offline || !['busy', 'retry', 'waiting'].includes(status);
@@ -326,7 +334,7 @@ function openSessions() {
   $('project-filter').focus();
 }
 function renderSessionResults() {
-  state.signatures.sessionList = JSON.stringify([state.deviceId, state.overview?.sessions, state.overview?.statuses, state.overview?.questions, state.overview?.permissions]);
+  state.signatures.sessionList = JSON.stringify([state.deviceId, state.overview?.projects, state.overview?.sessions, state.overview?.statuses, state.overview?.questions, state.overview?.permissions]);
   const root = $('session-results'); root.replaceChildren();
   const search = $('session-search').value.trim().toLowerCase();
   const picker = $('project-filter'), previousProject = picker.value;
@@ -359,6 +367,14 @@ function renderSessionResults() {
     item.addEventListener('click', async () => { $('sessions-dialog').close(); await selectSession(session.id); });
     if (session.id === state.sessionId) item.setAttribute('aria-current', 'true');
     groups.get(session.directory).append(item); count++;
+  }
+  if (state.sessionFilter === 'all') for (const directory of directories) {
+    if (groups.has(directory) || picker.value && picker.value !== directory) continue;
+    if (search && !directory.toLowerCase().includes(search)) continue;
+    const group = el('section', 'project-group');
+    const title = el('h3', 'project-heading', projectName(directory)); title.title = directory;
+    group.append(title, el('p', 'muted', 'В переданном снимке нет активных чатов этого проекта. Архивные чаты сюда не входят.'));
+    root.append(group); count++;
   }
   if (!count) root.append(el('p', 'muted', 'Ничего не найдено. Измените поиск или фильтр.'));
 }
@@ -623,7 +639,7 @@ const synchronizer = new RemoteSynchronizer(async signal => {
   renderSettings();
   if (state.connected) $('connection').title = 'Hub на связи · обновлено ' + new Date().toLocaleTimeString('ru-RU');
   return { immediate: state.longPoll };
-}, syncing => $('refresh-button').classList.toggle('syncing', syncing));
+});
 function requestSync() { synchronizer.refresh(); }
 
 void (async () => {

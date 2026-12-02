@@ -305,6 +305,14 @@ export const AssistantTurnView = memo(function AssistantTurnView({sessionId, mes
     && isModelConnectionError(m.error) && describeMessageError(m.error) === describeMessageError(last.error)
     && visibleParts(allParts.filter(p => p.messageID === m.id)).length === 0
     && !allParts.some(p => p.messageID === m.id && p.type === 'file'));
+  // A later successful step proves recovery; merely receiving another retry
+  // does not. Keep every original diagnostic in a disclosure, not as a row of
+  // current red alerts interleaved with successful tools.
+  const productiveSteps = new Set(allParts.filter(p => p.type === 'tool' || p.type === 'text' && !!p.text?.trim()).map(p => p.messageID));
+  const recoveredFailures = messages.filter((m, index) => isModelConnectionError(m.error)
+    && messages.slice(index + 1).some(next => next.providerID === m.providerID && next.modelID === m.modelID
+      && !next.error && !!next.time.completed && productiveSteps.has(next.id)));
+  const recoveredIds = new Set(recoveredFailures.map(m => m.id));
   const generated = turnImageResults(allParts);
   const imageJobs = imageJobRefs(allParts);
   const imageUrls = generated.flatMap(result => result.images.map(image => image.url));
@@ -332,12 +340,16 @@ export const AssistantTurnView = memo(function AssistantTurnView({sessionId, mes
       {errors > 0 && <span className="turn-tool-errors">Ошибок инструментов: {errors}</span>}
     </button>}
     <div id={regionId} className="turn-content">
+      {recoveredFailures.length > 0 && <details className="msg-meta recovered-model-errors">
+        <summary>Связь с моделью восстановлена после временных сбоев: {recoveredFailures.length}. Работа продолжилась.</summary>
+        {recoveredFailures.map(m => <p key={m.id}>{describeMessageError(m.error)}</p>)}
+      </details>}
       {repeatedConnectionFailures && <p className="msg-meta">Не удалось подключиться к модели. Попыток: {messages.length}.</p>}
       {(repeatedConnectionFailures ? [last] : messages).map((m, messageIndex) => {
         const isFinal = hasFinal && m.id === last.id;
         // An aborted/failed step is historical once a later assistant step
         // exists: the run continued, so its old banner must not read as current.
-        const historicalError = isAbortedError(m.error) && messageIndex < messages.length - 1;
+        const historicalError = recoveredIds.has(m.id) || isAbortedError(m.error) && messageIndex < messages.length - 1;
         // Message failures and output limits must remain visible even if the user folded progress.
         const problem = (!!m.error && !historicalError) || (!!m.finish && !['stop','end_turn','stop_sequence','tool-calls','tool_calls'].includes(m.finish));
         // A step where the assistant actually wrote an answer is content, not work

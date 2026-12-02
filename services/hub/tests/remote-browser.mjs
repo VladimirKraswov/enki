@@ -10,7 +10,7 @@ const assets = new Map([['/remote', ['remote.html', 'text/html']], ['/remote.css
   ['/remote.js', ['remote.js', 'text/javascript']], ['/remote-sync.js', ['remote-sync.js', 'text/javascript']]]);
 const now = Date.now();
 const chat = (id, title, directory) => ({ id, title, directory, time: { updated: now } });
-const device = (id, name, sessions) => ({ id, name, online: true, overview: { sessions,
+const device = (id, name, sessions) => ({ id, name, online: true, updated: now, overview: { version: 'fixture-version', sessions,
   projects: [...new Set(sessions.map(s => s.directory))], settings: { defaultPolicy: 'ask' },
   statuses: {}, providers: { connected: ['fixture'], all: [{ id: 'fixture', models: { fixture: { name: 'Fixture' } } }] } } });
 const devices = [device('desktop-a', 'Ноутбук', [chat('shared', 'Чат А', '/workspace/Альфа'), chat('second', 'Чат Б', '/workspace/Бета')]),
@@ -67,12 +67,18 @@ try {
   const nav = page.getByRole('navigation');
   const dialog = page.getByRole('dialog', { name: 'Проекты и чаты' });
   await nav.getByRole('button', { name: 'Проекты и чаты' }).click();
+  // A project-only update must refresh the open list even when sessions did not change.
+  devices[0].overview.projects.push('/workspace/Без-чатов');
+  await dialog.getByRole('heading', { name: 'Без-чатов', exact: true }).waitFor();
   await dialog.getByRole('combobox', { name: 'Проект' }).selectOption('/workspace/Бета');
   assert.equal(await dialog.getByText('Чат А', { exact: true }).count(), 0);
   await dialog.getByRole('button', { name: /Чат Б/ }).waitFor();
   await dialog.getByRole('combobox', { name: 'Проект' }).selectOption('');
   await dialog.getByRole('button', { name: /Чат А/ }).click();
   await page.getByText('История: Чат А').waitFor();
+  assert.equal(await page.locator('#session-status').textContent(), 'Нет активной задачи');
+  assert.equal(await page.locator('#refresh-button').evaluate(node => getComputedStyle(node).animationName), 'none');
+  assert.match(await page.locator('#snapshot-status').textContent(), /Данные компьютера:.*fixture-version/);
   const prompt = page.getByRole('textbox', { name: 'Сообщение', exact: true });
   await prompt.fill('Черновик ноутбука');
   await page.getByRole('button', { name: 'Надиктовать' }).click();
@@ -109,6 +115,7 @@ try {
   await page.getByRole('button', { name: 'Обновить сейчас' }).click();
   await page.getByText('Нет связи с Hub', { exact: true }).waitFor();
   assert.equal(await page.getByRole('button', { name: 'Отправить' }).isDisabled(), true);
+  assert.match(await page.locator('#snapshot-status').textContent(), /Нет связи с компьютером.*сохранённые данные/);
   assert.deepEqual(errors, []);
   console.log('Remote UI: projects, scoped history/drafts/ASR, confirmed empty chat, 320px light/dark, offline');
 } finally {
