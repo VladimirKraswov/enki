@@ -26,6 +26,7 @@ export default function ImageJobProgress({ jobId, directory, hasImages, knownSta
   const [fetching, setFetching] = useState(false), [cancelling, setCancelling] = useState(false);
   const [refresh, setRefresh] = useState(0), [retryResult, setRetryResult] = useState(0);
   const [preview, setPreview] = useState("");
+  const [cancelError, setCancelError] = useState(false);
   const pollGeneration = useRef(0);
   const previewGeneration = useRef(0);
   const receivingProgress = liveJob?.live === true;
@@ -53,10 +54,9 @@ export default function ImageJobProgress({ jobId, directory, hasImages, knownSta
   // While sampling the engine sends coarse pictures of the canvas. The card asks for
   // them only after the service says one exists, so a device whose engine stays
   // silent spends no requests on previews at all.
-  const wantsPreview = jobActive(state) && currentJob?.progress?.preview === true;
+  const wantsPreview = !hasImages && jobActive(state) && currentJob?.progress?.preview === true;
   useEffect(() => {
     const generation = ++previewGeneration.current;
-    setPreview("");
     if (!wantsPreview) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const current = () => previewGeneration.current === generation;
@@ -72,7 +72,7 @@ export default function ImageJobProgress({ jobId, directory, hasImages, knownSta
   }, [jobId, wantsPreview]);
 
   useEffect(() => {
-    if (state !== "completed" || hasImages || result || !directory) return;
+    if (state !== "completed" || hasImages || receivingProgress || result || !directory) return;
     let current = true;
     const timer = setTimeout(() => {
       setFetching(true); setResultError("");
@@ -84,16 +84,16 @@ export default function ImageJobProgress({ jobId, directory, hasImages, knownSta
         .finally(() => { if (current) setFetching(false); });
     }, 2500);
     return () => { current = false; clearTimeout(timer); };
-  }, [state, hasImages, result, directory, jobId, retryResult]);
+  }, [state, hasImages, receivingProgress, result, directory, jobId, retryResult]);
 
   if (hasImages) return null;
-  if (result) return <div className="image-job-card"><p className="image-job-head"><span className="image-job-dot done" aria-hidden />Готово · PNG сохранены в рабочей папке</p><GeneratedImages result={result} /></div>;
+  if (result) return <GeneratedImages result={result} />;
 
   const cancel = async () => {
     ++pollGeneration.current;
-    setCancelling(true); setPollError("");
-    try { setJob(await capabilityNative<JobView>("image_job_cancel", { jobId })); }
-    catch (error) { setPollError(failureMessage(error)); }
+    setCancelling(true); setCancelError(false);
+    try { setJob(await capabilityNative<JobView>("image_job_cancel", { jobId })); setPollError(""); }
+    catch { setCancelError(true); }
     finally { setCancelling(false); }
   };
   const active = jobActive(state), running = active && !pollError;
@@ -103,36 +103,46 @@ export default function ImageJobProgress({ jobId, directory, hasImages, knownSta
   const reportedEta = currentJob?.progress?.eta_seconds;
   const eta = typeof reportedEta === "number" && Number.isFinite(reportedEta) && reportedEta > 0 ? Math.round(reportedEta) : undefined;
   const failed = state === "failed";
-  const label = pollError && active ? "Не удалось проверить задание" : active ? jobPhaseLabel(currentJob?.progress)
-    : failed ? "Генерация не удалась" : state === "cancelled" ? "Генерация отменена" : "Генерация завершена";
-  return <div className={`image-job-card${failed ? " failed" : ""}`} aria-live="polite">
-    {running && <div className="image-skeleton" style={{ aspectRatio: imageRatio(currentJob?.width, currentJob?.height) }} aria-hidden={!preview}>
-      {preview
-        ? <img className="image-preview" src={preview} alt="Промежуточный кадр генерации" />
-        : <span className="image-skeleton-shimmer" />}
-      {preview && <span className="image-preview-note">черновик</span>}
+  const label = cancelling ? "Запрашиваю отмену…" : pollError && active ? "Статус недоступен"
+    : active ? !knownState && !currentJob ? "Проверяю статус…" : state === "queued" && !currentJob?.progress?.phase ? "В очереди" : jobPhaseLabel(currentJob?.progress)
+    : failed ? "Генерация не удалась" : state === "cancelled" ? "Генерация отменена"
+    : resultError ? "Изображение готово на сервере" : fetching ? "Загрузка готового PNG" : "Генерация завершена";
+  const showCanvas = active || state === "completed";
+  const animate = (running || (state === "completed" && !!directory && !resultError)) && !preview;
+  const announcement = running && !cancelling && currentJob?.progress?.phase === "sampling" ? "Рисую изображение" : label;
+  return <section className={`image-job-card${failed ? " failed" : ""}`} aria-label="Генерация изображения">
+    <header className="image-card-header">
+      <span className="image-card-title">{currentJob?.mode === "edit" ? "Правка изображения" : "Изображение"}</span>
+      <span className="image-card-state"><span className={`image-job-dot ${running ? "active" : state}`} aria-hidden />{label}</span>
+    </header>
+    <span className="sr-only" role="status">{announcement}</span>
+    {showCanvas && <div className="image-skeleton image-canvas" style={{ aspectRatio: imageRatio(currentJob?.width ?? liveJob?.width, currentJob?.height ?? liveJob?.height) }} aria-hidden={!preview}>
+      {preview ? <><img className="image-preview" src={preview} alt="Промежуточный кадр генерации" />
+        <span className="image-preview-note">черновик</span></> : animate && <span className="image-skeleton-shimmer" />}
     </div>}
-    <p className="image-job-head">
-      {running ? <span className="tool-spinner" aria-hidden /> : <span className={`image-job-dot ${state}`} aria-hidden />}
-      <span>{label}</span>{running && percent !== undefined && <span className="image-job-percent">{percent}%</span>}
-      {running && eta !== undefined && <span className="image-job-eta">{eta >= 90 ? `~${Math.round(eta / 60)} мин` : `~${eta} с`}</span>}
-    </p>
-    {running && <div className="image-job-bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}
-      aria-label="Прогресс генерации изображения">{percent !== undefined && <span style={{ width: `${percent}%` }} />}</div>}
+    {running && <div className="image-job-meter">
+      <div className="image-job-bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}
+        aria-label="Прогресс генерации изображения"><span className={percent === undefined ? "indeterminate" : ""} style={percent === undefined ? undefined : { transform: `scaleX(${percent / 100})` }} /></div>
+      {percent !== undefined && <span className="image-job-percent">{percent}%</span>}
+      {eta !== undefined && <span className="image-job-eta">{eta >= 90 ? `≈ ${Math.round(eta / 60)} мин` : `≈ ${eta} с`}</span>}
+    </div>}
     {failed && <p className="image-job-note">{failureText(interpretImageFailure(job?.error?.code, job?.error?.message))}</p>}
     {pollError && <p className="image-job-note" role="alert">{failureText(imagePollFailure(pollError))}</p>}
     {resultError && <p className="image-job-note" role="alert">{failureText(imageDownloadFailure(resultError))}</p>}
+    {cancelError && active && <p className="image-job-note" role="alert">Отмена не подтверждена. Задание может продолжаться; следите за статусом.</p>}
     <div className="image-job-actions">
       {active && <button className="btn small" disabled={cancelling} onClick={() => void cancel()}>{cancelling ? "Отменяю…" : "Отменить"}</button>}
       {pollError && active && <button className="btn small" onClick={() => { setPollError(""); setRefresh(value => value + 1); }}>Проверить снова</button>}
       {resultError && <button className="btn small" onClick={() => { setResultError(""); setRetryResult(value => value + 1); }}>Повторить загрузку</button>}
-      {state === "completed" && !resultError && <span className="image-job-note">{!directory ? "Папка чата недоступна." : fetching ? "Забираю готовые PNG…" : "Ожидаю файлы…"}</span>}
+      {state === "completed" && !directory && <span className="image-job-note">Файл пока не сохранён: папка чата недоступна.</span>}
     </div>
-  </div>;
+  </section>;
 }
 
 export function ImageJobs({ jobs, imageUrls }: { jobs: readonly ImageJobRef[]; imageUrls: readonly string[] }) {
   const { directory } = useAppSelector(s => ({ directory: s.directory }));
-  return <div className="image-jobs">{jobs.map(job => <ImageJobProgress key={job.id} jobId={job.id}
-    directory={directory} hasImages={jobHasImages(job.id, imageUrls)} knownState={job.state} liveJob={job} />)}</div>;
+  const pending = jobs.filter(job => !jobHasImages(job.id, imageUrls));
+  if (!pending.length) return null;
+  return <div className="turn-image-jobs">{pending.map(job => <ImageJobProgress key={job.id} jobId={job.id}
+    directory={directory} hasImages={false} knownState={job.state} liveJob={job} />)}</div>;
 }

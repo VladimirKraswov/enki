@@ -26,7 +26,7 @@ import { exactTime, messageTime } from "../chat/time";
 import { describeMessageError, isAbortedError, isModelConnectionError } from "../chat/errors";
 import { ModelConnectionCheck } from "./ModelConnectionCheck";
 import { ToolActivity } from "./ToolActivity";
-import { ImageProgress } from "./ImageProgress";
+import { awaitingImageJob, ImageCardPlaceholder, ImageProgress } from "./ImageProgress";
 const GeneratedImages = lazy(() => import("./GeneratedImages"));
 const ImageJobs = lazy(() => import("./ImageJobProgress").then(m => ({default: m.ImageJobs})));
 const OutputLimitNotice = lazy(() => import("./OutputLimitNotice"));
@@ -113,7 +113,7 @@ export const ToolPartView = memo(function ToolPartView({
         : dur ? <span className="tool-duration">{dur}</span> : undefined}
       defaultOpen={st.status === "error"}
     >
-      {imageJobRefs([part]).length === 0 && <ImageProgress state={st} tool={part.tool} />}
+      {!awaitingImageJob(st, part.tool) && imageJobRefs([part]).length === 0 && <ImageProgress state={st} tool={part.tool} />}
       <ToolDetails state={st} />
     </Fold>
 
@@ -308,6 +308,7 @@ export const AssistantTurnView = memo(function AssistantTurnView({sessionId, mes
   const generated = turnImageResults(allParts);
   const imageJobs = imageJobRefs(allParts);
   const imageUrls = generated.flatMap(result => result.images.map(image => image.url));
+  const awaitingJob = active && !imageJobs.length && !generated.length && allParts.some(part => part.type === 'tool' && awaitingImageJob(part.state, part.tool));
   const actions = allParts.filter(p => p.type === 'tool').length;
   const activitySummary = toolActivitySummary(allParts);
   const errors = allParts.filter(p => p.type === 'tool' && p.state?.status === 'error').length;
@@ -351,8 +352,9 @@ export const AssistantTurnView = memo(function AssistantTurnView({sessionId, mes
         </div>;
       })}
     </div>
-    {imageJobs.length>0 && <div className="turn-image-jobs"><Suspense fallback={null}><ImageJobs jobs={imageJobs} imageUrls={imageUrls}/></Suspense></div>}
-    {generated.length>0 && <div className="turn-generated-results"><Suspense fallback={<p>Изображения готовы…</p>}>{generated.map((result,i)=><GeneratedImages key={result.images[0]?.url??i} result={result}/>)}</Suspense></div>}
+    {awaitingJob && <div className="turn-image-jobs"><ImageCardPlaceholder label="Отправляю задание…" /></div>}
+    {imageJobs.length>0 && <Suspense fallback={generated.length ? null : <ImageCardPlaceholder label="Загрузка статуса…" />}><ImageJobs jobs={imageJobs} imageUrls={imageUrls}/></Suspense>}
+    {generated.length>0 && <div className="turn-generated-results"><Suspense fallback={<ImageCardPlaceholder label="Загрузка результата…" />}>{generated.map((result,i)=><GeneratedImages key={result.images[0]?.url??i} result={result}/>)}</Suspense></div>}
     {terminal && <div className="message-footer turn-footer">
       {!!answerText(parts).trim() && <CopyButton text={answerText(parts)} label={last.summary ? "Копировать сводку" : hasFinal ? "Копировать весь ответ" : "Копировать незавершённый ответ"} compact />}
       <MessageTimestamp value={last.time.completed!} />

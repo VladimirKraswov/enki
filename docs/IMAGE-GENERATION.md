@@ -9,6 +9,20 @@ even if the generator stays enabled and the presence of the key does not change.
 An unexpected health status is shown as unconfirmed readiness, not as proof that
 ComfyUI is down.
 
+## In chat
+
+The image card keeps its canvas during queueing, generation and PNG delivery.
+Step count, percentage and time remaining are shown only when reported by the
+service. An intermediate frame is marked as a draft and stays visible until the
+final images arrive. A lost cancellation response is not treated as a cancelled
+job; the card keeps tracking it without resending the cancellation automatically.
+
+Open a result to view the original, zoom or browse a set with the arrow keys.
+**Сохранить PNG…** opens the desktop save dialog and writes a byte-for-byte copy
+without changing or recompressing the original. A thumbnail failure can be
+retried without starting another generation. Reduced motion disables shimmer
+and fades without hiding status or progress.
+
 ## The service
 
 `<endpoint>` is the Hub's authenticated image route: `https://192.168.31.223:8443/api/images` — the

@@ -4,6 +4,7 @@ import { imageRatio, imageThumbnailBlob, useImageVisibility } from "../images/pr
 import { attachmentBlob, type AttachmentSource } from "../attachments/preview";
 import { capabilityNative } from "../capabilities/integration";
 import { AttachmentViewer } from "./AttachmentViewer";
+import { Icon } from "./Icon";
 
 async function loadGeneratedImage(file: AttachmentSource): Promise<Blob> {
   const url = await capabilityNative<string>("image_asset", { fileUrl: file.url });
@@ -11,7 +12,7 @@ async function loadGeneratedImage(file: AttachmentSource): Promise<Blob> {
 }
 
 const Thumb = memo(function Thumb({ image, onOpen }: { image: GeneratedImage; onOpen: (url: string) => void }) {
-  const [src,setSrc] = useState(""), [error, setError] = useState(false), [attempt, retry] = useState(0);
+  const [src,setSrc] = useState(""), [decoded, setDecoded] = useState(""), [error, setError] = useState(false), [attempt, retry] = useState(0);
   const button = useRef<HTMLButtonElement>(null), thumbnail = useRef<Blob | null>(null);
   const visible = useImageVisibility(button);
   useEffect(() => {
@@ -28,24 +29,32 @@ const Thumb = memo(function Thumb({ image, onOpen }: { image: GeneratedImage; on
     }).catch(() => { if (!controller.signal.aborted) setError(true); });
     return () => { controller.abort(); if (url) URL.revokeObjectURL(url); };
   }, [visible, image.url, image.name, attempt]);
+  const ready = !!src && decoded === src;
   return <div className="generated-image-item">
-    <button ref={button} className="generated-image-preview" onClick={() => onOpen(image.url)} aria-label={`Открыть ${image.name}`}>
-      <span className="generated-image-frame" style={{ aspectRatio: imageRatio(image.width, image.height) }}>
-        {visible && src && !error ? <img loading="lazy" decoding="async" src={src} alt="" onError={() => setError(true)} />
-          : <span>{error ? "Не удалось загрузить превью" : "Загрузка…"}</span>}
+    <button type="button" ref={button} className="generated-image-preview" onClick={() => onOpen(image.url)} aria-label={`Открыть ${image.name}`}>
+      <span className="generated-image-frame image-canvas" style={{ aspectRatio: imageRatio(image.width, image.height) }}>
+        {error ? <span className="generated-image-error">Не удалось загрузить миниатюру</span> : <>
+          {!ready && visible && <span className="image-skeleton-shimmer" aria-hidden />}
+          {visible && src && <img className={ready ? "ready" : ""} decoding="async" src={src} alt="" onLoad={() => setDecoded(src)} onError={() => setError(true)} />}
+        </>}
       </span>
-      <small>{image.name}</small>
+      <span className="generated-image-meta"><span>{image.name}</span>
+        {!!image.width && !!image.height && <small>{image.width} × {image.height}</small>}
+        <Icon name="expand" size={15} />
+      </span>
     </button>
-    {error && <button type="button" className="btn small" onClick={() => { thumbnail.current = null; setError(false); retry(value => value + 1); }}>Повторить</button>}
+    {error && <button type="button" className="btn small" onClick={() => { thumbnail.current = null; setError(false); retry(value => value + 1); }}>Повторить загрузку миниатюры</button>}
   </div>;
 });
 
 export default memo(function GeneratedImages({ result }: { result: ImageResult }) {
   const [opened,setOpened] = useState<string | null>(null);
   const files = result.images.map(image => ({ key: image.url, name: image.name, mime: "image/png", url: image.url, width: image.width, height: image.height }));
-  return <div className="generated-images" aria-label="Созданные изображения">
+  return <section className={`image-job-card generated-images${files.length > 1 ? " multi" : ""}`} aria-label="Созданные изображения">
+    <header className="image-card-header"><span className="image-card-title">{files.length === 1 ? "Изображение" : `Изображения · ${files.length}`}</span>
+      <span className="image-card-state"><Icon name="check" size={15} />Готово</span></header>
     <div className="generated-images-grid">{result.images.map(image => <Thumb key={image.url} image={image} onOpen={setOpened}/>)}</div>
-    <small>PNG сохранены в рабочей папке агента: .enki/generated-images</small>
-    {opened && <AttachmentViewer files={files} initialKey={opened} loadBlob={loadGeneratedImage} onClose={() => setOpened(null)} />}
-  </div>;
+    <small className="generated-image-location" title=".enki/generated-images">PNG сохранены в рабочей папке</small>
+    {opened && <AttachmentViewer files={files} initialKey={opened} loadBlob={loadGeneratedImage} generated onClose={() => setOpened(null)} />}
+  </section>;
 });

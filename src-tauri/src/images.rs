@@ -650,6 +650,102 @@ pub async fn image_asset(window: tauri::WebviewWindow, file_url: String) -> Resu
     ))
 }
 
+/// Export the already-loaded original without granting write permissions to the webview.
+#[tauri::command]
+pub async fn image_export(
+    window: tauri::WebviewWindow,
+    name: String,
+    data_url: String,
+) -> Result<bool, String> {
+    if window.label() != "main" {
+        return Err("Недоступно в этом окне".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        use tauri_plugin_dialog::DialogExt;
+        let bytes = export_png(&name, &data_url)?;
+        let chosen = window
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .set_title("Сохранить оригинал PNG")
+            .set_file_name(&name)
+            .add_filter("PNG", &["png"])
+            .blocking_save_file();
+        let Some(chosen) = chosen else {
+            return Ok(false);
+        };
+        let path = chosen.into_path().map_err(|_| "Выберите локальную папку")?;
+        save_export(&path, &bytes)?;
+        Ok(true)
+    })
+    .await
+    .map_err(|_| "Сохранение прервано")?
+}
+
+fn export_png(name: &str, data_url: &str) -> Result<Vec<u8>, String> {
+    use base64::Engine as _;
+    const MAX_PNG: usize = 4 * 1024 * 1024;
+    if !asset_name(name) {
+        return Err("Недопустимое имя PNG".into());
+    }
+    let payload = data_url
+        .strip_prefix("data:image/png;base64,")
+        .filter(|payload| payload.len() <= MAX_PNG.div_ceil(3) * 4)
+        .ok_or("Нужен оригинал PNG размером до 4 МБ")?;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(payload)
+        .map_err(|_| "Повреждённый PNG")?;
+    if bytes.len() > MAX_PNG || !valid_png(&bytes) {
+        return Err("Повреждённый PNG или файл больше 4 МБ".into());
+    }
+    Ok(bytes)
+}
+
+#[cfg(test)]
+#[test]
+fn export_is_a_byte_exact_png_copy_and_rejects_wrong_format() {
+    use base64::Engine as _;
+    let mut bytes = [0u8; 33];
+    bytes[..8].copy_from_slice(b"\x89PNG\r\n\x1a\n");
+    bytes[12..16].copy_from_slice(b"IHDR");
+    bytes[16..20].copy_from_slice(&768u32.to_be_bytes());
+    bytes[20..24].copy_from_slice(&768u32.to_be_bytes());
+    let data = format!(
+        "data:image/png;base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(bytes)
+    );
+    assert!(export_png("../../image-01.png", &data).is_err());
+    assert!(export_png("image-01.png", "data:image/png;base64,YQ==").is_err());
+    let decoded = export_png("image-01.png", &data).unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let other = root.path().join("existing.txt");
+    fs::write(&other, b"unchanged").unwrap();
+    assert!(save_export(&other, &decoded).is_err());
+    assert_eq!(fs::read(&other).unwrap(), b"unchanged");
+    let copy = root.path().join("copy.png");
+    save_export(&copy, &decoded).unwrap();
+    assert_eq!(fs::read(&copy).unwrap(), bytes);
+}
+
+fn save_export(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
+    use std::io::Write as _;
+    if !path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("png"))
+    {
+        return Err("Выберите имя файла с расширением .png".into());
+    }
+    let dir = path.parent().ok_or("Не удалось определить папку")?;
+    let mut temp = tempfile::NamedTempFile::new_in(dir)
+        .map_err(|_| "Не удалось создать файл в выбранной папке")?;
+    temp.write_all(bytes)
+        .and_then(|()| temp.as_file().sync_all())
+        .map_err(|_| "Не удалось записать PNG. Исходный файл не изменён")?;
+    temp.persist(path)
+        .map_err(|_| "Не удалось сохранить PNG. Исходный файл не изменён")?;
+    Ok(())
+}
+
 /// A job id from the Hub: exactly the UUID shape the service issues.
 fn valid_job_id(value: &str) -> bool {
     value.len() == 36 && value.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')

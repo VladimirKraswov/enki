@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { attachmentBlob, imageThumbnail, previewKind, type AttachmentSource } from "../attachments/preview";
-import { imageThumbnailBlob, useImageVisibility } from "../images/preview";
+import { imageRatio, imageThumbnailBlob, useImageVisibility } from "../images/preview";
+import { capabilityNative } from "../capabilities/integration";
+import { isNative } from "../native/platform";
 import { Icon } from "./Icon";
 import { safeLabel } from "../state/taskContext";
 import { store, useAppSelector } from "../state/store";
@@ -32,9 +34,9 @@ export function AttachmentThumbnail({ file }: { file: AttachmentSource }) {
   </span>;
 }
 
-export function AttachmentViewer({ files, initialKey, onClose, loadMore, loading, hasMore, historyError, loadAll, historyCursor, loadBlob = attachmentBlob }: {
+export function AttachmentViewer({ files, initialKey, onClose, loadMore, loading, hasMore, historyError, loadAll, historyCursor, loadBlob = attachmentBlob, generated = false }: {
   files: AttachmentSource[]; initialKey?: string; onClose: () => void; loadMore?: () => void; loading?: boolean;
-  hasMore?: boolean; historyError?: string | null; loadAll?: boolean; historyCursor?: string | null; loadBlob?: LoadBlob;
+  hasMore?: boolean; historyError?: string | null; loadAll?: boolean; historyCursor?: string | null; loadBlob?: LoadBlob; generated?: boolean;
 }) {
   const { endpoint, directory, sessionID } = useAppSelector(s => ({ endpoint: s.prefs.endpoint, directory: s.directory, sessionID: s.activeSessionId }));
   const scope = JSON.stringify([endpoint, directory, sessionID]);
@@ -69,21 +71,25 @@ export function AttachmentViewer({ files, initialKey, onClose, loadMore, loading
     }
   };
   if (scope !== firstScope.current) return null;
-  return createPortal(<dialog ref={dialog} className="attachment-viewer" aria-label="Файлы сессии"
-    onKeyDown={event => { if (event.key === "Escape") event.stopPropagation(); }}
+  return createPortal(<dialog ref={dialog} className="attachment-viewer" aria-label={generated ? "Созданные изображения" : "Файлы сессии"}
+    onKeyDown={event => {
+      if (event.key === "Escape") event.stopPropagation();
+      if (!generated || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey || (event.target as HTMLElement).closest('input, .attachment-preview-content')) return;
+      if (event.key === "ArrowLeft" || event.key === "ArrowRight") { event.preventDefault(); move(event.key === "ArrowLeft" ? -1 : 1); }
+    }}
     onCancel={event => { event.preventDefault(); onClose(); }}
     onClick={event => {
       if (event.target !== dialog.current || !dialog.current) return;
       const bounds = dialog.current.getBoundingClientRect();
       if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) onClose();
     }}>
-    <header><strong>Файлы · {files.length}{loading ? " · Загрузка…" : ""}</strong>
+    <header><strong>{generated ? "Изображения" : "Файлы"} · {files.length}{loading ? " · Загрузка…" : ""}</strong>
       <button className="icon-btn" aria-label="Закрыть просмотр файлов" onClick={onClose}><Icon name="close" /></button>
     </header>
-    <div className="attachment-viewer-body">
-      <aside aria-label="Список файлов">
-        <input type="search" aria-label="Найти файл" placeholder="Найти файл…" value={query}
-          onChange={event => { setQuery(event.target.value); setPage(0); }} />
+    <div className={`attachment-viewer-body${generated && files.length === 1 ? " single-image" : ""}`}>
+      {(!generated || files.length > 1) && <aside aria-label="Список файлов">
+        {(!generated || files.length > GALLERY_PAGE) && <input type="search" aria-label="Найти файл" placeholder="Найти файл…" value={query}
+          onChange={event => { setQuery(event.target.value); setPage(0); }} />}
         <div className="attachment-gallery">{gallery.map(item => <button key={item.key} className="attachment-gallery-item"
           aria-pressed={file?.key === item.key} onClick={() => setSelected(item.key)}>
           <AttachmentThumbnail file={item} /><span title={safeLabel(item.name)}>{safeLabel(item.name)}</span>
@@ -93,20 +99,51 @@ export function AttachmentViewer({ files, initialKey, onClose, loadMore, loading
         {start + GALLERY_PAGE < filtered.length && <button className="btn small" onClick={() => setPage(effectivePage + 1)}>Следующие файлы</button>}
         {hasMore && <button className="btn small" disabled={loading} onClick={loadMore}>{loading ? "Загрузка…" : "Загрузить более ранние вложения"}</button>}
         {historyError && <p role="alert">{historyError}</p>}
-      </aside>
+      </aside>}
       <section className="attachment-preview">
         <div className="attachment-preview-toolbar">
           <span title={file?.name}>{file ? safeLabel(file.name) : "Выберите файл"}</span>
-          <button className="icon-btn" aria-label="Предыдущий файл" disabled={selectedIndex <= 0} onClick={() => move(-1)}><Icon name="chevron" style={{ transform: "rotate(180deg)" }} /></button>
-          <button className="icon-btn" aria-label="Следующий файл" disabled={!file || Math.max(0, selectedIndex) >= files.length - 1} onClick={() => move(1)}><Icon name="chevron" /></button>
+          {(!generated || files.length > 1) && <>
+            <button className="icon-btn" aria-label="Предыдущий файл" disabled={selectedIndex <= 0} onClick={() => move(-1)}><Icon name="chevron" style={{ transform: "rotate(180deg)" }} /></button>
+            <button className="icon-btn" aria-label="Следующий файл" disabled={!file || Math.max(0, selectedIndex) >= files.length - 1} onClick={() => move(1)}><Icon name="chevron" /></button>
+          </>}
         </div>
-        {file && <FilePreview key={file.key} file={file} remote={!!store.currentHost()} loadBlob={loadBlob} />}
+        {file && <FilePreview key={file.key} file={file} remote={!!store.currentHost()} loadBlob={loadBlob} generated={generated} />}
       </section>
     </div>
   </dialog>, document.body);
 }
 
-function FilePreview({ file, remote, loadBlob }: { file: AttachmentSource; remote: boolean; loadBlob: LoadBlob }) {
+function OriginalExport({ file, data }: { file: AttachmentSource; data: { blob: Blob; url: string } }) {
+  const [state, setState] = useState<"idle" | "saving" | "saved" | "failed">("idle");
+  const busy = useRef(false);
+  if (!isNative()) return <a className="btn small" href={data.url} download={safeLabel(file.name)}>Скачать PNG</a>;
+  const save = async () => {
+    if (busy.current) return;
+    busy.current = true;
+    setState("saving");
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => typeof reader.result === "string" ? resolve(reader.result) : reject();
+        reader.onerror = () => reject(reader.error);
+        reader.readAsDataURL(data.blob);
+      });
+      const saved = await capabilityNative<boolean>("image_export", { name: file.name, dataUrl });
+      setState(saved ? "saved" : "idle");
+    } catch { setState("failed"); }
+    finally { busy.current = false; }
+  };
+  return <>
+    <button className="btn small" type="button" disabled={state === "saving"} onClick={() => void save()}>
+      {state === "saving" ? "Сохранение…" : "Сохранить PNG…"}
+    </button>
+    {state === "saved" && <span role="status">Копия сохранена</span>}
+    {state === "failed" && <span role="alert">Не удалось сохранить копию. Выберите другую папку или повторите.</span>}
+  </>;
+}
+
+function FilePreview({ file, remote, loadBlob, generated }: { file: AttachmentSource; remote: boolean; loadBlob: LoadBlob; generated: boolean }) {
   const [data, setData] = useState<{ blob: Blob; url: string; text?: string } | null>(null);
   const [error, setError] = useState(""), [zoom, setZoom] = useState(1), [attempt, setAttempt] = useState(0);
   const kind = previewKind(file.mime);
@@ -129,9 +166,12 @@ function FilePreview({ file, remote, loadBlob }: { file: AttachmentSource; remot
     <p role="alert">{error}</p>
     <button className="btn small" onClick={() => setAttempt(value => value + 1)}>Повторить</button>
   </div>;
-  if (!data) return <p role="status" className="attachment-preview-empty">Загрузка…</p>;
+  if (!data) return generated ? <div className="attachment-preview-empty generated-viewer-wait" role="status">
+    <span className="image-canvas" style={{ aspectRatio: imageRatio(file.width, file.height) }} aria-hidden><span className="image-skeleton-shimmer" /></span>
+    <span>Загрузка оригинала…</span></div> : <p role="status" className="attachment-preview-empty">Загрузка…</p>;
   return <>
-    <div className="attachment-preview-meta"><span>{(data.blob.size / 1024).toLocaleString("ru", { maximumFractionDigits: 1 })} КБ</span>
+    <div className={`attachment-preview-meta${generated ? " generated-original-actions" : ""}`}><span>{(data.blob.size / 1024).toLocaleString("ru", { maximumFractionDigits: 1 })} КБ</span>
+      {generated && <OriginalExport file={file} data={data} />}
       {kind === "image" && <>
         <button className="btn small" aria-label="Уменьшить изображение" disabled={zoom <= .5} onClick={() => setZoom(value => Math.max(.5, value - .25))}>−</button>
         <button className="btn small" onClick={() => setZoom(1)}>Вписать</button>

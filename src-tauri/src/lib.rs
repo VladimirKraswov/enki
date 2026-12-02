@@ -200,6 +200,7 @@ pub fn run() {
             asr::transcribe_audio,
             images::image_settings,
             images::image_asset,
+            images::image_export,
             images::image_job,
             images::image_job_preview,
             images::image_job_cancel,

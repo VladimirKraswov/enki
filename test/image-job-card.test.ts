@@ -95,3 +95,32 @@ it('asks nothing about previews while the engine sends none',async()=>{
  expect(calls.invoke.mock.calls.filter(call=>call[0]==='image_job_preview').length).toBe(0);
  expect(node.querySelector('.image-skeleton-shimmer')).not.toBeNull();
 });
+it('queues without fabricated measurements, then retains the last preview through delivery',async()=>{
+ vi.useFakeTimers();
+ const liveJob={id:ID,state:'queued',live:true,width:768,height:512};
+ await render({hasImages:false,knownState:'queued',liveJob});
+ const canvas=node.querySelector('.image-canvas');
+ expect(canvas?.getAttribute('style')).toContain('768 / 512');
+ expect(node.textContent).toContain('В очереди');
+ expect(node.querySelector('[role=progressbar]')?.hasAttribute('aria-valuenow')).toBe(false);
+ expect(node.querySelector('.image-job-eta')).toBeNull();
+ calls.invoke.mockResolvedValue('data:image/jpeg;base64,AAAA');
+ await render({hasImages:false,knownState:'running',liveJob:{...liveJob,state:'running',progress:{phase:'sampling',preview:true,step:1,steps:8}}});
+ expect(node.querySelector('img.image-preview')).not.toBeNull();
+ expect(node.querySelector('[role=status]')?.textContent).toBe('Рисую изображение');
+ await render({hasImages:false,directory:'/work/project',knownState:'completed',liveJob:{...liveJob,state:'completed'}});
+ await act(async()=>vi.advanceTimersByTimeAsync(4000));
+ expect(node.querySelector('.image-canvas')).toBe(canvas);
+ expect(node.querySelector('img.image-preview')).not.toBeNull();
+ expect(node.querySelector('[role=progressbar]')).toBeNull();
+ expect(calls.invoke.mock.calls.map(([command])=>command)).toEqual(['image_job_preview']);
+});
+it('keeps live progress after an unconfirmed cancel without replaying the request',async()=>{
+ calls.invoke.mockRejectedValue(Error('connection closed'));
+ const liveJob={id:ID,state:'running',live:true,progress:{phase:'sampling',percent:50}};
+ await render({hasImages:false,knownState:'running',liveJob});
+ await act(async()=>Array.from(node.querySelectorAll('button')).find(b=>b.textContent==='Отменить')!.click());
+ expect(node.querySelector('[role=alert]')?.textContent).toContain('Отмена не подтверждена');
+ expect(node.querySelector('[role=progressbar]')?.getAttribute('aria-valuenow')).toBe('50');
+ expect(calls.invoke.mock.calls.map(([command])=>command)).toEqual(['image_job_cancel']);
+});

@@ -1,6 +1,6 @@
 [package]
 name = "enki"
-version = "2.0.189"
+version = "2.0.190"
 description = "Enki desktop with the bundled Pi SDK agent runtime"
 authors = ["Enki contributors"]
 edition = "2021"
@@ -49,6 +49,7 @@ rusqlite = { version = "0.38", features = ["bundled", "hooks"] }
 tauri-plugin-updater = "2"
 minisign-verify = "0.2.5"
 getrandom = "0.3"
+tempfile = "=3.27.0"
 
 # Unix only, and only for process-*group* signalling: the agent runtime spawns
 # language servers and tools, and killing just the direct child would orphan them.
@@ -71,7 +72,6 @@ keyring = { version = "3.6.3", features = ["windows-native"] }
 keyring = { version = "3.6.3", features = ["sync-secret-service", "crypto-rust", "vendored"] }
 
 [dev-dependencies]
-tempfile = "=3.27.0"
 tokio = { version = "1", features = ["macros", "rt"] }
 
 

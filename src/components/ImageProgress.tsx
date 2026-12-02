@@ -38,14 +38,22 @@ export function imageTool(tool?: string): boolean {
   return !!tool && IMAGE_TOOLS.has(tool.replace(/^mesh_enki_images_/, ""));
 }
 
+export function awaitingImageJob(state?: ToolState, tool?: string): boolean {
+  if (state?.status !== "running") return false;
+  if (!codeImageTool(tool)) return imageTool(tool) && !tool?.endsWith("image_status");
+  const code = typeof state.input === "object" && state.input ? (state.input as { code?: unknown }).code : null;
+  return typeof code === "string" && /\$\.image\.(draw|generate|edit)\b/.test(code);
+}
+
+export function ImageCardPlaceholder({ label }: { label: string }) {
+  return <div className="image-job-card" role="status">
+    <header className="image-card-header"><span className="image-card-title">Изображение</span><span className="image-card-state">{label}</span></header>
+    <div className="image-canvas" style={{ aspectRatio: "1" }} aria-hidden><span className="image-skeleton-shimmer" /></div>
+  </div>;
+}
+
 export function ImageProgress({ state, tool }: { state: ToolState; tool?: string }) {
-  if (codeImageTool(tool)) {
-    const code = typeof state.input === "object" && state.input ? (state.input as { code?: unknown }).code : null;
-    const drawing = typeof code === "string" && /\$\.image\.(draw|generate|edit)/.test(code);
-    if (!drawing) return null;
-    if (state.status === "running") return <Skeleton label="Генерация изображения…" />;
-    return null;
-  }
+  if (codeImageTool(tool)) return awaitingImageJob(state, tool) ? <Skeleton label="Генерация изображения…" /> : null;
   if (!imageTool(tool)) return null;
   const progress = parseProgress(state);
   if (progress) {
