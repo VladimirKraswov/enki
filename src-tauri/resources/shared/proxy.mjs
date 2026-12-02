@@ -63,12 +63,19 @@ try {
       // minutes, so the generic 90 s guard would kill it mid-generation. Every
       // other service keeps the short bound.
       const timeout = id === "codemode" ? 6 * 60 * 1000 : 90000;
+      // Progress tokens are connection-local. Let the upstream SDK allocate its
+      // own token and map notifications back to the original request token.
+      const { progressToken, ...meta } = request.params._meta ?? {};
       return connection.client.callTool(
-        { ...request.params, name: original },
+        { ...request.params, name: original, _meta: meta },
         undefined,
         {
           signal: extra.signal,
           timeout,
+          onprogress: progressToken === undefined ? undefined : (progress) => {
+            if (extra.signal.aborted) return;
+            void extra.sendNotification({ method: "notifications/progress", params: { ...progress, progressToken } }).catch(() => {});
+          },
         },
       );
     });

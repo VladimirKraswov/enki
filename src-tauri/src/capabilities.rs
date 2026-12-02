@@ -979,8 +979,20 @@ fn proxy_command(
     }
     command.env_remove("MESH_MCP_BEARER");
     command.env_remove("ENKI_IMAGE_API_KEY");
+    command.env_remove("ENKI_IMAGE_KEY_ORIGIN");
+    command.env_remove("ENKI_IMAGE_HUB_ORIGIN");
+    command.env_remove("ENKI_IMAGE_HUB_CA");
     if id == "enki-images" || id == "codemode" {
-        command.env("ENKI_IMAGE_API_KEY", crate::images::load_api_key()?);
+        let origin = crate::images::saved_endpoint_origin()?;
+        command.env(
+            "ENKI_IMAGE_API_KEY",
+            crate::images::load_api_key_for(&origin)?,
+        );
+        command.env("ENKI_IMAGE_KEY_ORIGIN", origin);
+        if let Some((origin, ca)) = crate::hub::tls_anchor() {
+            command.env("ENKI_IMAGE_HUB_ORIGIN", origin);
+            command.env("ENKI_IMAGE_HUB_CA", ca);
+        }
         command.env(
             "MESH_CAPABILITIES_COMMAND",
             std::env::current_exe().map_err(|_| "Нативный Enki недоступен")?,

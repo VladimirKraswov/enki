@@ -101,7 +101,17 @@ it('keeps a draft probe separate and rechecks a saved URL even when enabled and 
    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(endpoint,nextUrl);
    endpoint.dispatchEvent(new Event('input',{bubbles:true}));
   });
+  expect(Array.from(node.querySelectorAll('button')).find(b=>b.textContent==='Проверить соединение')?.disabled).toBe(true);
+  expect(Array.from(node.querySelectorAll('button')).find(b=>b.textContent==='Сохранить генератор')?.disabled).toBe(true);
+  expect(addresses).toEqual([oldUrl]);
+  await act(async()=>node.querySelector<HTMLInputElement>('label input[type="checkbox"]')!.click());
+  await act(async()=>{
+   const input=node.querySelector<HTMLInputElement>('[aria-label="API-ключ генератора"]')!;
+   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(input,'draft-fixture');
+   input.dispatchEvent(new Event('input',{bubbles:true}));
+  });
   await click('Проверить соединение');
+  expect(calls.invoke.mock.calls.at(-1)?.[1]).toMatchObject({apiKey:'draft-fixture'});
   expect(addresses).toEqual([oldUrl,nextUrl]);
   expect(node.querySelector('.settings-warning')?.textContent).toContain('Сохранённое подключение');
   expect(node.textContent).toContain('Черновик подключения');

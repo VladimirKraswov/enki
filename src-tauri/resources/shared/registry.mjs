@@ -85,12 +85,17 @@ export function profileEnvironment(env = process.env) {
 // installation's profile identity. Never the whole environment.
 export function stdioEnvironment(spec, env = process.env) {
   const out = {};
+  const imageEnv = ["ENKI_IMAGE_HUB_ORIGIN", "ENKI_IMAGE_HUB_CA", "ENKI_IMAGE_KEY_ORIGIN"];
   if (spec.id === "enki-images" || spec.id === "codemode") {
     if (path.isAbsolute(env.MESH_CAPABILITIES_COMMAND ?? ""))
       out.MESH_CAPABILITIES_COMMAND = env.MESH_CAPABILITIES_COMMAND;
     Object.assign(out, profileEnvironment(env));
+    for (const name of imageEnv) {
+      if (typeof env[name] === 'string' && env[name]) out[name] = env[name];
+    }
   }
   for (const name of spec.envKeys || []) {
+    if (imageEnv.includes(name)) throw new Error("Reserved environment variable");
     if (!/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(name) || env[name] === undefined)
       throw new Error("Required environment variable is missing");
     out[name] = env[name];

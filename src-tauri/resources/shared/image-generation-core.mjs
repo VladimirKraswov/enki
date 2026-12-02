@@ -41,7 +41,7 @@ export function createImages({ configFile, cwd = process.cwd(), fetcher = fetch,
     if (!parsed.enabled) throw Error('Включите генерацию изображений в настройках Enki');
     return parsed;
   };
-  const request = createRequest({ fetcher, token });
+  const request = createRequest({ fetcher, token, keyOrigin: process.env.ENKI_IMAGE_KEY_ORIGIN, hubOrigin: process.env.ENKI_IMAGE_HUB_ORIGIN, hubCa: process.env.ENKI_IMAGE_HUB_CA });
 
   /** The engine is ready when ComfyUI answers; 'degraded' means it is down. */
   const ready = async (c, signal) => {

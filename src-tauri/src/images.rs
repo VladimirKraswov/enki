@@ -1,4 +1,4 @@
-//! Image API settings: non-secret configuration and OS-vault credentials.
+//! Image API settings and profile-local credentials (with legacy OS-vault import).
 use serde::{Deserialize, Serialize};
 use std::fs;
 #[derive(Clone, Serialize, Deserialize)]
@@ -71,9 +71,9 @@ fn entry() -> Result<keyring::Entry, String> {
 fn key_file() -> Result<std::path::PathBuf, String> {
     Ok(crate::capabilities::root()?.join("image-generation.key"))
 }
-fn read_key_file(p: &std::path::Path) -> Option<String> {
+fn read_key_file(p: &std::path::Path, origin: &str) -> Option<String> {
     let meta = fs::symlink_metadata(p).ok()?;
-    if meta.file_type().is_symlink() || !meta.is_file() || meta.len() > 8192 {
+    if meta.file_type().is_symlink() || !meta.is_file() || meta.len() > 12288 {
         return None;
     }
     #[cfg(unix)]
@@ -83,35 +83,60 @@ fn read_key_file(p: &std::path::Path) -> Option<String> {
             return None;
         }
     }
-    let value = fs::read_to_string(p).ok()?.trim().to_string();
-    (!value.is_empty() && !value.contains(['\r', '\n'])).then_some(value)
+    let record = fs::read_to_string(p).ok()?;
+    if let Some(record) = record.strip_prefix("enki-image-key-v1\n") {
+        // A mismatched or empty record never falls back to legacy credentials.
+        return Some(
+            record
+                .split_once('\n')
+                .filter(|(bound, key)| *bound == origin && !key.contains(['\r', '\n']))
+                .map_or_else(String::new, |(_, key)| key.trim().into()),
+        );
+    }
+    let key = record.trim();
+    (!key.is_empty() && !key.contains(['\r', '\n'])).then(|| key.into())
 }
 fn write_key_at(p: &std::path::Path, value: &str) -> Result<(), String> {
     let dir = p.parent().ok_or("Каталог ключа недоступен")?;
     crate::updates::private(dir)?;
-    let tmp = dir.join("image-generation.key.tmp");
-    fs::write(&tmp, value).map_err(|_| "Не удалось сохранить ключ генератора")?;
+    use std::io::Write;
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| "Не удалось определить время")?
+        .as_nanos();
+    let tmp = dir.join(format!("image-key-{}-{stamp}.tmp", std::process::id()));
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600))
-            .map_err(|_| "Не удалось защитить файл ключа")?;
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
     }
-    fs::rename(&tmp, p).map_err(|_| "Не удалось сохранить ключ генератора".to_string())
-}
-fn write_key_file(value: &str) -> Result<(), String> {
-    write_key_at(&key_file()?, value)
-}
-fn remove_key_file() -> Result<(), String> {
-    match fs::remove_file(key_file()?) {
-        Ok(()) => Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(_) => Err("Не удалось удалить ключ генератора".into()),
+    let mut file = options
+        .open(&tmp)
+        .map_err(|_| "Не удалось создать файл ключа")?;
+    let written = file
+        .write_all(value.as_bytes())
+        .and_then(|_| file.sync_all());
+    drop(file);
+    if written.and_then(|()| fs::rename(&tmp, p)).is_err() {
+        let _ = fs::remove_file(&tmp);
+        return Err("Не удалось сохранить ключ генератора".into());
     }
+    Ok(())
 }
-pub fn load_api_key() -> Result<String, String> {
+fn write_key_file(origin: &str, value: &str) -> Result<(), String> {
+    write_key_at(
+        &key_file()?,
+        &format!("enki-image-key-v1\n{origin}\n{value}"),
+    )
+}
+pub(crate) fn saved_endpoint_origin() -> Result<String, String> {
+    endpoint_origin(&read()?.endpoint).ok_or_else(|| "Некорректный URL генератора".into())
+}
+pub(crate) fn load_api_key_for(origin: &str) -> Result<String, String> {
     // Prefer the profile file: nothing to authorize, nothing to prompt.
-    if let Some(value) = key_file().ok().as_deref().and_then(read_key_file) {
+    if let Some(value) = read_key_file(&key_file()?, origin) {
         return Ok(value);
     }
     // One entry for read and bootstrap import: both use this profile's service.
@@ -120,7 +145,7 @@ pub fn load_api_key() -> Result<String, String> {
         Ok(v) => {
             // Migrate silently so the next read (and the next rebuild) needs no
             // keychain authorization at all.
-            let _ = write_key_file(&v);
+            let _ = write_key_file(origin, &v);
             Ok(v)
         }
         Err(keyring::Error::NoEntry) => {
@@ -302,6 +327,9 @@ pub async fn image_settings(
     tauri::async_runtime::spawn_blocking(move || {
         if let Some(s) = settings {
             validate(&s)?;
+            if api_key.is_none() && !same_endpoint_origin(&s.endpoint, &read()?.endpoint) && !load_api_key_for(&saved_endpoint_origin()?)?.is_empty() {
+                return Err("При смене сервера укажите новый ключ или явно удалите старый. Сохранённый ключ не перенесён.".into());
+            }
             if let Some(key) = api_key {
                 if key.len() > 8192 || key.contains(['\r', '\n']) {
                     return Err("Некорректный API-ключ".into());
@@ -309,11 +337,8 @@ pub async fn image_settings(
                 // Never touch the OS vault here: on an ad-hoc signed build it
                 // would ask for the login password on every save. The profile
                 // file is the source of truth; the vault is read-only legacy.
-                if key.is_empty() {
-                    remove_key_file()?;
-                } else {
-                    write_key_file(&key)?;
-                }
+                // An empty profile record suppresses the read-only legacy vault.
+                write_key_file(&endpoint_origin(&s.endpoint).ok_or("Некорректный URL генератора")?, &key)?;
             }
             let p = path()?;
             let old = if p.exists() {
@@ -327,7 +352,7 @@ pub async fn image_settings(
                 &serde_json::to_string_pretty(&s).map_err(|_| "Некорректные настройки")?,
             )?;
         }
-        Ok(serde_json::json!({"settings":read()?,"hasKey":!load_api_key()?.is_empty()}))
+        Ok(serde_json::json!({"settings":read()?,"hasKey":!load_api_key_for(&saved_endpoint_origin()?)?.is_empty()}))
     })
     .await
     .map_err(|_| "Операция настроек прервана")?
@@ -335,6 +360,23 @@ pub async fn image_settings(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn saved_image_credentials_belong_to_one_origin() {
+        let saved = "https://hub.example:8443/api/images";
+        assert!(same_endpoint_origin(
+            saved,
+            "https://HUB.example:8443/other"
+        ));
+        for other in [
+            "https://hub.example/api/images",
+            "http://hub.example:8443/api/images",
+            "https://other.example:8443/api/images",
+            "wrong",
+        ] {
+            assert!(!same_endpoint_origin(saved, other));
+        }
+    }
+
     #[test]
     fn a_preview_frame_becomes_a_data_url_and_oversized_answers_are_refused() {
         // Nothing to show is a valid answer, not an error: the card keeps its
@@ -567,14 +609,17 @@ pub async fn image_asset(window: tauri::WebviewWindow, file_url: String) -> Resu
         return local;
     }
     let route = format!("/jobs/{id}/images/{name}");
-    let client = http_client(30).map_err(|_| "Не удалось подключиться к генератору")?;
+    let client =
+        http_client(&settings.endpoint, 30).map_err(|_| "Не удалось подключиться к генератору")?;
     let mut response = client
         .get(format!(
             "{}{}",
             settings.endpoint.trim_end_matches('/'),
             route
         ))
-        .bearer_auth(load_api_key()?)
+        .bearer_auth(load_api_key_for(
+            &endpoint_origin(&settings.endpoint).ok_or("Некорректный URL генератора")?,
+        )?)
         .send()
         .await
         .map_err(|_| "Файл находится на компьютере агента; генератор сейчас недоступен")?;
@@ -609,15 +654,26 @@ pub async fn image_asset(window: tauri::WebviewWindow, file_url: String) -> Resu
 fn valid_job_id(value: &str) -> bool {
     value.len() == 36 && value.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
 }
-/// Both routes live on the Hub, which answers HTTPS with a private CA. hub.rs adds
-/// that root to its own client; the image client needs the same anchor, otherwise a
-/// new installation whose default is the Hub fails TLS before the first request.
-fn http_client(timeout: u64) -> Result<reqwest::Client, String> {
+fn endpoint_origin(endpoint: &str) -> Option<String> {
+    Some(
+        url::Url::parse(endpoint)
+            .ok()?
+            .origin()
+            .ascii_serialization(),
+    )
+}
+fn same_endpoint_origin(a: &str, b: &str) -> bool {
+    endpoint_origin(a).is_some_and(|origin| endpoint_origin(b).as_deref() == Some(origin.as_str()))
+}
+/// Use the Hub anchor for its own origin; unrelated generators use system trust.
+fn http_client(endpoint: &str, timeout: u64) -> Result<reqwest::Client, String> {
     let mut builder = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(timeout))
         .redirect(reqwest::redirect::Policy::none());
-    if let Some(pem) = crate::hub::root_certificate() {
-        if let Ok(cert) = reqwest::Certificate::from_pem(pem.as_bytes()) {
+    if let Some((origin, pem)) = crate::hub::tls_anchor() {
+        if endpoint_origin(endpoint).as_deref() == Some(origin.as_str()) {
+            let cert = reqwest::Certificate::from_pem(pem.as_bytes())
+                .map_err(|_| "Некорректный сертификат Hub")?;
             builder = builder.add_root_certificate(cert);
         }
     }
@@ -630,13 +686,14 @@ async fn image_api(method: &str, route: &str, timeout: u64) -> Result<reqwest::R
     if !settings.enabled {
         return Err("Включите генерацию изображений в настройках Enki".into());
     }
-    let key = tauri::async_runtime::spawn_blocking(load_api_key)
+    let origin = endpoint_origin(&settings.endpoint).ok_or("Некорректный URL генератора")?;
+    let key = tauri::async_runtime::spawn_blocking(move || load_api_key_for(&origin))
         .await
         .map_err(|_| "Связка ключей недоступна")??;
     if key.is_empty() {
         return Err("Ключ генератора не задан в настройках Enki".into());
     }
-    let client = http_client(timeout)?;
+    let client = http_client(&settings.endpoint, timeout)?;
     let url = format!("{}{}", settings.endpoint.trim_end_matches('/'), route);
     let request = if method == "DELETE" {
         client.delete(url)
@@ -756,17 +813,14 @@ pub async fn image_model_warm(
     if !settings.enabled {
         return Err("Включите генерацию изображений в настройках Enki".into());
     }
-    let key = tauri::async_runtime::spawn_blocking(load_api_key)
+    let origin = endpoint_origin(&settings.endpoint).ok_or("Некорректный URL генератора")?;
+    let key = tauri::async_runtime::spawn_blocking(move || load_api_key_for(&origin))
         .await
         .map_err(|_| "Связка ключей недоступна")??;
     if key.is_empty() {
         return Err("Ключ генератора не задан в настройках Enki".into());
     }
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(30))
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(|_| "Не удалось создать соединение")?;
+    let client = http_client(&settings.endpoint, 30)?;
     let response = client
         .post(format!("{}/model", settings.endpoint.trim_end_matches('/')))
         .bearer_auth(key)
@@ -934,18 +988,24 @@ pub async fn image_probe(
     validate(&settings)?;
     let key = match api_key {
         Some(value) => value,
-        None => tauri::async_runtime::spawn_blocking(load_api_key)
-            .await
-            .map_err(|_| "Связка ключей недоступна")??,
+        None => {
+            if !same_endpoint_origin(&settings.endpoint, &read()?.endpoint) {
+                return Err(
+                    "Для проверки другого сервера укажите его ключ. Сохранённый ключ не отправлен."
+                        .into(),
+                );
+            }
+            let origin =
+                endpoint_origin(&settings.endpoint).ok_or("Некорректный URL генератора")?;
+            tauri::async_runtime::spawn_blocking(move || load_api_key_for(&origin))
+                .await
+                .map_err(|_| "Связка ключей недоступна")??
+        }
     };
     if key.len() > 8192 || key.contains(['\r', '\n']) {
         return Err("Некорректный API-ключ".into());
     }
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(12))
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(|_| "Не удалось создать соединение")?;
+    let client = http_client(&settings.endpoint, 12)?;
     let mut response=client.get(format!("{}/health",settings.endpoint.trim_end_matches('/'))).bearer_auth(key).send().await.map_err(|_|"Сервис не отвечает или сертификат не прошёл проверку. Проверьте URL и доступность сервера")?;
     if !response.status().is_success() {
         return Err(format!(
@@ -975,22 +1035,16 @@ pub async fn image_probe(
 #[cfg(test)]
 mod key_file_tests {
     use super::*;
-    fn temp() -> std::path::PathBuf {
-        let d = std::env::temp_dir().join(format!(
-            "enki-image-key-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        fs::create_dir_all(&d).unwrap();
-        d
+    fn temp() -> tempfile::TempDir {
+        tempfile::Builder::new()
+            .prefix("enki-image-key-")
+            .tempdir()
+            .unwrap()
     }
     #[test]
     fn profile_key_file_round_trips_and_is_owner_only() {
         let dir = temp();
-        let p = dir.join("image-generation.key");
+        let p = dir.path().join("image-generation.key");
         write_key_at(&p, "  secret-value-1234567890abcdef  ").unwrap();
         #[cfg(unix)]
         {
@@ -998,7 +1052,7 @@ mod key_file_tests {
             assert_eq!(fs::metadata(&p).unwrap().permissions().mode() & 0o077, 0);
         }
         assert_eq!(
-            read_key_file(&p).as_deref(),
+            read_key_file(&p, "https://images.example").as_deref(),
             Some("secret-value-1234567890abcdef")
         );
         // A world-readable file is never trusted, even if the content is right.
@@ -1006,23 +1060,35 @@ mod key_file_tests {
         {
             use std::os::unix::fs::PermissionsExt;
             fs::set_permissions(&p, fs::Permissions::from_mode(0o644)).unwrap();
-            assert_eq!(read_key_file(&p), None);
+            assert_eq!(read_key_file(&p, "https://images.example"), None);
         }
-        fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn bound_key_never_follows_another_origin_and_empty_record_suppresses_fallback() {
+        let dir = temp();
+        let p = dir.path().join("image-generation.key");
+        let a = "https://images.example";
+        let b = "https://other.example";
+        write_key_at(&p, &format!("enki-image-key-v1\n{a}\nfixture")).unwrap();
+        assert_eq!(read_key_file(&p, a).as_deref(), Some("fixture"));
+        assert_eq!(read_key_file(&p, b).as_deref(), Some(""));
+        write_key_at(&p, &format!("enki-image-key-v1\n{a}\n")).unwrap();
+        assert_eq!(read_key_file(&p, a).as_deref(), Some(""));
     }
     #[test]
     fn symlinked_or_empty_key_file_is_ignored() {
         let dir = temp();
-        let real = dir.join("real.key");
+        let real = dir.path().join("real.key");
         write_key_at(&real, "k").unwrap();
-        let link = dir.join("image-generation.key");
+        let link = dir.path().join("image-generation.key");
         #[cfg(unix)]
-        std::os::unix::fs::symlink(&real, &link).unwrap();
-        #[cfg(unix)]
-        assert_eq!(read_key_file(&link), None);
-        fs::write(&link, "").unwrap();
-        assert_eq!(read_key_file(&link), None);
-        fs::remove_dir_all(dir).unwrap();
+        {
+            std::os::unix::fs::symlink(&real, &link).unwrap();
+            assert_eq!(read_key_file(&link, "https://images.example"), None);
+            fs::remove_file(&link).unwrap();
+        }
+        write_key_at(&link, "").unwrap();
+        assert_eq!(read_key_file(&link, "https://images.example"), None);
     }
 }
 

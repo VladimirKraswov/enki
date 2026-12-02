@@ -257,11 +257,12 @@ fn validate(c: &Config) -> Result<(), String> {
 /// HTTPS client that talks to the same endpoint (image generation) adds it as a
 /// trust anchor instead of asking the owner to install the certificate in the OS
 /// keychain; verification stays on, only the anchor is added.
-pub(crate) fn root_certificate() -> Option<String> {
-    load()
-        .ok()
-        .filter(|c| !c.certificate.is_empty())
-        .map(|c| c.certificate)
+pub(crate) fn tls_anchor() -> Option<(String, String)> {
+    let c = load().ok()?;
+    if c.certificate.is_empty() {
+        return None;
+    }
+    Some((origin(&c.endpoint).ok()?, c.certificate))
 }
 fn client(c: &Config) -> Result<reqwest::blocking::Client, String> {
     let mut b = reqwest::blocking::Client::builder()
