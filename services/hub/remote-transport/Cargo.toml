@@ -1,0 +1,19 @@
+[package]
+name = "enki-remote-transport"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+prost = "=0.14.3"
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
+tokio-stream = { version = "0.1", features = ["net"] }
+tonic = { version = "=0.14.9", features = ["tls-ring"] }
+tonic-prost = "=0.14.9"
+
+[build-dependencies]
+protoc-bin-vendored = "=3.2.0"
+tonic-prost-build = "=0.14.9"
+
+[dev-dependencies]
+rcgen = "=0.14.8"

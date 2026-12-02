@@ -1,0 +1,36 @@
+syntax = "proto3";
+package enki.remote.v1;
+
+// Isolated read-only migration proof. This service cannot send a prompt,
+// execute shell, change settings or accept a browser connection.
+service RemoteTransport {
+  rpc Synchronize(stream DeviceFrame) returns (stream HubFrame);
+}
+
+message DeviceFrame {
+  oneof body {
+    Hello hello = 1;
+    Snapshot snapshot = 2;
+  }
+}
+message Hello { uint32 version = 1; }
+
+message Snapshot {
+  uint64 request_id = 1;
+  uint64 revision = 2;
+  SnapshotSettings settings = 3;
+}
+message SnapshotSettings {
+  bool browser_enabled = 1;
+  bool lsp_enabled = 2;
+  bool compaction_enabled = 3;
+}
+
+message HubFrame {
+  oneof body {
+    ReadSnapshot read_snapshot = 1;
+    Acknowledged acknowledged = 2;
+  }
+}
+message ReadSnapshot { uint64 request_id = 1; }
+message Acknowledged { uint64 request_id = 1; uint64 revision = 2; }

@@ -3,7 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <meta name="theme-color" content="#101512">
+  <meta name="theme-color" content="#f6f5f2" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#191817" media="(prefers-color-scheme: dark)">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -16,25 +17,20 @@
 </head>
 <body>
   <header class="topbar">
-    <div class="brand">Enki <span>Remote</span></div>
-    <select id="device-select" aria-label="Компьютер"></select>
-    <span id="connection" class="connection" title="Связь с Hub"></span>
-    <button class="icon" data-action="install" aria-label="Установить приложение">⬇</button>
-    <button class="icon" data-action="settings" aria-label="Настройки и обновления">⚙</button>
+    <div class="brand">Enki <span>Удалённо</span></div>
+    <span id="connection" class="connection" role="status">Подключаюсь к Hub</span>
+    <select id="device-select" aria-label="Компьютер"><option value="">Загрузка устройств…</option></select>
   </header>
 
   <main class="app">
     <section class="session-bar">
       <button id="session-picker" class="session-picker" data-action="sessions">
-        <span class="picker-eyebrow">Сессия</span>
-        <strong id="session-title">Выбрать сессию</strong>
+        <span class="picker-eyebrow">Текущая сессия</span>
+        <strong id="session-title">Рабочее пространство</strong>
         <small id="session-path"></small>
       </button>
       <span id="session-status" class="status"></span>
-      <div class="session-actions">
-        <button id="refresh-button" class="new-button" data-action="refresh" aria-label="Обновить сейчас">↻</button>
-        <button class="new-button" data-action="new" aria-label="Новое задание">＋</button>
-      </div>
+      <button id="refresh-button" class="icon" data-action="refresh" aria-label="Обновить сейчас">↻</button>
     </section>
 
     <div id="alerts" class="alerts"></div>
@@ -50,7 +46,7 @@
 
     <form id="composer" class="composer" hidden>
       <div class="composer-box">
-        <textarea id="prompt" rows="2" placeholder="Задание или уточнение…"></textarea>
+        <textarea id="prompt" rows="2" aria-label="Сообщение" placeholder="Сообщение агенту…"></textarea>
         <div class="composer-tools">
           <select id="model" aria-label="Модель"></select>
           <button id="dictate" type="button" class="tool-button" aria-label="Надиктовать">🎙</button>
@@ -61,13 +57,19 @@
       <div id="dictation-status" class="dictation-status"></div>
     </form>
   </main>
+  <nav class="workspace-nav" aria-label="Рабочее пространство">
+    <button data-action="sessions"><span aria-hidden="true">☰</span>Проекты и чаты</button>
+    <button data-action="new" id="new-nav" disabled><span aria-hidden="true">＋</span>Новый чат</button>
+    <button data-action="settings"><span aria-hidden="true">⚙</span>Настройки</button>
+  </nav>
 
-  <dialog id="sessions-dialog" class="sheet">
+  <dialog id="sessions-dialog" class="sheet" aria-labelledby="sessions-heading">
     <div class="sheet-head">
-      <h2>Сессии</h2>
+      <h2 id="sessions-heading">Проекты и чаты</h2>
       <button class="icon" data-action="close-sessions" aria-label="Закрыть">×</button>
     </div>
-    <input id="session-search" class="search" type="search" placeholder="Название или проект…" autocomplete="off">
+    <select id="project-filter" class="search" aria-label="Проект"><option value="">Все проекты</option></select>
+    <input id="session-search" class="search" type="search" aria-label="Поиск чатов" placeholder="Найти чат…" autocomplete="off">
     <div class="filters">
       <button class="filter selected" data-filter="all">Все</button>
       <button class="filter" data-filter="busy">Работают</button>
@@ -84,18 +86,20 @@
 
   <dialog id="new-dialog" class="sheet small-sheet">
     <form id="new-form">
-      <div class="sheet-head"><h2>Новое задание</h2><button type="button" class="icon" data-action="close-new">×</button></div>
+      <div class="sheet-head"><h2>Новый чат</h2><button type="button" class="icon" data-action="close-new" aria-label="Закрыть">×</button></div>
       <label>Компьютер<select id="new-device"></select></label>
       <label>Проект<select id="new-project"></select></label>
       <label>Модель<select id="new-model"></select></label>
-      <label>Задание<textarea id="new-prompt" rows="5" required placeholder="Что нужно сделать?"></textarea></label>
-      <button class="primary wide" type="submit">Создать и отправить</button>
+      <label>Первое сообщение (необязательно)<textarea id="new-prompt" rows="4" placeholder="Что нужно сделать?"></textarea></label>
+      <button class="primary wide" type="submit">Создать чат</button>
+      <p id="new-status" role="status"></p>
     </form>
   </dialog>
 
   <dialog id="settings-dialog" class="sheet settings-sheet">
     <div class="sheet-head"><h2>Настройки</h2><button class="icon" data-action="close-settings">×</button></div>
     <div id="settings-content"></div>
+    <button class="secondary" data-action="install">Установить веб-приложение</button>
   </dialog>
   <div id="toast" role="status"></div>
   <script type="module" src="/remote.js"></script>
