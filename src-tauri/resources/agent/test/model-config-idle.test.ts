@@ -18,5 +18,7 @@ it('refuses configuration changes during runtime work even if the UI says idle, 
   try{expect((await h.request('PUT','/config/models',{expected:'{"providers":{}}',content:'{}'})).status).toBe(409);}
   finally{another();}
   expect((await h.request('PUT','/config/models',{expected:'stale',content:'{}'})).status).toBe(409);
+  expect((await h.request('PUT','/config/models',{expected:'{"providers":{}}',content:'[]'})).status).toBe(400);
+  expect((await h.request<{content:string}>('GET','/config/models')).body.content).toBe('{"providers":{}}');
  } finally {own();}
 });

@@ -84,6 +84,35 @@ it('names the address and the hub when nothing answers at all',async()=>{
  }finally{await view.unmount()}
 });
 
+it('keeps a draft probe separate and rechecks a saved URL even when enabled and key presence stay unchanged',async()=>{
+ const oldUrl='https://192.168.31.223:8443/api/images';
+ const nextUrl='http://127.0.0.1/api/images';
+ const addresses:string[]=[];
+ const view=await renderWith(async(cmd,args)=>{
+  expect(cmd).toBe('image_probe');addresses.push(args.settings.endpoint);
+  if(args.settings.endpoint===oldUrl)return {status:'degraded',models:[{id:'old',title:'Старая модель'}]};
+  return {status:'ready',models:[{id:'new',title:'Новая модель'}]};
+ });
+ try{
+  const node=view.node();
+  const click=async(text:string)=>act(async()=>Array.from(node.querySelectorAll('button')).find(b=>b.textContent===text)!.click());
+  const endpoint=node.querySelector<HTMLInputElement>('[aria-label="URL генератора"]')!;
+  await act(async()=>{
+   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(endpoint,nextUrl);
+   endpoint.dispatchEvent(new Event('input',{bubbles:true}));
+  });
+  await click('Проверить соединение');
+  expect(addresses).toEqual([oldUrl,nextUrl]);
+  expect(node.querySelector('.settings-warning')?.textContent).toContain('Сохранённое подключение');
+  expect(node.textContent).toContain('Черновик подключения');
+  expect(node.querySelector('[aria-label="Модель генерации"]')?.textContent).not.toContain('Новая модель');
+  await click('Сохранить генератор');
+  expect(addresses).toEqual([oldUrl,nextUrl,nextUrl]);
+  expect(node.querySelector('.settings-warning')).toBeNull();
+  expect(node.querySelector('[aria-label="Модель генерации"]')?.textContent).toContain('Новая модель');
+ }finally{await view.unmount()}
+});
+
 it('stays quiet when ComfyUI really answered',async()=>{
  const view=await renderWith(async(cmd)=>cmd==='image_probe'?Promise.resolve({status:'ready',engine:{name:'ComfyUI',device:'Tesla V100',vram_free_mib:14000},models:[{id:'qwen',title:'Qwen-Image',modes:['text-to-image']}],queue:{pending:0,running:0}}):Promise.resolve({}));
  try{expect(view.warning).toBe('')}finally{await view.unmount()}

@@ -19,7 +19,8 @@ ReadWritePaths=/run/enki-release-signer
 RestrictAddressFamilies=AF_UNIX
 CapabilityBoundingSet=
 LockPersonality=yes
-MemoryMax=512M
+# Signing a source packet holds the decoded payload and envelope concurrently.
+MemoryMax=1G
 TasksMax=8
 [Install]
 WantedBy=multi-user.target

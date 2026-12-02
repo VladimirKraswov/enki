@@ -2,6 +2,13 @@
 
 Settings → **Генерация изображений**: enabled switch, base service URL, OS-vault API key and a read-only connection check (`GET /health`). One model (Qwen-Image 2.1 Turbo) serves both modes; the model selector shows what the service reports, so adding a model later needs no UI change. Source defaults contain only the LAN endpoint, no secret. Local operator provisioning can place a private 0600 `image-api.bootstrap` beside `image-generation.json`; installed Enki imports it into its own OS vault on first use and removes the temporary file. Existing keys are preserved. This is not a release credential and must never enter Git/Hub packets.
 
+The automatic status and model list belong to the **saved** URL and key. Testing an
+unsaved URL or key shows a separate draft result and cannot replace the saved
+status or start warming models on that connection. Saving rechecks the connection,
+even if the generator stays enabled and the presence of the key does not change.
+An unexpected health status is shown as unconfirmed readiness, not as proof that
+ComfyUI is down.
+
 ## The service
 
 `<endpoint>` is the Hub's authenticated image route: `https://192.168.31.223:8443/api/images` — the

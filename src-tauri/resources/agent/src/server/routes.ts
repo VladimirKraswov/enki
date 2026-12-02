@@ -19,6 +19,7 @@ import { accessFor } from "../models/access.ts";
 import { providers } from "../models/catalog.ts";
 import { VaultCredentialStore } from "../models/credentials.ts";
 import { importLegacyCredentials } from "../models/import-credentials.ts";
+import { OwnerModelsError, readOwnerModels, saveOwnerModels } from "../models/owner-config.ts";
 import { fileContent, listFiles } from "../platform/files.ts";
 import { validDirectory } from "../platform/paths.ts";
 import {
@@ -701,6 +702,13 @@ export function buildRoutes(runtime: Runtime, relay: ClientRelayBroker | null): 
     const projection = runtime.configProjection;
     return (projection.state === "ready" || projection.state === "blocked") && projection.modelsPath ? projection : null;
   };
+  const ownerModels = (action: () => string): string => {
+    try { return action(); }
+    catch (error) {
+      if (!(error instanceof OwnerModelsError)) throw error;
+      throw new HttpError({ invalid: 400, conflict: 409, unavailable: 503 }[error.issue], error.message);
+    }
+  };
   r("GET", "/config/models", () => {
     const file = path.join(runtime.paths.agentDir, "models.json");
     const generation = importedGeneration();
@@ -709,7 +717,7 @@ export function buildRoutes(runtime: Runtime, relay: ClientRelayBroker | null): 
       return { path: file, content: fs.readFileSync(generation.modelsPath!, "utf8"), readOnly: true,
         source: "imported", state: status.state, configRevision: status.configRevision };
     }
-    return { path: file, content: fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "", readOnly: false, source: "owner", state: runtime.configStatus().state };
+    return { path: file, content: ownerModels(() => readOwnerModels(file)), readOnly: false, source: "owner", state: runtime.configStatus().state };
   });
   r("PUT", "/config/models", (request) => {
     const body = object(request.body);
@@ -719,15 +727,7 @@ export function buildRoutes(runtime: Runtime, relay: ClientRelayBroker | null): 
     if (!runtime.activity({ currentHttpRequest: true }).idle)
       throw new HttpError(409, "Агенты ещё работают. Настройки моделей не изменены; дождитесь завершения задач.");
     const file = path.join(runtime.paths.agentDir, "models.json");
-    const current = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
-    if (typeof body.expected !== "string" || body.expected !== current) throw new HttpError(409, "Настройки моделей изменились на диске. Обновите и повторите.");
-    if (typeof body.content !== "string" || body.content.length > 1024 * 1024) throw new HttpError(400, "Некорректное содержимое.");
-    try { JSON.parse(body.content); } catch { throw new HttpError(400, "models.json должен быть корректным JSON."); }
-    const temporary = `${file}.${process.pid}.tmp`;
-    fs.writeFileSync(temporary, body.content, { mode: 0o600 });
-    if (current) fs.copyFileSync(file, `${file}.backup-${Date.now()}`);
-    fs.renameSync(temporary, file);
-    return { path: file, content: body.content };
+    return { path: file, content: ownerModels(() => saveOwnerModels(file, body.expected, body.content)) };
   });
   r("GET", "/extensions", (request) => {
     const directory = str(request.query, "directory");
