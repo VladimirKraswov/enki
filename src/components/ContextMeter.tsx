@@ -3,6 +3,57 @@ import { FloatingPopover } from "./FloatingPopover";
 import { store, useAppState } from "../state/store";
 import { limitPercent, loadMonthlyUsage } from "../usage/windows";
 import type { ProviderUsage } from "../../src-tauri/resources/agent/src/models/usage";
+import type { ModelInfo } from "../api/types";
+
+/** Declare the window a provider does not publish. Enki never guesses one: an
+ * unknown model keeps the runtime's 128k/16k fallback, which makes compaction
+ * start far too early, so the owner states the real numbers once. The write
+ * goes through the runtime's own models.json writer (backup + compare-and-swap),
+ * not a hand-edited file. */
+function ModelLimits({ model }: { model: ModelInfo }) {
+  const [context, setContext] = useState("");
+  const [output, setOutput] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<{ error: boolean; text: string } | null>(null);
+  const numbers = (value: string) => /^\d{1,9}$/.test(value.trim()) ? Number(value.trim()) : null;
+  const save = async () => {
+    const window = numbers(context), answer = numbers(output);
+    if (!window || !answer || window <= answer) {
+      setNote({ error: true, text: "Нужны целые числа: окно больше предела ответа." }); return;
+    }
+    setBusy(true); setNote(null);
+    try {
+      const config = await store.client.modelsConfig();
+      if (config.readOnly) throw new Error("Активны импортированные настройки моделей: изменить лимиты здесь нельзя.");
+      let parsed: { providers?: Record<string, { models?: Array<Record<string, unknown>> }> };
+      try { parsed = JSON.parse(config.content || "{}"); }
+      catch { throw new Error("models.json не разбирается как JSON; лимиты не изменены."); }
+      const provider = parsed.providers?.[model.providerID];
+      const entry = provider?.models?.find(item => item?.id === model.id);
+      if (!entry) throw new Error("В models.json нет записи этой модели: лимиты не изменены.");
+      entry.contextWindow = window; entry.maxTokens = answer;
+      await store.client.saveModelsConfig(config.content, JSON.stringify(parsed, null, 2) + "\n");
+      await store.refreshModelCatalog();
+      setNote({ error: false, text: "Сохранено: Enki перечитал модели." });
+      setContext(""); setOutput("");
+    } catch (error) { setNote({ error: true, text: error instanceof Error ? error.message : String(error) }); }
+    finally { setBusy(false); }
+  };
+  return <div className="model-limits">
+    <strong>Лимиты этой модели</strong>
+    <p className="muted">Провайдер их не публикует. Пока числа не заданы, действует запасное окно 128 000 и предел ответа 16 384, и сжатие начинается раньше реального конца.</p>
+    <div className="model-limits-row">
+      <label>Окно контекста<input inputMode="numeric" value={context} disabled={busy}
+        aria-label="Окно контекста модели в токенах" placeholder="например, 400000"
+        onChange={event => setContext(event.target.value)} /></label>
+      <label>Предел ответа<input inputMode="numeric" value={output} disabled={busy}
+        aria-label="Предел ответа модели в токенах" placeholder="например, 128000"
+        onChange={event => setOutput(event.target.value)} /></label>
+    </div>
+    <button className="btn small" disabled={busy} onClick={() => void save()}>{busy ? "Сохраняю…" : "Сохранить лимиты"}</button>
+    {note && <p className={note.error ? "model-limits-error" : "muted"} role={note.error ? "alert" : "status"}>{note.text}</p>}
+  </div>;
+}
 
 export function ContextMeter() {
   const ref = useRef<HTMLButtonElement>(null);
@@ -114,6 +165,7 @@ export function ContextMeter() {
           <b>{c.auto === false ? "Выключено" : "Включено"}</b>
         </div>
         {contextIsDefault && <p className="muted">Окно {n(c.limit)} — значение среды выполнения по умолчанию, а не предел модели: в models.json у {selected?.name ?? selected?.id ?? "неё"} не указаны contextWindow и maxTokens. Модель может принимать заметно больше, поэтому сжатие начнётся задолго до настоящего предела. Пока лимиты не заданы явно, порогу процентов здесь верить нельзя. Сжатие выполняет сама среда выполнения, а не провайдер.</p>}
+        {contextIsDefault && selected && <ModelLimits model={selected} />}
         {c.auto && c.limit > 0 && <p className="muted">Сжатие запускается между шагами при заполнении около {Math.round(c.threshold / c.limit * 100)}% окна. Остальное зарезервировано для ответа. Сжатие истории и кэш вычислений — разные механизмы.</p>}
         {store.conversation().capabilities.compaction && <button
           className="btn small"

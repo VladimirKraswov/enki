@@ -2,7 +2,8 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-const fake = vi.hoisted(() => ({ compact: vi.fn(), running: false, provider: null as { providerID: string; modelID: string } | null, limit: undefined as number | undefined, setMonthlyLimit: vi.fn(), windows: null as unknown, quota: null as unknown, model: null as unknown }));
+const fake = vi.hoisted(() => ({ compact: vi.fn(), running: false, provider: null as { providerID: string; modelID: string } | null, limit: undefined as number | undefined, setMonthlyLimit: vi.fn(), windows: null as unknown, quota: null as unknown, model: null as unknown,
+  modelsConfig: vi.fn(), saveModelsConfig: vi.fn(async () => ({ path: "models.json", content: "" })), refresh: vi.fn(async () => {}) }));
 vi.mock("../src/usage/windows", async (original) => {
   const real = await original<typeof import("../src/usage/windows")>();
   return { ...real, loadMonthlyUsage: vi.fn(async () => fake.windows) };
@@ -18,7 +19,9 @@ vi.mock("../src/state/store", () => ({
     modelInfo: () => fake.model,
     monthlyLimit: () => fake.limit,
     setMonthlyLimit: fake.setMonthlyLimit,
-    client: { providerUsage: async () => { if (!fake.quota) throw new Error('no quota'); return fake.quota; } },
+    client: { providerUsage: async () => { if (!fake.quota) throw new Error('no quota'); return fake.quota; },
+      modelsConfig: fake.modelsConfig, saveModelsConfig: fake.saveModelsConfig },
+    refreshModelCatalog: fake.refresh,
   },
 }));
 import { ContextMeter } from "../src/components/ContextMeter";
@@ -69,7 +72,7 @@ it("says an undeclared context window is a runtime default, not the model's limi
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   fake.provider = { providerID: "kz-codex", modelID: "gpt-6-sol" };
-  fake.model = { id: "gpt-6-sol", name: "gpt-6-sol", limit: { context: 128_000, output: 16_384, contextIsDefault: true, outputIsDefault: true } };
+  fake.model = { id: "gpt-6-sol", providerID: "kz-codex", name: "gpt-6-sol", limit: { context: 128_000, output: 16_384, contextIsDefault: true, outputIsDefault: true } };
   const node = document.createElement("div"); document.body.append(node); root = createRoot(node);
   act(() => root.render(createElement(ContextMeter)));
   act(() => document.querySelector<HTMLButtonElement>(".context-trigger")!.click());
@@ -77,9 +80,68 @@ it("says an undeclared context window is a runtime default, not the model's limi
   expect(text).toContain("значение среды выполнения по умолчанию");
   expect(text).toContain("не указаны contextWindow и maxTokens");
   expect(text).toContain("Сжатие выполняет сама среда выполнения, а не провайдер");
-  fake.model = { id: "gpt-6-sol", name: "gpt-6-sol", limit: { context: 400_000, output: 128_000 } };
+  fake.model = { id: "gpt-6-sol", providerID: "kz-codex", name: "gpt-6-sol", limit: { context: 400_000, output: 128_000 } };
   act(() => root.render(createElement(ContextMeter)));
   expect(document.body.textContent ?? "").not.toContain("значение среды выполнения по умолчанию");
+});
+
+it("writes declared limits through the runtime writer and never guesses them", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  fake.provider = { providerID: "kz-codex", modelID: "gpt-6-sol" };
+  fake.model = { id: "gpt-6-sol", providerID: "kz-codex", name: "gpt-6-sol", limit: { context: 128_000, output: 16_384, contextIsDefault: true, outputIsDefault: true } };
+  const content = JSON.stringify({ providers: {
+    "kz-codex": { api: "openai-responses", apiKey: "redacted-in-fixture", models: [{ id: "gpt-6-sol", name: "gpt-6-sol", input: ["text"] }] },
+    "local-qwen": { models: [{ id: "qwen38-flash-next", contextWindow: 262_144 }] },
+  } }, null, 2);
+  fake.modelsConfig.mockResolvedValue({ path: "models.json", content, readOnly: false });
+  const node = document.createElement("div"); document.body.append(node); root = createRoot(node);
+  act(() => root.render(createElement(ContextMeter)));
+  act(() => document.querySelector<HTMLButtonElement>(".context-trigger")!.click());
+  const field = (label: string) => document.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
+  const type = (input: HTMLInputElement, value: string) => act(() => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    setter.call(input, value); input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  const save = () => [...document.querySelectorAll("button")].find(b => b.textContent === "Сохранить лимиты")!;
+  // A window smaller than the answer is refused before any write.
+  await type(field("Окно контекста модели в токенах"), "1000");
+  await type(field("Предел ответа модели в токенах"), "2000");
+  await act(async () => save().click());
+  expect(fake.saveModelsConfig).not.toHaveBeenCalled();
+  expect(document.body.textContent).toContain("окно больше предела ответа");
+  await type(field("Окно контекста модели в токенах"), "400000");
+  await type(field("Предел ответа модели в токенах"), "128000");
+  await act(async () => save().click());
+  const [expected, written] = fake.saveModelsConfig.mock.calls[0];
+  expect(expected).toBe(content);
+  const document_ = JSON.parse(written);
+  expect(document_.providers["kz-codex"].models[0]).toMatchObject({ id: "gpt-6-sol", name: "gpt-6-sol", contextWindow: 400_000, maxTokens: 128_000, input: ["text"] });
+  // The rest of the owner file, including other providers, is left alone.
+  expect(document_.providers["kz-codex"].apiKey).toBe("redacted-in-fixture");
+  expect(document_.providers["local-qwen"].models[0].contextWindow).toBe(262_144);
+  expect(fake.refresh).toHaveBeenCalled();
+  expect(document.body.textContent).toContain("Сохранено: Enki перечитал модели");
+});
+
+it("refuses to edit limits while imported settings own models.json", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  fake.provider = { providerID: "kz-codex", modelID: "gpt-6-sol" };
+  fake.model = { id: "gpt-6-sol", providerID: "kz-codex", name: "gpt-6-sol", limit: { context: 128_000, output: 16_384, contextIsDefault: true, outputIsDefault: true } };
+  fake.modelsConfig.mockResolvedValue({ path: "models.json", content: "{}", readOnly: true });
+  const node = document.createElement("div"); document.body.append(node); root = createRoot(node);
+  act(() => root.render(createElement(ContextMeter)));
+  act(() => document.querySelector<HTMLButtonElement>(".context-trigger")!.click());
+  const values = { "Окно контекста модели в токенах": "400000", "Предел ответа модели в токенах": "128000" };
+  for (const [label, value] of Object.entries(values)) act(() => {
+    const input = document.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    setter.call(input, value); input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => [...document.querySelectorAll("button")].find(b => b.textContent === "Сохранить лимиты")!.click());
+  expect(fake.saveModelsConfig).not.toHaveBeenCalled();
+  expect(document.body.textContent).toContain("Активны импортированные настройки моделей");
 });
 
 it("does not pretend a provider without an official quota API is still loading", async () => {
