@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { LessonTransfer } from './LessonTransfer';
 import { isNative } from '../native/platform';
 import { config, type HubConfig } from '../hub/client';
 import { outcomes, subscribeOutcomes, type Outcome } from '../outcomes/store';
@@ -80,6 +81,7 @@ export function ProjectMemory({ scope, shareText, proposed }: { scope: ProjectSc
         <div className="outcome-actions"><button className="btn small primary" disabled={!ready || !shareText || !draft.title.trim() || !draft.text.trim()} onClick={save}>Сохранить кандидата</button><button className="btn small ghost" onClick={() => keep(null)}>Отменить черновик памяти</button></div>
       </fieldset>}
 
+      {ready && shareText && <LessonTransfer key={key+binding.projectID} scope={scope} project={binding.projectID} entries={page.entries} refresh={refresh}/>}
       {ready && !page.entries.length && <p className="context-note">Записей пока нет.</p>}
       {page.entries.map(e => <article className="memory-card" key={e.id}><strong>{e.title}</strong><small>{states[e.state]} · {e.kind === 'fact' ? 'факт' : 'порядок действий'} · версия {e.revision}</small><p className="memory-text">{e.text}</p><small>{e.source.engine === 'pi' ? 'Enki' : 'Источник: OpenCode'} · источник {e.source.anchor.slice(0,12)} / {e.source.revision} · до {new Date(e.expiresAt).toLocaleDateString('ru')}</small>
         <div className="outcome-actions">{e.state === 'candidate' && <button className="btn small primary" disabled={busy || !ready} onClick={() => review(e, 'approve')}>Одобрить запись</button>}{(e.state === 'candidate' || e.state === 'approved') && <button className="btn small ghost" disabled={busy || !ready} onClick={() => review(e, 'invalidate')}>Снять актуальность</button>}</div></article>)}

@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import 'fake-indexeddb/auto';
 import { webcrypto } from 'node:crypto';
+const readLessons=vi.hoisted(()=>vi.fn());
+vi.mock('../src/state/store',()=>({store:{getSnapshot:()=>({directory:scope.directory,prefs:{workspaceKey:scope.server}}),maybeBackend:()=>({client:{request:readLessons}})}}));
 const platform = vi.hoisted(() => ({native:false}));
 vi.mock('../src/native/platform', () => ({isNative:()=>platform.native}));
 vi.mock('../src/hub/client', () => ({config: vi.fn(), request: vi.fn()}));
@@ -34,6 +36,10 @@ it('separates proposal, save and approval; scopes every call to the current Hub'
  await click('Сохранить кандидата');await until(()=>expect(button('Одобрить запись')?.disabled).toBe(false));expect(node.textContent).toContain('Ждёт вашей проверки');
  const [,body]=vi.mocked(memoryWrite).mock.calls[0];expect(JSON.stringify(body)).not.toContain(scope.directory);expect(vi.mocked(memoryWrite).mock.calls[0][0]).toEqual(scope);
  await click('Одобрить запись');await until(()=>expect(node.textContent).toContain('Одобрено вами'));expect(synchronizeMemorySources).toHaveBeenCalled();
+});
+it('previews one local lesson, shares only on click and keeps approval separate',async()=>{
+ const id=crypto.randomUUID();readLessons.mockResolvedValue([{id,text:'Проверяй результат после изменения.'}]);await mount(null);await until(()=>expect(button('Показать локальные уроки')).toBeDefined());await click('Показать локальные уроки');expect(readLessons).toHaveBeenCalledWith('GET','/learning/lessons',{query:{directory:scope.directory}});
+ const select=node.querySelector<HTMLSelectElement>('[aria-label="Урок для переноса"]')!;await act(async()=>{select.value=id;select.dispatchEvent(new Event('change',{bubbles:true}));});expect(memoryWrite).not.toHaveBeenCalled();await click('Передать кандидата в Hub');await until(()=>expect(button('Одобрить запись')).toBeDefined());expect(page.entries[0]).toMatchObject({state:'candidate',kind:'runbook',text:'Проверяй результат после изменения.'});expect(JSON.stringify(page.entries)).not.toContain(scope.directory);
 });
 it('retains an unsaved candidate on write failure and refuses a changed source',async()=>{
  await mount();await until(()=>expect(button('Сохранить кандидата')?.disabled).toBe(false));vi.mocked(memoryWrite).mockRejectedValueOnce(Error('Network offline'));

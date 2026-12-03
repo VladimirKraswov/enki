@@ -3183,6 +3183,8 @@ button:focus-visible, [tabindex]:focus-visible { outline-color: var(--accent); }
 .memory-card strong,.memory-card small { display:block; }
 .memory-card small { color:var(--text-dim); font-size:11px; margin-top:6px; line-height:1.5; }
 .memory-text { white-space:pre-wrap; font-size:12px; line-height:1.6; margin:10px 0; }
+.memory-section label.lesson-sync-toggle { flex-direction:row; align-items:center; color:var(--text); }
+.memory-section label.lesson-sync-toggle input { width:auto; flex:none; }
 .memory-section > details > .btn { margin-top:8px; white-space:normal; overflow-wrap:anywhere; max-width:100%; }
 
 /* Task diagnostics stays quiet in chat details and fits narrow panels. */

@@ -101,6 +101,11 @@ export function buildRoutes(runtime: Runtime, relay: ClientRelayBroker | null): 
       throw new HttpError(400, "Укажите абсолютный каталог проекта или не указывайте его.");
     return runtime.refreshCapabilities(typeof directory === "string" ? directory : null);
   });
+  r('GET', '/learning/lessons', request => {
+    const directory = str(request.query, 'directory');
+    if (!directory || !path.isAbsolute(directory)) throw new HttpError(400, 'Нужен каталог проекта.');
+    return runtime.lessons.list(directory, 50).map(({id,text,created}) => ({id,text,created}));
+  });
   r("GET", "/runtime/idle", () => ({ ...runtime.activity(), draining: runtime.draining, instance: runtime.instance }));
   // No HTTP drain: its own admission reservation kept the runtime non-quiescent,
   // so it waited on itself. Quit/update use the authenticated supervisor

@@ -10,18 +10,7 @@ export const LESSON_LIMIT = 500;
 export const LESSONS_PER_DIRECTORY = 50;
 export const LESSONS_IN_PROMPT = 5;
 
-/** One automatic lesson from a confirmed failed outcome. Static causes only;
- * no raw provider payloads or user text are copied into a lesson. */
-export function lessonFromOutcome(outcome: { state: string; reason?: string; error?: string | null }): string | null {
-  if (outcome.state !== "failed") return null;
-  switch (outcome.reason) {
-    case "no_answer": return "После инструмента проверяй, что есть итоговый текст: пустой финал Enki продолжает один раз, но лучше отвечать сразу.";
-    case "length": return "Не упирайся в лимит длины: дели работу на меньшие шаги и давай промежуточный итог.";
-    case "terminated": return "Не завершай ход на вызове инструмента: после него нужен итоговый ответ пользователю.";
-    case "error": return "При ошибке провайдера сначала проверь доступ и ключ, а не повторяй запрос вслепую.";
-    default: return null;
-  }
-}
+export { lessonFromOutcome } from "../skills/standard-lessons.ts";
 
 export class LessonStore {
   constructor(private readonly db: Database) {
@@ -32,10 +21,12 @@ export class LessonStore {
   add(directory: string, value: string): Lesson {
     const clean = value.trim().replace(/\s+/g, " ").slice(0, LESSON_LIMIT);
     if (!clean) throw new Error("Пустой урок не сохраняется.");
+    const existing = this.db.get("SELECT id,created FROM lessons WHERE directory=? AND text=? ORDER BY created DESC,rowid DESC LIMIT 1", directory, clean);
+    if (existing) return { id: text(existing, 'id'), directory, text: clean, created: integer(existing, 'created') };
     const lesson: Lesson = { id: randomUUID(), directory, text: clean, created: Date.now() };
     this.db.run("INSERT INTO lessons(id,directory,text,created) VALUES(?,?,?,?)", lesson.id, directory, lesson.text, lesson.created);
     // Bounded per directory: the oldest drop out.
-    this.db.run("DELETE FROM lessons WHERE directory=? AND id NOT IN (SELECT id FROM lessons WHERE directory=? ORDER BY created DESC LIMIT ?)",
+    this.db.run("DELETE FROM lessons WHERE directory=? AND id NOT IN (SELECT id FROM lessons WHERE directory=? ORDER BY created DESC,rowid DESC LIMIT ?)",
       directory, directory, LESSONS_PER_DIRECTORY);
     return lesson;
   }
@@ -50,7 +41,7 @@ export class LessonStore {
   }
 
   list(directory: string, limit = LESSONS_IN_PROMPT): Lesson[] {
-    return this.db.all("SELECT id,directory,text,created FROM lessons WHERE directory=? ORDER BY created DESC LIMIT ?", directory, limit)
+    return this.db.all("SELECT id,directory,text,created FROM (SELECT *,rowid AS seq,row_number() OVER(PARTITION BY text ORDER BY created DESC,rowid DESC) AS pos FROM lessons WHERE directory=?) WHERE pos=1 ORDER BY created DESC,seq DESC LIMIT ?", directory, limit)
       .map(row => ({ id: text(row, "id"), directory, text: text(row, "text"), created: integer(row, "created") }));
   }
 }

@@ -52,4 +52,4 @@ export async function connectRetrieval(scope: RetrievalScope, enabled: boolean) 
   }
 }
 
-export function retrievalAvailable(server: string) { try { const u = new URL(server); return u.protocol === 'http:' && ['127.0.0.1','localhost','[::1]'].includes(u.hostname) && !u.username && !u.password && u.pathname === '/' && !u.search && !u.hash; } catch { return false; } }
+export function retrievalAvailable(server: string) { if (server === 'enki-runtime:local') return true; try { const u = new URL(server); return u.protocol === 'http:' && ['127.0.0.1','localhost','[::1]'].includes(u.hostname) && !u.username && !u.password && u.pathname === '/' && !u.search && !u.hash; } catch { return false; } }

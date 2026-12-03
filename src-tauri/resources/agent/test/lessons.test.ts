@@ -10,6 +10,9 @@ it("keeps short lessons per directory, newest first, and rejects an empty one", 
   expect(() => store.add("/p", "   ")).toThrow(/Пустой урок/);
   const first = store.add("/p", "  Не   повторяй\nпереход по несуществующему пути  ");
   expect(first.text).toBe("Не повторяй переход по несуществующему пути");
+  expect(store.add('/p', first.text)).toEqual(first);
+  // Legacy duplicate, retained on disk but must not take a second prompt slot.
+  db.run('INSERT INTO lessons VALUES(?,?,?,?)', 'old', '/p', first.text, first.created - 1);
   store.add("/p", "Второй урок");
   store.add("/other", "Другой проект");
   expect(store.list("/p").map(l => l.text)).toEqual(["Второй урок", first.text]);

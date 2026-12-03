@@ -18,6 +18,9 @@ pub struct Grant {
     pub revision: u64,
 }
 fn local_server(server: &str) -> bool {
+    if server == "enki-runtime:local" {
+        return true;
+    }
     url::Url::parse(server).is_ok_and(|u| {
         u.scheme() == "http"
             && matches!(u.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"))
@@ -302,6 +305,8 @@ mod tests {
             assert!(!local_server(server));
         }
         assert!(local_server("http://127.0.0.1:4096"));
+        assert!(local_server("enki-runtime:local"));
+        assert!(!local_server("enki-runtime:local-remote"));
         assert!(retrieval_input(
             &json!({"project":"f699c7f4-a21c-4a3b-99f3-6beac4fe6a8f","query":"x","limit":2,"budget":512})
         ));

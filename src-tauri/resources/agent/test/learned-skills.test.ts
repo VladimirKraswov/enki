@@ -24,10 +24,12 @@ it("refuses path traversal, a bad name and oversized content", () => {
   expect(() => saveLearnedSkill(root, { name: "ok-name", description: "", content: "y".repeat(30) })).toThrow(/когда навык полезен/);
 });
 
-it("updating the same skill replaces its content, not a sibling file", () => {
+it("repeated saves are idempotent; a conflicting creation never replaces an existing skill", () => {
   const root = tempDir("learned-skills");
   saveLearnedSkill(root, { name: "pdf-work", description: "PDF", content: "Первый вариант, достаточно длинный" });
-  const saved = saveLearnedSkill(root, { name: "pdf-work", description: "PDF", content: "Второй вариант, тоже достаточно длинный" });
-  expect(fs.readFileSync(saved.path, "utf8")).toContain("Второй вариант");
+  const saved = saveLearnedSkill(root, { name: "pdf-work", description: "PDF", content: "Первый вариант, достаточно длинный" });
+  expect(() => saveLearnedSkill(root, { name: "pdf-work", description: "PDF", content: "Второй вариант, тоже достаточно длинный" })).toThrow(/не изменён/);
+  expect(fs.readFileSync(saved.path, "utf8")).toContain("Первый вариант");
+  expect(fs.readdirSync(path.dirname(saved.path))).toEqual(['SKILL.md']);
   expect(fs.readdirSync(root)).toEqual(["pdf-work"]);
 });
