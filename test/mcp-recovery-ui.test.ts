@@ -90,6 +90,21 @@ it("подключает инструменты заново сам, когда 
   } finally { act(() => root.unmount()); vi.useRealTimers(); }
 });
 
+it("rearms bounded discovery only after a real offline-to-online transition and never interrupts a turn", async () => {
+  vi.useFakeTimers(); f.running = false; f.recover.mockRejectedValue(Error('offline'));
+  const node = document.createElement('div'), root = createRoot(node);
+  const render = async () => act(async () => root.render(createElement(McpRecoveryNotice, { sessionId: 'chat', directory: '/p' })));
+  try {
+    await render(); await act(async () => { vi.advanceTimersByTime(30_000); }); await act(async () => { vi.advanceTimersByTime(120_000); });
+    expect(f.recover).toHaveBeenCalledTimes(3);
+    await act(async () => { window.dispatchEvent(new Event('online')); }); expect(f.recover).toHaveBeenCalledTimes(3);
+    f.running = true; await render();
+    await act(async () => { window.dispatchEvent(new Event('offline')); window.dispatchEvent(new Event('online')); });
+    expect(f.recover).toHaveBeenCalledTimes(3);
+    f.running = false; await render(); expect(f.recover).toHaveBeenCalledTimes(4);
+  } finally { act(() => root.unmount()); vi.useRealTimers(); }
+});
+
 it("retains discovery recovery across a UI reload with only the scoped startup notice", async () => {
   f.running = false; f.servers = []; f.notices = [{ text: "Генератор: Не удалось подключиться к сервису MCP. Действия сервиса при подключении не запускались." }];
   f.recover.mockRejectedValue(Error("Сервис не ответил"));

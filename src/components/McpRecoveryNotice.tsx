@@ -40,6 +40,21 @@ export function McpRecoveryNotice({ sessionId, directory }: { sessionId: string;
   currentKey.current = key;
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
   useEffect(() => { setBusy(false); setError(""); }, [key]);
+  // A genuine offline → online transition starts a new bounded discovery
+  // episode. It never repeats a tool call or interrupts the active turn.
+  useEffect(() => {
+    let wasOffline = typeof navigator !== "undefined" && navigator.onLine === false;
+    const offline = () => { wasOffline = true; };
+    const online = () => {
+      if (!wasOffline) return;
+      wasOffline = false;
+      budget.connected(key);
+      setTick(value => value + 1);
+    };
+    window.addEventListener("offline", offline);
+    window.addEventListener("online", online);
+    return () => { window.removeEventListener("offline", offline); window.removeEventListener("online", online); };
+  }, [key]);
   const run = useCallback(async () => {
     if (inFlight.current === key) return;
     inFlight.current = key; setBusy(true); setError("");
