@@ -18,7 +18,7 @@ import {
 type Props = {
   mode: "startup" | "settings";
   onClose?: () => void;
-  /** First launch after an update: ask for screen/accessibility once, visibly. */
+  /** Ask for missing screen/accessibility once per launch, visibly. */
   autoRequest?: boolean;
 };
 
@@ -67,6 +67,14 @@ export function PermissionCenter({ mode, onClose, autoRequest = false }: Props) 
 
   useEffect(() => {
     void refresh();
+    // Returning from System Settings only rechecks; it must not ask or reset TCC.
+    const onVisible = () => { if (document.visibilityState === "visible") void refresh(); };
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, [refresh]);
 
   const request = async (
@@ -79,11 +87,11 @@ export function PermissionCenter({ mode, onClose, autoRequest = false }: Props) 
     try {
       const result = await requestSystemPermission(service, rebind);
       if (result.granted) {
-        setRestartNeeded(true);
+        if (service === "screen") setRestartNeeded(result.needs_restart ?? true);
         setNotice(
           service === "screen"
             ? "Доступ к записи экрана выдан. Для применения macOS может потребоваться перезапуск Enki."
-            : "Доступ к универсальному доступу выдан.",
+            : "Разрешено управление устройством и доступ к данным.",
         );
       } else if (result.needs_settings) {
         await openPermissionSettings(service);
@@ -107,6 +115,7 @@ export function PermissionCenter({ mode, onClose, autoRequest = false }: Props) 
     try {
       if (status.screen_recording === false) {
         const result = await requestSystemPermission("screen", rebind);
+        if (result.granted) setRestartNeeded(result.needs_restart ?? true);
         if (!result.granted) {
           await openPermissionSettings("screen");
           setNotice("Открыт раздел «Запись экрана». Включите Enki и вернитесь сюда.");
@@ -116,10 +125,9 @@ export function PermissionCenter({ mode, onClose, autoRequest = false }: Props) 
         const result = await requestSystemPermission("accessibility", rebind);
         if (!result.granted) {
           await openPermissionSettings("accessibility");
-          setNotice("Открыт раздел «Универсальный доступ». Включите Enki и вернитесь сюда.");
+          setNotice("Открыт раздел «Управление устройством и доступ к данным» (на прежних macOS — «Универсальный доступ»). Включите Enki и вернитесь сюда.");
         }
       }
-      setRestartNeeded(true);
       await refresh();
     } catch (problem) {
       setError(errText(problem));
@@ -128,17 +136,13 @@ export function PermissionCenter({ mode, onClose, autoRequest = false }: Props) 
     }
   };
 
-  // The update path is intentionally automatic once: the two permissions with
-  // an official request API are asked for immediately, without the user having
-  // to find this screen first. Full Disk Access and the microphone still need
-  // an explicit action because they are more invasive.
+  // Ask once per launch when preflight reports a missing grant, including on
+  // the same app version. Do not reset TCC on launch or on a version change.
+  // Full Disk Access and microphone still need an explicit action.
   useEffect(() => {
     if (mode !== "startup" || !autoRequest || !status || autoDone.current) return;
     autoDone.current = true;
-    // A version change almost always means the ad-hoc signature changed too.
-    // Reset only Enki's stale TCC record and ask again, instead of trusting a
-    // toggle that still points at the previous cdhash.
-    void requestAvailable(true);
+    void requestAvailable();
   }, [autoRequest, mode, status, requestAvailable]);
 
   const checkMicrophone = async () => {
@@ -174,11 +178,11 @@ export function PermissionCenter({ mode, onClose, autoRequest = false }: Props) 
   );
   const title =
     mode === "startup"
-      ? "Enki обновился — проверьте разрешения"
+      ? "Проверьте разрешения Enki"
       : "Разрешения macOS";
   const intro =
     mode === "startup"
-      ? "После обновления macOS могла отвязать старую подпись приложения. Это не значит, что переключатель в настройках выключен: Enki проверит фактический доступ."
+      ? "Enki проверяет фактический доступ. Для управления приложениями разрешите «Управление устройством и доступ к данным» (на прежних macOS — «Универсальный доступ»). Включить доступ можете только вы в настройках macOS."
       : "Здесь собраны только те доступы, которые Enki действительно использует. Выдача доступа всегда остаётся за вами.";
 
   const body = (
@@ -386,7 +390,7 @@ export function PermissionRuntime() {
           const seen = localStorage.getItem(versionKey);
           localStorage.setItem(versionKey, status.version);
           if (shouldOpenPermissionCenter(status) || seen !== status.version) {
-            setAutoRequested(seen !== status.version && shouldOpenPermissionCenter(status));
+            setAutoRequested(shouldOpenPermissionCenter(status));
             setOpen(true);
           }
         })
