@@ -1,4 +1,14 @@
-# TASK — 2.0.195: системный запрос управления устройством
+# TASK — 2.0.196: расширенное управление компьютером и мониторы
+
+- Native MCP: узкое фоновое управление по умолчанию; отдельный явный desktopControl в Настройки → Управление компьютером. Full-каталог добавляет точную активацию/рамку окна, primary desktop/capture/input и agent_display (если драйвер поддерживает), ограниченный 3840×2160. Выключение блокирует старые привилегированные вызовы на живом соединении; check_permissions остаётся read-only. Никаких force-kill/config/recording/replay/private-browser инструментов.
+- Режим «Полный доступ» одного чата больше не меняет допуск остальных: удалена глобальная синхронизация из store/App/restore; старый fullAccess не считается согласием на новый desktopControl. Политика Runtime/OS сохраняется. Writer — только main window. Навык обновляется после выпуска только при уже включённом native-gate.
+- macOS list_displays: реальные active displays, built_in/primary, logical global bounds (в том числе отрицательные), raster dimensions через CGDisplayMode. Живой native MCP увидел 3 дисплея: 1 встроенный + 2 внешних. scripts/acceptance/computer-native.mjs проверил отзыв привилегии и enabled на живом соединении без ввода и снимков владельца. Счётчик встроенных/дополнительных дисплеев показан в настройках.
+- Регрессии: full/narrow каталог и guard, sessions/точное окно, отказ неоднозначных и не-primary desktop targets, legacy policy; UI opt-in/out/error и restore без переписывания политики. Chromium light/dark просмотрен, без page errors.
+- Cua обновлён штатным tag-pinned installer 0.28.2→0.73.0, без connect/test/PATH edits. Архив SHA-256/Developer ID/notarization/designated requirement проверены, старый app backup в .local. Перед заменой не было live sessions, разрешения сохранены; внешние Pi/OpenCode не менялись.
+- scripts/acceptance/computer-virtual.mjs прошёл на реальном Mac с новым драйвером: три физических дисплея → собственный виртуальный → перенос только тестового Chromium с readback геометрии → свежий AX-клик + независимое DOM-постусловие → native PNG просмотрен → end_session убрал свой дисплей, снова три. end_session допускается и после выключения gate как deny-only cleanup.
+- Более раннее точное сравнение физического курсора НЕ прошло: движение между замерами, причина неизвестна; вопрос о спокойном повторе отменён. Не объявлять независимую OS-мышь проверенной. Все Spaces/окна на каждом физическом мониторе и Windows не проверены; у 0.73 desktop capture/input всё ещё primary-only. Виртуальный дисплей — общее окружение ОС, не VM и не независимая клавиатура.
+
+## 2.0.195: системный запрос управления устройством
 
 - Название Accessibility сверено с ACCESSIBILITY в системном Localizable.loctable macOS: «Управление устройством и доступ к данным»; Privacy_Accessibility и AX API остаются прежними.
 - При отсутствующем доступе startup запрашивает его один раз и на той же версии. Уже выданные права не запрашиваются; автоматического tccutil reset больше нет — только явная «Перепривязать».

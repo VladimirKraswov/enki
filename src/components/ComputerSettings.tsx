@@ -60,9 +60,24 @@ export function ComputerSettings(){
     }catch(e){if(enabled&&!status.enabled)await invoke("computer_set_enabled",{enabled:false}).catch(()=>{});setError(`${written?"Настройки сохранены, но подключение к чату не подтверждено. ":""}${err(e)}`);await refresh().catch(()=>{});}
     finally{setBusy(false);}
   };
-  const p=status?.permissions, os=platform(), windows=os==="windows";
+  const setDesktopControl=async(fullAccess:boolean)=>{
+    if(!local||running||busy||!status)return;
+    const workspace=s.prefs.workspaceKey??s.prefs.endpoint;
+    setBusy(true);setError("");setNotice("");
+    try{
+      if(store.currentHost())throw new Error("Выберите «Этот компьютер».");
+      await invoke("computer_set_policy",{fullAccess});
+      if(workspace!==(store.state.prefs.workspaceKey??store.state.prefs.endpoint)||store.currentHost())throw new Error("Режим сохранён на этом компьютере, но подключение изменилось. Откройте настройки заново.");
+      invalidateCapabilities();
+      await store.capabilitiesCommitted(null);
+      setNotice(fullAccess?"Расширенное управление разрешено: агент может активировать окна и работать с рабочим столом. Подтверждения инструментов и защита macOS сохраняются.":"Возвращено фоновое управление окнами. Действия с рабочим столом заблокированы сразу.");
+      await refresh();
+    }catch(e){setError(`Не удалось подтвердить режим управления: ${err(e)}. Нажмите «Проверить», прежде чем продолжать.`);}
+    finally{setBusy(false);}
+  };
+  const p=status?.permissions, os=platform(), windows=os==="windows", displays=status?.displayInfo?.displays;
   return <section className="computer-settings" aria-label="Управление компьютером">
-    <h4>Отдельный курсор агента <SettingHelp topic="computer.control" title="Отдельный курсор агента"/></h4>
+    <h4>Курсор и рабочее пространство агента <SettingHelp topic="computer.control" title="Управление компьютером"/></h4>
     <p>Снимки и текст выбранного окна получает модель.</p>
     {!["macos","windows"].includes(os)?<p role="status">Управление окнами Cua Driver на этой платформе недоступно. Управляемый браузер доступен в отдельном разделе настроек.</p>
       :!native?<p>Откройте установленное приложение Desktop.</p>:<>
@@ -72,10 +87,15 @@ export function ComputerSettings(){
       <div className="kv"><span>Текущий чат</span><b>{!s.activeSessionId?"Чат не выбран":status&&!status.enabled?"Управление выключено":connectionError?"Ошибка подключения":!live?busy?"Подключается…":"Не подключено":live.state==="connected"?`Подключено · ${live.tools.length} инструментов`:live.state==="checking"?"Подключается…":"Ошибка подключения"}</b></div>
       {connectionError&&!error&&<p className="composer-error" role="alert">{connectionError}</p>}
       {!windows&&<><div className="kv"><span>Доступность macOS</span><b>{p?.accessibility===true?"Разрешена":p?.accessibility===false?"Нужен доступ":"Не проверена"}</b></div>
-      <div className="kv"><span>Запись экрана</span><b>{p?.screen_recording===true?"Разрешена":p?.screen_recording===false?"Нужен доступ":"Не проверена"}</b></div></>}
+      <div className="kv"><span>Запись экрана</span><b>{p?.screen_recording===true?"Разрешена":p?.screen_recording===false?"Нужен доступ":"Не проверена"}</b></div>
+      <div className="kv"><span>Активные дисплеи</span><b>{displays?`${displays.length} · встроенных: ${displays.filter(d=>d.built_in).length} · дополнительных: ${displays.filter(d=>!d.built_in).length}`:"Не прочитаны"}</b></div>
+      {status?.displayInfo?.error&&<p role="status">{status.displayInfo.error}</p>}</>}
       {windows&&<><div className="kv"><span>Интерактивный сеанс Windows</span><b>{p?.interactive_session===true?"Доступен":"Не подтверждён"}</b></div><div className="kv"><span>UI Automation</span><b>{p?.uia===true&&p?.windows_visible===true?"Готово":"Не подтверждено"}</b></div></>}
       {p?.status==="refused"&&status&&<p role="status">{computerReadinessError(status)}</p>}
-      <p className="handoff-note">Некоторые приложения требуют активного окна.</p>
+      <label className="check-row"><input type="checkbox" checked={status?.fullAccess===true} disabled={busy||running||!local||!status?.installed} onChange={e=>void setDesktopControl(e.currentTarget.checked)}/> Расширенное управление компьютером</label>
+      <p className="handoff-note">По умолчанию агент работает с конкретным окном в фоне: его курсор не двигает вашу мышь. Расширенный режим разрешает активацию и перемещение окон, снимок основного монитора и системные сочетания клавиш. Эти действия используют общий рабочий стол и могут вам помешать. Разрешения инструментов в каждом чате сохраняются.</p>
+      <p className="handoff-note">Окна на других мониторах и рабочих столах ищутся через список окон. На macOS доступен список мониторов с координатами. Прямой захват рабочего стола этой версии драйвера — только основной монитор; фоновый ввод поддерживают не все приложения.</p>
+      <p className="handoff-note">Если драйвер поддерживает agent_display (проверено с Cua 0.73.0), агент может создать свой временный виртуальный экран и поместить туда новые рабочие окна. Он удаляется при завершении сессии. Ваши существующие окна не переносятся без поручения. Это общий сеанс ОС, не отдельная виртуальная машина.</p>
       {!local&&<p role="status">Эта интеграция управляет компьютером, на котором открыт Desktop. Для настройки выберите «Этот компьютер».</p>}
       {running&&<p role="status">Подключение можно менять после завершения агента. Экстренная остановка доступна сейчас.</p>}
       <div className="btn-row computer-actions">

@@ -2,20 +2,21 @@
 // the owner enabled must be proven again after a version change: the MCP bridge
 // scripts belong to the new build, and the reserved entry has to keep pointing at
 // it. The owner's decision (enabled / full access) is never invented here — it is
-// remembered and re-applied; only the system-level grants stay a user action.
+// remembered. Desktop-control policy is a separate explicit owner setting;
+// neither restoring a chat nor changing its access mode may rewrite it.
 import { version } from "../../package.json";
 
 export interface ComputerRestoreDeps {
   native: boolean;
   local: boolean;
-  accessMode: () => string;
   /** The owner explicitly enabled computer control at least once. */
   ownedByOwner: () => boolean;
   checkedVersion: () => string | undefined;
   markChecked: (version: string) => void;
   status: () => Promise<{ supported?: boolean; installed?: boolean; enabled?: boolean }>;
-  setPolicy: (fullAccess: boolean) => Promise<unknown>;
   repairBridge: () => Promise<unknown>;
+  /** Update the bundled skill only if the native gate is still enabled. */
+  refreshSkill: () => Promise<unknown>;
   enableEntry: () => Promise<unknown>;
   refreshCapabilities: () => Promise<unknown>;
   /** Report a condition only the owner can resolve (missing driver/permission). */
@@ -50,9 +51,9 @@ export async function restoreComputerAfterUpdate(deps: ComputerRestoreDeps): Pro
     deps.markChecked(version);
     return { action: "skipped", reason: "not-owned" };
   }
-  await deps.setPolicy(deps.accessMode() === "full");
   try {
     await deps.repairBridge();
+    if (status.enabled === true) await deps.refreshSkill();
     await deps.enableEntry();
     await deps.refreshCapabilities();
   } catch (error) {

@@ -14,7 +14,7 @@ vi.mock("../src/capabilities/integration", () => ({ invalidateCapabilities: vi.f
 vi.mock("../src/capabilities/reserved", () => ({ COMPUTER_SERVER: { id: "cua-desktop" }, reservedServerEnabled: async () => true, setReservedServer: f.save }));
 import { ComputerSettings } from "../src/components/ComputerSettings";
 let root: Root;
-const status = { installed: true, enabled: true, version: "0.28.2", permissions: { accessibility: true, screen_recording: true } };
+const status = { installed: true, enabled: true, version: "0.73.0", displayInfo:{displays:[{display_id:"1",built_in:true,primary:false},{display_id:"2",built_in:false,primary:true},{display_id:"3",built_in:false,primary:false}]}, permissions: { accessibility: true, screen_recording: true } };
 beforeEach(async () => {
   vi.clearAllMocks(); vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); (window as any).__TAURI_INTERNALS__ = {};
   f.state = { prefs: { endpoint: "http://127.0.0.1:43123" }, activeSessionId: "same-chat", directory: "/work/a", statuses: {}, activityStatuses: {} };
@@ -30,10 +30,38 @@ async function connect() { await act(async () => [...document.querySelectorAll("
 it("checks the bridge before registry refresh and confirms tools in the same chat", async () => {
   await connect();
   expect(f.invoke).toHaveBeenCalledWith("shared_install", { nodeProgram: null });
+  expect(f.invoke.mock.calls.some(([name]) => name === "computer_set_policy")).toBe(false);
   expect(f.save.mock.invocationCallOrder[0]).toBeGreaterThan(f.invoke.mock.invocationCallOrder[1]);
   expect(f.refresh).toHaveBeenCalledWith(null);
   expect(f.connect).toHaveBeenCalledWith("cua-desktop", "same-chat", "/work/a");
   expect(document.body.textContent).toContain("Подключено к текущему чату · 1 инструментов");
+});
+it("changes desktop capability only through the explicit owner checkbox and refreshes tools", async () => {
+  let fullAccess = false;
+  f.invoke.mockImplementation(async (name, args) => {
+    if (name === "computer_set_policy") { fullAccess = args.fullAccess; return { fullAccess }; }
+    if (name === "computer_status") return { ...status, fullAccess };
+  });
+  const checkbox=document.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+  expect(checkbox.checked).toBe(false);
+  expect(document.body.textContent).toContain("3 · встроенных: 1 · дополнительных: 2");
+  expect(document.body.textContent).toContain("свой временный виртуальный экран");
+  await act(async () => checkbox.click());
+  expect(f.invoke).toHaveBeenCalledWith("computer_set_policy",{fullAccess:true});
+  expect(f.refresh).toHaveBeenCalledWith(null);
+  expect(checkbox.checked).toBe(true);
+  expect(document.body.textContent).toContain("Подтверждения инструментов и защита macOS сохраняются");
+  await act(async () => checkbox.click());
+  expect(f.invoke).toHaveBeenCalledWith("computer_set_policy",{fullAccess:false});
+  expect(checkbox.checked).toBe(false);
+  expect(document.body.textContent).toContain("заблокированы сразу");
+});
+it("reports a policy-write failure without changing the checkbox or tools", async () => {
+  f.invoke.mockImplementation(async name=>{if(name==="computer_set_policy")throw new Error("fixture write denied");return status;});
+  await act(async()=>document.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
+  expect(document.querySelector<HTMLInputElement>('input[type="checkbox"]')!.checked).toBe(false);
+  expect(f.refresh).not.toHaveBeenCalled();
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain("fixture write denied");
 });
 it("surfaces a bridge failure without pretending connection succeeded", async () => {
   f.invoke.mockImplementation(async name => { if (name === "shared_install") throw new Error("Не удалось установить мост MCP"); return status; });

@@ -3256,14 +3256,6 @@ class Store {
     this.persistPrefs();
   }
 
-  /** Persist the computer-control policy that matches the chat's access mode. */
-  async syncComputerPolicy(mode: AccessMode | "custom" = this.getAccessMode()): Promise<void> {
-    try {
-      const { invoke } = await import("@tauri-apps/api/core");
-      await invoke("computer_set_policy", { fullAccess: mode === "full" });
-    } catch { /* An absent native computer keeps its own defaults. */ }
-  }
-
   async setAccessMode(mode: AccessMode) {
     if (!this.accessChangeAllowed()) {
       this.patchUi({ toast: "Остановите ответ, чтобы изменить режим доступа." });
@@ -3289,7 +3281,6 @@ class Store {
         this.mutate((s) => ({
           sessions: s.sessions.map((x) => (x.id === id ? updated : x)),
         }));
-        if (this.state.activeSessionId === id && !this.currentHost()) void this.syncComputerPolicy(accessMode(updated.permission));
         if (directory) await this.refreshPermissionSnapshot(backend, generation, directory);
       }
     } catch (e) {

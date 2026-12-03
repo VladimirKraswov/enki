@@ -9,12 +9,11 @@ function deps(overrides: Partial<ComputerRestoreDeps> = {}): ComputerRestoreDeps
   return {
     reports,
     native: true, local: true,
-    accessMode: () => "full",
     ownedByOwner: () => true,
     checkedVersion: () => undefined,
     markChecked: vi.fn(),
-    status: async () => ({ supported: true, installed: true }),
-    setPolicy: vi.fn(async () => ({})),
+    status: async () => ({ supported: true, installed: true, enabled: true }),
+    refreshSkill: vi.fn(async () => ({})),
     repairBridge: vi.fn(async () => ({})),
     enableEntry: vi.fn(async () => ({})),
     refreshCapabilities: vi.fn(async () => ({})),
@@ -26,8 +25,8 @@ function deps(overrides: Partial<ComputerRestoreDeps> = {}): ComputerRestoreDeps
 it("re-applies the owner's decision once per installed version", async () => {
   const d = deps();
   await expect(restoreComputerAfterUpdate(d)).resolves.toEqual({ action: "repaired" });
-  expect(d.setPolicy).toHaveBeenCalledWith(true);
   expect(d.repairBridge).toHaveBeenCalledOnce();
+  expect(d.refreshSkill).toHaveBeenCalledOnce();
   expect(d.enableEntry).toHaveBeenCalledOnce();
   expect(d.markChecked).toHaveBeenCalledWith(version);
 });
@@ -41,7 +40,6 @@ it("does nothing twice for the same version", async () => {
 it("never enables computer control the owner did not ask for", async () => {
   const d = deps({ ownedByOwner: () => false });
   await expect(restoreComputerAfterUpdate(d)).resolves.toEqual({ action: "skipped", reason: "not-owned" });
-  expect(d.setPolicy).not.toHaveBeenCalled();
   expect(d.enableEntry).not.toHaveBeenCalled();
 });
 
@@ -59,8 +57,17 @@ it("explains a failed repair instead of pretending success", async () => {
   expect(d.markChecked).not.toHaveBeenCalled();
 });
 
-it("narrow access mode restores a safe policy", async () => {
-  const d = deps({ accessMode: () => "ask" });
+it("never re-enables a disabled native gate just to refresh the skill", async () => {
+  const d=deps({status:async()=>({supported:true,installed:true,enabled:false})});
   await restoreComputerAfterUpdate(d);
-  expect(d.setPolicy).toHaveBeenCalledWith(false);
+  expect(d.refreshSkill).not.toHaveBeenCalled();
+});
+
+it("never derives a computer-wide grant from a chat during restore", async () => {
+  const accessMode = vi.fn(() => "full"), setPolicy = vi.fn();
+  const d = Object.assign(deps(), { accessMode, setPolicy });
+  await expect(restoreComputerAfterUpdate(d)).resolves.toEqual({ action: "repaired" });
+  expect(accessMode).not.toHaveBeenCalled();
+  expect(setPolicy).not.toHaveBeenCalled();
+  expect(d.enableEntry).toHaveBeenCalledOnce();
 });
