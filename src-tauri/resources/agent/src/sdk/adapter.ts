@@ -47,6 +47,7 @@ import { projectToolEnvironment } from "../platform/environment.ts";
 import { applyHeaders, type ConfigProjection } from "../models/config.ts";
 import { InferenceObserver, ModelSlotQueue, stableTools } from './inference-transport.ts';
 import type { InferenceProgress } from '../inference-progress.ts';
+import { isTransportFailure, loopbackEndpoint, waitForEndpoint } from "./local-transport.ts";
 import { compactionBudget, isLocalProvider, LOCAL_COMPACTION_TRIGGER_RATIO } from '../context-budget.ts';
 
 export type SdkSession = AgentSession;
@@ -367,6 +368,21 @@ export async function openAgentSession(options: OpenSessionOptions): Promise<Ope
         const queue = supported && slotKey !== undefined && options.inference!.slots
           ? { slots: options.inference!.slots, key: slotKey } : undefined;
         let observed: ReturnType<InferenceObserver['begin']> | undefined;
+        const endpoint = loopbackEndpoint(model.baseUrl);
+        const perform = request?.fetch ?? globalThis.fetch;
+        // A restarted local model service or SSH tunnel is waited for ONCE,
+        // before any response byte: the turn is not failed while the endpoint
+        // is merely restarting. Remote providers never wait here.
+        const localFetch: typeof fetch = async (input, init) => {
+          try { return await perform(input, init); }
+          catch (error) {
+            if (!endpoint || !isTransportFailure(error) || request?.signal?.aborted) throw error;
+            if (!(await waitForEndpoint(endpoint, { signal: request?.signal ?? undefined }))) {
+              throw new Error(`${error instanceof Error ? error.message : String(error)} Локальный сервис модели (${endpoint.host}:${endpoint.port || (endpoint.protocol === "https:" ? 443 : 80)}) не ответил за время ожидания. Проверьте службу и туннель; действие модели не выполнялось.`);
+            }
+            return await perform(input, init);
+          }
+        };
         return stream(model, context, { ...request,
           onPayload: async (original, selected) => {
             const modified = await request?.onPayload?.(original, selected);
@@ -378,10 +394,8 @@ export async function openAgentSession(options: OpenSessionOptions): Promise<Ope
             latest = observed;
             return payload;
           },
-          ...(supported ? { fetch: async (...args: Parameters<typeof fetch>) => {
-            const perform = request?.fetch ?? globalThis.fetch;
-            return observed ? observed.wrap(perform)(...args) : perform(...args);
-          } } : {}),
+          // `observed` is set later, in onPayload: resolve it at request time.
+          ...(supported ? { fetch: (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => (observed ? observed.wrap(localFetch) : localFetch)(input, init) } : {}),
         });
       };
     }
