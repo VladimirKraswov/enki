@@ -54,6 +54,26 @@ export function probePort(host: string, port: number, timeoutMs: number): Promis
 
 const defaultSleep = (ms: number) => new Promise<void>(resolve => { const timer = setTimeout(resolve, ms); timer.unref?.(); });
 
+/** Wraps a provider's fetch: a loopback endpoint that is restarting is waited
+ * for once and the request is repeated. Only connection-level failures before
+ * any response byte qualify, so no generated text is duplicated and no tool is
+ * repeated. Applied to every API shape (Responses, Completions, Messages). */
+export function localRetryFetch(perform: typeof fetch, baseUrl: unknown, options: { signal?: AbortSignal; deadlineMs?: number } = {}): typeof fetch {
+  const endpoint = loopbackEndpoint(baseUrl);
+  return async (input, init) => {
+    try { return await perform(input, init); }
+    catch (error) {
+      const stop = options.signal?.aborted || init?.signal?.aborted;
+      if (!endpoint || stop || !isTransportFailure(error)) throw error;
+      if (!(await waitForEndpoint(endpoint, { signal: options.signal ?? init?.signal ?? undefined, deadlineMs: options.deadlineMs }))) {
+        const port = endpoint.port || (endpoint.protocol === "https:" ? 443 : 80);
+        throw new Error(`${error instanceof Error ? error.message : String(error)} Локальный сервис модели (${endpoint.host}:${port}) не ответил за время ожидания. Проверьте службу и туннель; действие модели не выполнялось.`);
+      }
+      return await perform(input, init);
+    }
+  };
+}
+
 /** True once the endpoint accepts a connection before the deadline. A stop or
  * an aborted request ends the wait immediately with false. */
 export async function waitForEndpoint(url: URL, options: WaitOptions = {}): Promise<boolean> {
@@ -73,4 +93,14 @@ export async function waitForEndpoint(url: URL, options: WaitOptions = {}): Prom
     if (now() + interval > limit) return false;
     await sleep(interval);
   }
+}
+
+/** The provider fetch the SDK receives. The local wait is part of EVERY API
+ * shape (Responses included); the progress observer stays optional and only
+ * wraps what actually already exists. */
+export function providerFetch(perform: typeof fetch, baseUrl: unknown, options: { signal?: AbortSignal; wrap?: (inner: typeof fetch) => typeof fetch } = {}): typeof fetch {
+  const base = localRetryFetch(perform, baseUrl, { signal: options.signal });
+  if (!options.wrap) return base;
+  // The observer exists only after onPayload; resolve it at request time.
+  return (input, init) => options.wrap!(base)(input, init);
 }

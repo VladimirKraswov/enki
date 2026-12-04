@@ -55,3 +55,54 @@ it("really waits for a listening socket that starts later", async () => {
     expect(Date.now() - started).toBeGreaterThanOrEqual(250);
   } finally { clearTimeout(server); }
 });
+
+it("repeats the request once when a loopback endpoint was restarting, and never for a remote provider", async () => {
+  const { localRetryFetch } = await import("../src/sdk/local-transport.ts");
+  const reset = () => Object.assign(new Error("Connection error."), { code: "ECONNRESET" });
+  const port = await freePort();
+  const url = `http://127.0.0.1:${port}/v1`;
+  let calls = 0, healthy = false;
+  const perform = (async () => { calls++; if (!healthy) throw reset(); return new Response("ok"); }) as unknown as typeof fetch;
+  // The port is closed now; the "service" starts listening and answering later.
+  const timer = setTimeout(() => {
+    healthy = true;
+    const server = net.createServer(socket => socket.end());
+    server.listen(port, "127.0.0.1");
+  }, 400);
+  try {
+    const started = Date.now();
+    const response = await localRetryFetch(perform, url, {})(`${url}/responses`, { method: "POST" });
+    expect(response.status).toBe(200);
+    expect(calls).toBe(2);
+    expect(Date.now() - started).toBeGreaterThanOrEqual(300);
+  } finally { clearTimeout(timer); }
+
+  calls = 0;
+  const remote = (async () => { calls++; throw reset(); }) as unknown as typeof fetch;
+  await expect(localRetryFetch(remote, "https://api.example.com/v1", {})("https://api.example.com/v1/responses", {})).rejects.toThrow(/Connection error/);
+  expect(calls).toBe(1);
+
+  calls = 0;
+  const modelError = (async () => { calls++; throw new Error("Модель вернула 400"); }) as unknown as typeof fetch;
+  await expect(localRetryFetch(modelError, url, {})(`${url}/responses`, {})).rejects.toThrow(/400/);
+  expect(calls).toBe(1);
+});
+
+it("keeps the local wait for a Responses-shaped provider while the observer stays optional", async () => {
+  const { providerFetch } = await import("../src/sdk/local-transport.ts");
+  const port = await freePort();
+  const url = `http://127.0.0.1:${port}/v1`;
+  let calls = 0, healthy = false, wrapped = 0;
+  const perform = (async () => { calls++; if (!healthy) throw Object.assign(new Error("Connection error."), { code: "ECONNRESET" }); return new Response("ok"); }) as unknown as typeof fetch;
+  const timer = setTimeout(() => { healthy = true; const server = net.createServer(socket => socket.end()); server.listen(port, "127.0.0.1"); }, 300);
+  try {
+    // The observer is not available for Responses traffic: pass no wrap.
+    const send = providerFetch(perform, url, {});
+    expect((await send(`${url}/responses`, { method: "POST" })).status).toBe(200);
+    expect(calls).toBe(2);
+  } finally { clearTimeout(timer); }
+  calls = 0; healthy = true;
+  const observed = providerFetch(perform, url, { wrap: value => { wrapped++; return value; } });
+  await observed(`${url}/responses`, {});
+  expect(wrapped).toBe(1);
+});
