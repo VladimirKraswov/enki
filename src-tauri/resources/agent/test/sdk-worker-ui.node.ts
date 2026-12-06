@@ -179,7 +179,7 @@ test('real SDK HTTP transport preserves replies and usage while request progress
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(async () => { server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); });
   const address = server.address(); assert.ok(address && typeof address !== 'string');
-  const provider = `wire-${randomUUID()}`;
+  const provider = `local-wire-${randomUUID()}`;
   f.runtime.registerProvider(provider, { baseUrl: `http://127.0.0.1:${address.port}/v1`, api: 'openai-completions', apiKey: 'fixture-only',
     models: [{ id: 'wire', name: 'Wire fixture', reasoning: false, input: ['text'], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 8192, maxTokens: 512 }] });
   f.catalog.update(f.record.id, { model: { providerID: provider, modelID: 'wire' } });
@@ -198,6 +198,11 @@ test('real SDK HTTP transport preserves replies and usage while request progress
   }
   assert.equal(bodies[0].return_progress, true);
   assert.equal(bodies[1].return_progress, undefined, 'never send vendor options to an unadvertised backend');
+  const declarations = bodies[0].tools as Array<{ function: { name: string } }>;
+  assert.ok(declarations.length >= 4, 'the base tool declarations were sent');
+  const names = declarations.map(tool => tool.function.name);
+  assert.deepEqual(names, [...names].sort());
+  assert.deepEqual(bodies[1].tools, declarations, 'local schema order does not depend on progress support');
   assert.ok(progress.some(p => p.phase === 'prefill' && p.cached === 50 && p.processed === 100), JSON.stringify(progress));
   assert.equal(new Set(progress.filter(p => p.phase === 'prefill').map(p => p.requestID)).size, 1);
   assert.equal(worker.history().filter(m => m.parts.some(p => p.text?.includes('Реальный SDK ответ'))).length, 2);

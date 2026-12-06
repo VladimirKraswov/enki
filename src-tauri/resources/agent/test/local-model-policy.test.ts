@@ -56,6 +56,25 @@ it("long output keeps the head and the error tail and points to the full log", (
   expect(out).toContain("пропущено");
 });
 
+it("keeps complete failing test names, assertions, compiler symbols and exit code from the middle", () => {
+  const diagnostics = ["\x1b[31m FAIL test/checkout.test.ts\x1b[0m", "src/cart.ts(14,9): error TS2304: Cannot find name 'resolveDiscount'", "AssertionError: expected chargeTotal to equal 0", "Command exited with code 7"];
+  const noise = "test stdout: successful check\n".repeat(600);
+  const raw = noise + diagnostics.join("\n") + "\n" + noise;
+  const result = compactToolText(raw, "/tmp/checks.log");
+  expect(result.length).toBeLessThan(5_000);
+  expect(result.length).toBeLessThan(raw.length / 5);
+  for (const line of diagnostics) expect(result).toContain(line);
+  expect(result).toContain("полный вывод: /tmp/checks.log");
+});
+
+it("does not discard oversized diagnostic evidence even with a full log", () => {
+  const noise = "progress\n".repeat(1500);
+  const failure = "AssertionError: " + "A".repeat(2000) + "\n";
+  const raw = noise + failure + noise;
+  expect(compactToolText(raw)).toBe(raw);
+  expect(compactToolText(raw, "/tmp/checks.log")).toBe(raw);
+});
+
 it("truncation without a saved log still says what was omitted", () => {
   const out = compactToolText("start\n" + "y".repeat(20_000) + "\nend");
   expect(out.startsWith("start")).toBe(true);

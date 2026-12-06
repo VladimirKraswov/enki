@@ -377,9 +377,8 @@ export async function openAgentSession(options: OpenSessionOptions): Promise<Ope
           onPayload: async (original, selected) => {
             const modified = await request?.onPayload?.(original, selected);
             let payload = modified === undefined ? original : modified;
-            if (supported && payload && typeof payload === 'object') {
-              payload = { ...stableTools(payload) as object, return_progress: true };
-            }
+            if (supported || (model.api === 'openai-completions' && isLocalProvider(model.provider))) payload = stableTools(payload);
+            if (supported && payload && typeof payload === 'object') payload = { ...payload, return_progress: true };
             observed?.end(); observed = observer.begin(payload, request?.signal, queue);
             latest = observed;
             return payload;
