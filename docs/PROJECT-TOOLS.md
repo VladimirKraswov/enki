@@ -17,7 +17,7 @@ inside the **physical** session directory (the real path of the chat's folder).
 
 ## `repo_inspect`
 
-Read-only navigation. Parameters (both optional, no others accepted):
+Read-only navigation. Parameters (optional, no others accepted):
 
 - `query` — 2–120 characters on one line. Case-insensitive literal search.
   Returns `path` + first matching `line` per file, never the matching text.
@@ -27,7 +27,18 @@ Read-only navigation. Parameters (both optional, no others accepted):
   root-to-leaf `AGENTS.md`/`CLAUDE.md`/`.pi/TASK.md`/`.opencode/TASK.md`
   and manifest files that apply to it. Their contents are not read.
 
-Every call also returns the overview: physical root, root manifests and
+- `symbol` — one exact, case-sensitive identifier (no `pkg.name`, path or regex).
+  Use it alone. Returns `definition_candidates`, `reference_candidates`, and `test_candidates`
+  as only paths and line numbers, without the overview below. There are at most four
+  candidates per group and a 4 KiB UTF-8 JSON budget. A direct call in a test ranks
+  ahead of an import. The code-only search skips common artifacts (including fixtures,
+  snapshots and minified files) and is lexical, not a parser or a call graph: it can
+  miss multiline declarations, aliases, indirect tests or less common syntax. Confirm
+  a candidate with `read` or LSP. For a known file, use `path` to find applicable
+  instructions, get adjacent test hints or obtain a hash before `safe_edit`; use `query`
+  for error text, non-code or other unsupported cases.
+
+Calls without `symbol` also return the overview: physical root, root manifests and
 instruction/checkpoint files, top-level folders, `packageManager` and npm script
 **names** (not commands) from the root `package.json`, and the Git branch read
 from `.git/HEAD` (a `.git` pointer file is not followed).

@@ -58,7 +58,7 @@ it("an ordinary Enki session offers both project tools to the provider with thei
   expect(names.filter((name) => name === "repo_inspect" || name === "safe_edit")).toHaveLength(2);
   const edit = tools.find((tool) => tool.name === "safe_edit")!;
   expect([...(edit.parameters.required ?? [])].sort()).toEqual(["expected_sha256", "new", "old", "path"]);
-  expect(Object.keys(tools.find((tool) => tool.name === "repo_inspect")!.parameters.properties ?? {}).sort()).toEqual(["path", "query"]);
+  expect(Object.keys(tools.find((tool) => tool.name === "repo_inspect")!.parameters.properties ?? {}).sort()).toEqual(["path", "query", "symbol"]);
 });
 
 it("full access: the repo_inspect snapshot feeds safe_edit, the exact change lands and nothing prompts", async () => {
@@ -92,11 +92,12 @@ it("full access: the repo_inspect snapshot feeds safe_edit, the exact change lan
 it("read mode: inspection runs without a dialog, safe_edit is refused and the file is unchanged", async () => {
   h = await harness();
   const original = "const token = 'fixture-value';\n";
-  const dir = project(h, "project-tools-read", { "src/config.ts": original });
+  const dir = project(h, "project-tools-read", { "src/config.ts": original, "test/config.test.ts": "assert.ok(token);\n" });
   const sid = await newSession(h, dir, { permission: READ });
   let seen: ToolResult[] = [];
   h.scripted.setResponses([
     fauxAssistantMessage([fauxToolCall("repo_inspect", { path: "src/config.ts", query: "fixture-value" }, { id: "inspect" })], { stopReason: "toolUse" }),
+    fauxAssistantMessage([fauxToolCall("repo_inspect", { symbol: "token" }, { id: "navigate" })], { stopReason: "toolUse" }),
     fauxAssistantMessage([fauxToolCall("safe_edit", { path: "src/config.ts", expected_sha256: sha(original), old: "fixture-value", new: "changed" }, { id: "edit" })], { stopReason: "toolUse" }),
     async (context) => { seen = results(context.messages); return fauxAssistantMessage("ok"); },
   ]);
@@ -108,6 +109,10 @@ it("read mode: inspection runs without a dialog, safe_edit is refused and the fi
   expect(report.file.sha256).toBe(sha(original));
   expect(report.search.locations).toEqual([{ path: "src/config.ts", line: 1 }]);
   expect(text(inspect)).not.toContain("const token");
+  const navigate = seen.find((result) => result.toolCallId === "navigate");
+  expect(navigate).toMatchObject({ toolName: "repo_inspect", isError: false });
+  expect(JSON.parse(text(navigate))).toMatchObject({ definition_candidates: [{ path: "src/config.ts", line: 1 }], test_candidates: [{ path: "test/config.test.ts", line: 1 }] });
+  expect(text(navigate)).not.toContain("fixture-value");
   expect(edit).toMatchObject({ toolName: "safe_edit", isError: true });
   expect(read(dir, "src/config.ts")).toBe(original);
   expect(h.runtime.interactions.pendingPermissions()).toEqual([]);

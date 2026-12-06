@@ -4,7 +4,6 @@
 // the fixtures (independent SHA-256 of the bytes, literal file contents), not
 // from the implementation. Successor coverage for the retired
 // integrations/opencode-agent/test_tools.py cases plus the new scope/race rules.
-// Written, NOT RUN.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -12,7 +11,7 @@ import os from "node:os";
 import path from "node:path";
 import { enkiExtensions, type ExtensionDeps } from "../src/extensions/enki.ts";
 import {
-  PROJECT_TOOL_LIMITS, PROJECT_TOOLS_EXTENSION, ProjectToolError, ignoredBy, inspectRepository, isEnkiProjectTool, parseIgnore, safeEdit,
+  PROJECT_TOOL_LIMITS, PROJECT_TOOLS_EXTENSION, ProjectToolError, ignoredBy, inspectRepository, inspectSymbol, isEnkiProjectTool, parseIgnore, repoInspectTool, safeEdit,
 } from "../src/extensions/project-tools.ts";
 import { decide } from "../src/interaction/access.ts";
 import { prepareToolPaths, ProjectPathError } from "../src/interaction/access-paths.ts";
@@ -45,6 +44,62 @@ async function until(predicate: () => boolean): Promise<void> {
 }
 
 describe("repo_inspect", () => {
+  it("recovers a real definition, caller and regression test crowded out by literal matches", async () => {
+    const f = fixture({
+      ...Object.fromEntries(Array.from({ length: 32 }, (_, i) => [`docs/${String(i).padStart(2, "0")}.md`, "ResolveInput is mentioned here.\n"])),
+      "aaa/placeholders.ts": "const ResolveInputBackup = 0;\nconst resolveInput = 1;\nconst éResolveInput = 2;\n",
+      "src/input.ts": "// function ResolveInput(): misleading\nexport function ResolveInput() { return 'private-source-text'; }\n",
+      "src/consumer.ts": "import { ResolveInput } from './input';\nResolveInput();\n",
+      "test/fixtures/old/input.ts": "export function ResolveInput() {}\n",
+      "test/input.test.ts": "import { ResolveInput } from '../src/input';\n// verification\nassert.equal(ResolveInput(), 'ok');\n",
+    });
+    const before = await repoInspectTool().execute("baseline", { query: "ResolveInput" }, undefined, undefined, { cwd: f.project });
+    expect(before.details).toMatchObject({ search: { truncated: true, locations: expect.arrayContaining([{ path: "docs/00.md", line: 1 }]) } });
+    expect(before.content[0].text).not.toContain("src/input.ts");
+    const after = await repoInspectTool().execute("experiment", { symbol: "ResolveInput" }, undefined, undefined, { cwd: f.project });
+    expect(after.details).toMatchObject({
+      definition_candidates: [{ path: "src/input.ts", line: 2 }],
+      reference_candidates: [{ path: "src/consumer.ts", line: 2 }],
+      test_candidates: [{ path: "test/input.test.ts", line: 3 }],
+    });
+    expect(after.content[0].text).not.toMatch(/private-source-text|ResolveInputBackup|top_level|docs\/|fixtures\//);
+    expect(Buffer.byteLength(after.content[0].text)).toBeLessThan(Buffer.byteLength(before.content[0].text) / 2);
+  });
+
+  it("keeps separate bounded buckets and never reports ignored, private or linked code", async () => {
+    const f = fixture({
+      ...Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`a/call${i}.rs`, "fn main() { fetch_now(); }\n"])),
+      ".gitignore": "ignored/\n",
+      "ignored/cache.rs": "fn fetch_now() {}\n", ".local/private.rs": "fn fetch_now() {}\n",
+      "src/service.rs": "pub(crate) async fn fetch_now() {}\n",
+      "tests/service.rs": "use crate::fetch_now;\nfetch_now();\n",
+    });
+    const linked = write(f.outside, "foreign.rs", "fn fetch_now() {}\n");
+    fs.symlinkSync(linked, f.file("linked.rs"));
+    const result = await inspectSymbol(f.project, "fetch_now");
+    expect(result).toMatchObject({ truncated: true, exhausted: null, definition_candidates: [{ path: "src/service.rs", line: 1 }], test_candidates: [{ path: "tests/service.rs", line: 2 }] });
+    expect(result.reference_candidates).toHaveLength(4);
+    expect(JSON.stringify(result)).not.toMatch(/ignored\/|private\.rs|linked\.rs/);
+    expect(await inspectSymbol(f.project, "fetch_now", undefined, { ...PROJECT_TOOL_LIMITS, filesRead: 1 })).toMatchObject({ truncated: true, exhausted: "files", definition_candidates: [] });
+  });
+
+  it("bounds the serialized UTF-8 response and preserves coverage flags", async () => {
+    const f = fixture(Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`${"я".repeat(60)}/definition-${i}.ts`, "function pin() {}\n"])));
+    const result = await inspectSymbol(f.project, "pin", undefined, { ...PROJECT_TOOL_LIMITS, outputChars: 650 });
+    expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThanOrEqual(650);
+    expect(result.definition_candidates.length).toBeGreaterThan(0);
+    expect(result.definition_candidates.length).toBeLessThan(4);
+    expect(result).toMatchObject({ truncated: true, exhausted: null });
+  });
+
+  it("supports Unicode and dollar identifiers; rejects qualified, combined and cancelled searches", async () => {
+    const f = fixture({ "src/a.ts": "const $готово = true;\nconst $готово_2 = false;\n", "src/other.ts": "function f() { return $готово; }\n" });
+    expect(await inspectSymbol(f.project, "$готово")).toMatchObject({ definition_candidates: [{ path: "src/a.ts", line: 1 }], reference_candidates: [{ path: "src/other.ts", line: 1 }], truncated: false });
+    for (const symbol of ["", "pkg.fn", "../../a", "fn\n", "x".repeat(121)])
+      await expect(inspectSymbol(f.project, symbol)).rejects.toBeInstanceOf(ProjectToolError);
+    await expect(repoInspectTool().execute("combined", { symbol: "$готово", path: "src/a.ts" }, undefined, undefined, { cwd: f.project })).rejects.toThrow(/нельзя совмещать/);
+    await expect(inspectSymbol(f.project, "$готово", AbortSignal.abort(new Error("cancelled")))).rejects.toThrow("cancelled");
+  });
   it("search returns path/line locations only and skips private, secret, ignored, generated, lock and linked content", async () => {
     const f = fixture({
       "src/planner.py": "def plan_step():\n    return 'READY'\n",
@@ -390,7 +445,7 @@ describe("registration and Enki policy", () => {
     const edit = registered.find(tool => tool.name === "safe_edit")!;
     expect([...(edit.parameters.required ?? [])].sort()).toEqual(["expected_sha256", "new", "old", "path"]);
     expect(edit.executionMode).toBe("sequential");
-    expect(Object.keys(registered.find(tool => tool.name === "repo_inspect")!.parameters.properties ?? {}).sort()).toEqual(["path", "query"]);
+    expect(Object.keys(registered.find(tool => tool.name === "repo_inspect")!.parameters.properties ?? {}).sort()).toEqual(["path", "query", "symbol"]);
   });
 
   it("project-tool classification requires Enki's own single effective registration", () => {

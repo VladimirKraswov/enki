@@ -355,6 +355,21 @@ async function walk(root: string, work: Budget, skips: WalkSkips, visit: (relati
 // --- repo_inspect -----------------------------------------------------------
 
 export interface RepoInspectParams { query?: string; path?: string }
+
+type SymbolLocation = { path: string; line: number };
+const SYMBOL_BUCKETS = ["definition_candidates", "reference_candidates", "test_candidates"] as const;
+type SymbolBucket = (typeof SYMBOL_BUCKETS)[number];
+export type SymbolReport = Record<SymbolBucket, SymbolLocation[]> & {
+  symbol: string;
+  note: string;
+  truncated: boolean;
+  exhausted: string | null;
+};
+
+const SYMBOL_IDENTIFIER = /^[$_\p{ID_Start}][$_\u200C\u200D\p{ID_Continue}]*$/u;
+const SOURCE_EXTENSIONS = new Set([".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".py", ".pyi", ".rs", ".go", ".java", ".kt", ".cs", ".c", ".cc", ".cpp", ".h", ".hpp", ".rb", ".php", ".swift", ".vue", ".svelte", ".sh"]);
+const SYMBOL_RESULTS_PER_KIND = 4;
+const SYMBOL_OUTPUT_BYTES = 4096;
 export interface SearchReport {
   query: string;
   locations: Array<{ path: string; line: number }>;
@@ -516,6 +531,81 @@ async function search(root: string, query: string, work: Budget): Promise<Search
     return locations.length < work.limits.locations;
   });
   return { query, locations, truncated: locations.length >= work.limits.locations || work.exhausted !== null, exhausted: work.exhausted, files_searched: searched, skipped };
+}
+
+/** Exact lexical hints, not a compiler index. Separate result buckets keep
+ * references from filling the response before a later definition or test. */
+export async function inspectSymbol(cwd: string, symbol: string, signal?: AbortSignal, limits: ProjectToolLimits = PROJECT_TOOL_LIMITS): Promise<SymbolReport> {
+  signal?.throwIfAborted();
+  if (symbol.length > limits.queryMax || symbol.trim() !== symbol || !SYMBOL_IDENTIFIER.test(symbol))
+    throw new ProjectToolError("symbol: укажите один идентификатор с точным регистром, без пути и квалификатора.");
+  const { root } = resolveProjectPath(cwd, undefined, true);
+  const work = budget(limits, Date.now() + limits.timeMs, signal);
+  const skips: WalkSkips = { symlinks: 0, ignored: 0, generated: 0, sensitive: 0, special: 0 };
+  const ranked: Record<SymbolBucket, Array<SymbolLocation & { score: number }>> = {
+    definition_candidates: [], reference_candidates: [], test_candidates: [],
+  };
+  const escaped = symbol.replace(/\$/g, "\\$"); // Only '$' from the validated alphabet is regex syntax.
+  const id = "[$_\\u200C\\u200D\\p{ID_Continue}]";
+  const exact = new RegExp(`(?<!${id})${escaped}(?!${id})`, "u");
+  const call = new RegExp(`(?<!${id})${escaped}(?!${id})[ \\t]*\\(`, "u");
+  const declaration = new RegExp(String.raw`^[\t ]*(?:(?:export|default|declare|async|pub(?:\([^)]{1,32}\))?|unsafe|extern|static|abstract|final|internal|private|protected|public)[\t ]+){0,8}(?:function\*?|def|class|interface|type|enum|struct|trait|mod|const|let|var|fn|func|protocol|actor|object|fun)[\t ]+${escaped}(?!${id})`, "u");
+  const testPath = /(?:^|\/)(?:tests?|__tests__|specs?)\/|(?:^|\/)test_[^/]+\.[^/]+$|[._-](?:test|spec)\.[^/]+$/i;
+  const artifactPath = /(?:^|\/)(?:fixtures?|__fixtures__|snapshots?|__snapshots__|vendor|dist|build|\.next|\.venv)(?:\/|$)|\.min\.[^/]+$/i;
+  const lowSignalPath = /(?:^|\/)(?:examples?|docs)(?:\/|$)/i;
+  const bytes = Buffer.from(symbol);
+  const comment = /^\s*(?:\/\/|\/\*|\*|#(?!\[)|<!--)/;
+  const importLine = /^\s*(?:import|from|use)\b/;
+  let truncated = false;
+  const keep = (bucket: SymbolBucket, location: SymbolLocation, score: number) => {
+    const keepers = ranked[bucket];
+    keepers.push({ ...location, score });
+    // Stable sort: equal scores retain deterministic walk order.
+    keepers.sort((a, b) => b.score - a.score);
+    if (keepers.length > SYMBOL_RESULTS_PER_KIND) { keepers.pop(); truncated = true; }
+  };
+  await walk(root, work, skips, async (relative, absolute) => {
+    if (artifactPath.test(relative) || !SOURCE_EXTENSIONS.has(path.posix.extname(relative).toLowerCase())) return true;
+    if (relative.length > limits.pathChars || /[\x00-\x1f\x7f]/.test(relative)) { truncated = true; return true; }
+    let read: ReadResult;
+    try { read = await readRegular(absolute, limits.fileBytes, signal, admit(work)); }
+    catch { signal?.throwIfAborted(); truncated = true; return true; }
+    if (!("data" in read)) { truncated = true; return read.refused !== "budget"; }
+    if (!read.data.includes(bytes) || textKind(read.data) !== "text") return true;
+    const lines = decode(read.data).replace(/^\uFEFF/, "").split("\n");
+    const test = testPath.test(relative), penalty = lowSignalPath.test(relative) ? 100 : 0;
+    let definition = 0, reference = 0, referenceScore = 0;
+    for (let index = 0; index < lines.length; index++) {
+      if ((index & 255) === 0 && !alive(work)) break;
+      const line = lines[index];
+      if (!line.includes(symbol) || !exact.test(line) || comment.test(line)) continue;
+      if (declaration.test(line)) { definition ||= index + 1; continue; }
+      const score = importLine.test(line) ? 1 : call.test(line) ? 3 : 2;
+      if (score > referenceScore) { referenceScore = score; reference = index + 1; }
+    }
+    if (test) {
+      if (reference || definition) keep("test_candidates", { path: relative, line: reference || definition }, (referenceScore || 1) - penalty);
+    } else {
+      if (definition) keep("definition_candidates", { path: relative, line: definition }, -penalty);
+      if (reference) keep("reference_candidates", { path: relative, line: reference }, referenceScore - penalty);
+    }
+    return true;
+  });
+  signal?.throwIfAborted();
+  const locations = (bucket: SymbolBucket) => ranked[bucket].map(({ path, line }) => ({ path, line }));
+  const report: SymbolReport = {
+    symbol,
+    note: "Lexical hints in source/test files, not an LSP index. Read the current lines; use LSP to confirm ambiguous definitions or references. Before editing, check project instructions (repo_inspect path).",
+    definition_candidates: locations("definition_candidates"), reference_candidates: locations("reference_candidates"), test_candidates: locations("test_candidates"),
+    truncated: truncated || work.exhausted !== null, exhausted: work.exhausted,
+  };
+  const outputLimit = Math.min(limits.outputChars, SYMBOL_OUTPUT_BYTES);
+  while (Buffer.byteLength(JSON.stringify(report), "utf8") > outputLimit) {
+    const longest = SYMBOL_BUCKETS.reduce((a, b) => report[b].length > report[a].length ? b : a);
+    if (!report[longest].pop()) throw new ProjectToolError("Метаданные символа превышают предел ответа.");
+    report.truncated = true;
+  }
+  return report;
 }
 
 async function openForTool(target: string, limits: ProjectToolLimits, signal?: AbortSignal): Promise<{ data: Buffer; stat: fs.BigIntStats }> {
@@ -747,7 +837,9 @@ async function replaceOnce(cwd: string, request: SafeEditRequest, located: Proje
 
 const RepoInspectSchema = Type.Object({
   query: Type.Optional(Type.String({ minLength: PROJECT_TOOL_LIMITS.queryMin, maxLength: PROJECT_TOOL_LIMITS.queryMax,
-    description: "Exact text or symbol to locate (case-insensitive). Returns paths and line numbers only, never the matching text." })),
+    description: "Literal text search (case-insensitive). Returns paths/lines, not matching text." })),
+  symbol: Type.Optional(Type.String({ minLength: 1, maxLength: PROJECT_TOOL_LIMITS.queryMax,
+    description: "Exact case-sensitive code identifier. Returns compact definition/reference/test hints. Use alone, not with query or path." })),
   path: Type.Optional(Type.String({ minLength: 1, maxLength: 4_096,
     description: "Project file for a SHA-256 snapshot (needed by safe_edit), likely tests and applicable AGENTS/manifest files. Relative to the project folder; no symlinks." })),
 }, { additionalProperties: false });
@@ -764,12 +856,14 @@ export function repoInspectTool() {
     name: REPO_INSPECT_TOOL,
     label: "Обзор проекта",
     description: "Read-only map of the current project: manifests, instructions, top-level folders, npm script names and Git branch. "
-      + "With query: bounded path/line search (no matching text). With path: the file's SHA-256 (for safe_edit), likely tests and applicable "
-      + "AGENTS/manifest files. Never returns file contents and skips ignored, generated and secret-like files; hits are navigation hints, use read for the text.",
-    promptSnippet: "Bounded project map, path/line search and file SHA-256 snapshot",
+      + "Use symbol alone for compact definition/reference/test candidates for an exact code identifier; query for literal text; path for SHA-256 (safe_edit), likely tests and applicable AGENTS/manifest files. "
+      + "Never returns file contents and skips ignored, generated and secret-like files. Confirm hints with read/LSP.",
+    promptSnippet: "Project map, exact code-symbol hints, text search and SHA-256 snapshot",
     parameters: RepoInspectSchema,
     async execute(_toolCallId: string, params: Static<typeof RepoInspectSchema>, signal: AbortSignal | undefined, _onUpdate: unknown, ctx: { cwd: string }) {
-      const report = await inspectRepository(ctx.cwd, params, signal);
+      if (params.symbol !== undefined && (params.path !== undefined || params.query !== undefined))
+        throw new ProjectToolError("symbol нельзя совмещать с path или query.");
+      const report = params.symbol === undefined ? await inspectRepository(ctx.cwd, params, signal) : await inspectSymbol(ctx.cwd, params.symbol, signal);
       return { content: [{ type: "text" as const, text: JSON.stringify(report) }], details: report };
     },
   };
