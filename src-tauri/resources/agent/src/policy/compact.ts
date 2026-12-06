@@ -1,6 +1,7 @@
 // Compact per-turn policy for small local models: the full blocks are precise
 // but long, and a small model follows a short checklist much better. The rules
 // stay the same; only the wording is compressed. Cloud models keep full text.
+import { BUG_CHECKLIST } from "./workQuality.ts";
 
 export const compactToolWorkflowReminder = (sessionId: string) => `<arvela-tool-workflow-v1 session="${encodeURIComponent(sessionId)}">
 Работа с инструментами: при ошибке сначала прочитай её точную причину. Не повторяй ту же команду, правку или ввод без новых данных. Сохраняй код завершения сборки/теста, даже если сокращаешь вывод. После двух неудач одной гипотезы собери новые данные. Зелёная компиляция не доказывает работу сценария: проверь наблюдаемый результат.
@@ -8,6 +9,7 @@ export const compactToolWorkflowReminder = (sessionId: string) => `<arvela-tool-
 
 export const compactWorkQualityReminder = (sessionId: string) => `<enki-work-quality-v1 session="${encodeURIComponent(sessionId)}">
 Порядок работы: перед действиями напиши план из 2–4 пунктов. Делай один небольшой законченный сценарий и проверяй его. «Готово» — только после проверки именно этого требования (тест, команда, просмотр результата). Разделяй факт и гипотезу. В итоге назови, что проверено и что осталось непроверенным. Не обещай отсутствие багов.
+${BUG_CHECKLIST}
 </enki-work-quality-v1>`;
 
 export const compactUserWaitReminder = (sessionId: string) => `<enki-user-wait-v1 session="${encodeURIComponent(sessionId)}">

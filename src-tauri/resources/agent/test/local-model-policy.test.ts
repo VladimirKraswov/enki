@@ -28,6 +28,14 @@ it("compact quality block requires a short plan and a verified result", () => {
   expect(compact).toContain("что осталось непроверенным");
 });
 
+it("both policy profiles tie a bug fix to reproduction, a minimal patch and two checks", () => {
+  for (const compact of [false, true]) {
+    const quality = sessionPolicyBlocks(ID, DIR, false, compact).find(block => block.includes("enki-work-quality"));
+    expect(quality).toMatch(/воспроизведи сбой до правки.*минимальный патч.*целевой тест.*соседний контракт/);
+    expect(quality).toContain("Не ослабляй тесты");
+  }
+});
+
 it("cloud models keep the full blocks, and the workshop contract is never shortened", () => {
   const full = sessionPolicyBlocks(ID, DIR, true);
   const compact = sessionPolicyBlocks(ID, DIR, true, true);

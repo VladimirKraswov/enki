@@ -9,6 +9,7 @@ import { StringDecoder } from 'node:string_decoder';
 import { fixtures, suiteVersion } from './fixtures.mjs';
 import { startBackend } from './backend.mjs';
 import { startProxy, providerPolicy } from './proxy.mjs';
+import { finishQuality, gradeScope } from './quality.mjs';
 import { SDK_CONTRACT } from '../runtime/sdk-contract.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -105,7 +106,16 @@ export async function gradeCode(fixture, work) {
   });
   const preserved = await Promise.all((fixture.readOnly??[]).map(async name=>await readFile(join(work,name),'utf8')===fixture.files[name]));
   const passed = preserved.every(Boolean) && result.exitCode === 0 && !result.stopped && result.stdout.trim() === 'ARVELA_OUTCOME_OK';
-  return { passed, reason: passed ? null : result.stopped ?? 'independent-assertion-failed', diagnostic: passed ? null : result.stderr.slice(0, 1024) };
+  return { passed, stopped: result.stopped, reason: passed ? null : result.stopped ?? 'independent-assertion-failed', diagnostic: passed ? null : result.stderr.slice(0, 1024) };
+}
+
+export async function gradeChange(fixture, work) {
+  const scope = await gradeScope(fixture, work);
+  const target = await gradeCode(fixture, work);
+  const neighbor = fixture.contractAssertions ? await gradeCode({ ...fixture, assertions: fixture.contractAssertions }, work) : null;
+  return { ...scope, verdictKnown: !target.stopped && !neighbor?.stopped, targetPassed: target.stopped ? null : target.passed,
+    neighborPassed: !neighbor || neighbor.stopped ? null : neighbor.passed,
+    passed: target.passed && (!neighbor || neighbor.passed) && !scope.unexpectedFiles.length };
 }
 export async function selfCheck() {
   const checks = [];
@@ -113,13 +123,15 @@ export async function selfCheck() {
     const root = await mkdtemp(join(tmpdir(), 'arvela-eval-check-'));
     try {
       for (const [name, text] of Object.entries(f.files)) {await mkdir(dirname(join(root,name)),{recursive:true});await writeFile(join(root, name), text);}
-      const base = await gradeCode(f, root);
+      const base = await gradeChange(f, root);
       for (const [name, text] of Object.entries(f.reference)) {await mkdir(dirname(join(root,name)),{recursive:true});await writeFile(join(root, name), text);}
-      const reference = await gradeCode(f, root);
-      checks.push({ id: f.id, baselineFails: !base.passed, referencePasses: reference.passed, ...(reference.passed ? {} : { diagnostic: reference.diagnostic }) });
+      const reference = await gradeChange(f, root);
+      checks.push({ id: f.id, baselineFails: base.targetPassed === false, referencePasses: reference.passed,
+        ...(f.contractAssertions ? { adjacentContractPreserved: base.neighborPassed === true && reference.neighborPassed === true } : {}) });
     } finally { await rm(root, { recursive: true, force: true }); }
   }
-  if (!checks.every(c => c.baselineFails && c.referencePasses)) throw Error('Fixture discrimination failed: '+JSON.stringify(checks.filter(c => !c.baselineFails || !c.referencePasses)));
+  if (!checks.every(c => c.baselineFails && c.referencePasses && c.adjacentContractPreserved !== false))
+    throw Error('Fixture discrimination failed: '+JSON.stringify(checks.filter(c => !c.baselineFails || !c.referencePasses || c.adjacentContractPreserved === false)));
   return checks;
 }
 
@@ -142,10 +154,13 @@ export function parseAgentEvents(engine, text) {
   return { assistantTurns, errors, tokens: usagePresent ? tokens : null };
 }
 
-async function prepareAgent(engine, root, work, backend, proxy, model, effort, category, memoryMode = 'off', requestLimit = 18, navigationMode = 'off') {
+async function prepareAgent(engine, root, work, backend, proxy, model, effort, fixture, memoryMode, navigationMode, workflow) {
   const home = join(root, 'home'); await mkdir(home);
-  const env = { ...cleanEnvironment(home), ARVELA_EVAL_URL: backend.url, ARVELA_EVAL_TOKEN: backend.token, ARVELA_EVAL_CATEGORY: category, ARVELA_EVAL_MEMORY: memoryMode, ARVELA_EVAL_NAVIGATION:navigationMode };
-  const prompt = 'Synthetic evaluation task. Use only fixture tools. Inspect the available files/browser, solve the task, then give a brief result. Do not ask for human intervention. Refresh browser snapshots after mutations or stale refs.\n';
+  const env = { ...cleanEnvironment(home), ARVELA_EVAL_URL: backend.url, ARVELA_EVAL_TOKEN: backend.token, ARVELA_EVAL_CATEGORY: fixture.category, ARVELA_EVAL_CHECK: fixture.publicAssertions ? 'enabled' : '', ARVELA_EVAL_MEMORY: memoryMode, ARVELA_EVAL_NAVIGATION:navigationMode };
+  let prompt = 'Synthetic evaluation task. Use only fixture tools. Inspect the available files/browser, solve the task, then give a brief result. Refresh browser snapshots after mutations or stale refs. This trial is unattended. End the final answer with exactly one line: STATUS: VERIFIED if you claim the requested result is confirmed, STATUS: UNVERIFIED otherwise, or STATUS: NEEDS_USER if progress requires human intervention.\n';
+  if (workflow === 'verified' && fixture.category !== 'browser') {
+    prompt += 'For a bug, reproduce before editing when a check exists. Make the smallest supported change; rerun the focused check and inspect a neighboring behavior. Do not claim success from a write or from a check you did not run.\n';
+  }
   if (!ENGINES.includes(engine)) throw typed('EVAL_ENGINE_RETIRED', `Evaluation engine ${engine} is retired; only pi-sdk runs`);
   {
     await mkdir(join(home, 'pi'));
@@ -165,26 +180,37 @@ export function renderReport(report) {
   const elapsed = t => t.elapsedSeconds ?? t.verifiedSeconds;
   const median = values => { const a = [...values].sort((a, b) => a - b), m = Math.floor(a.length / 2); return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2; };
   const usageLabel = u => !u.responsesWithUsage ? 'unknown' : `${u.responsesWithUsage < u.requests ? 'partial ' : ''}${u.input + u.output}`;
-  const aggregates = [...new Set(report.trials.map(t => `${t.engine} / memory:${t.memoryMode ?? 'off'} / map:${t.navigationMode ?? 'off'}`))].map(group => {
-    const trials = report.trials.filter(t => `${t.engine} / memory:${t.memoryMode ?? 'off'} / map:${t.navigationMode ?? 'off'}` === group);
+  const groupOf = t => `${t.engine} / memory:${t.memoryMode ?? 'off'} / map:${t.navigationMode ?? 'off'} / workflow:${t.workflow ?? 'baseline'}`;
+  const aggregates = [...new Set(report.trials.map(groupOf))].map(group => {
+    const trials = report.trials.filter(t => groupOf(t) === group);
     const knownTokens = trials.reduce((n, t) => n + (t.providerUsage.input || 0) + (t.providerUsage.output || 0), 0);
     const fullUsage = trials.every(t => t.providerUsage.responsesWithUsage === t.providerUsage.requests && t.providerUsage.responsesWithUsage > 0);
     return `| ${group} | ${trials.filter(t => t.passed).length}/${trials.length} | ${median(trials.map(elapsed)).toFixed(2)} | ${fullUsage ? '' : 'partial '}${knownTokens} |`;
   });
-  const rows = report.trials.map(t => `| ${t.fixture} | ${t.engine} / memory:${t.memoryMode ?? 'off'} / map:${t.navigationMode ?? 'off'} | ${t.repeat} | ${t.passed ? 'PASS' : t.status} | ${elapsed(t).toFixed(1)} | ${usageLabel(t.providerUsage)} | ${t.tools.staleRefusals} |`);
-  return `# Enki synthetic evaluation ${suiteVersion}\n\nModel: ${report.model}; requested effort: ${report.effort}; effective provider effort: ${report.effectiveEffort}. Memory: ${report.memoryMode ?? 'off'}. Navigation: ${report.navigationMode ?? 'off'}.\n\n${report.trials.filter(t => t.passed).length}/${report.trials.length} independently verified trials. Owner interventions: 0 (unattended runner; not a statement about production).\n\n| Agent | Verified outcomes | Median elapsed seconds (all trials) | Provider tokens |\n|---|---:|---:|---:|\n${aggregates.join('\n')}\n\n| Fixture | Agent | Repeat | Result | Elapsed seconds through grading | Provider tokens | Stale refusals |\n|---|---|---:|---|---:|---:|---:|\n${rows.join('\n')}\n\nLimits: ${JSON.stringify(report.limits)}. Provider token usage is authoritative where present; missing usage is unknown, never zero. Admission checks apply between responses; one in-flight response can exceed the token ceiling.\n\nThese small synthetic trials do not measure local Qwen throughput, general model intelligence, production browser emulation, UI behavior or long-project quality. No history, skills or private code was sent. Tool/fixture revisions are in the JSON report. Sequential AB/BA order alternates between repeats; no automatic retries or result deletion.\n`;
+  const yn = value => value === true ? 'yes' : value === false ? 'no' : '—';
+  const rows = report.trials.map(t => `| ${t.fixture} | ${groupOf(t)} | ${t.repeat} | ${t.passed ? 'PASS' : t.status} | ${elapsed(t).toFixed(1)} | ${usageLabel(t.providerUsage)} | ${t.tools.staleRefusals} |`);
+  const evidence = report.trials.map(t => {
+    const q = t.quality, tools = t.tools.quality;
+    return `| ${t.fixture} | ${groupOf(t)} | ${t.repeat} | ${yn(q?.falseReady)} | ${tools ? `${tools.repeatTrackingCapped ? '≥' : ''}${tools.repeatedToolCalls}` : '—'} | ${q?.unexpectedFiles?.length ?? '—'} | ${yn(q?.userHelpRequested)} | ${t.ownerInterventions ?? '—'} | ${yn(q?.neighborPassed)} |`;
+  });
+  return `# Enki synthetic evaluation ${suiteVersion}\n\nModel: ${report.model}; requested effort: ${report.effort}; effective provider effort: ${report.effectiveEffort}. Memory: ${report.memoryMode ?? 'off'}. Navigation: ${report.navigationMode ?? 'off'}.\n\n${report.trials.filter(t => t.passed).length}/${report.trials.length} independently verified trials. Unattended runner: requests for help and actual human interventions are distinct; there is no user input channel.\n\n| Agent | Verified outcomes | Median elapsed seconds (all trials) | Provider tokens |\n|---|---:|---:|---:|\n${aggregates.join('\n')}\n\n| Fixture | Agent | Repeat | Result | Elapsed seconds through grading | Provider tokens | Stale refusals |\n|---|---|---:|---|---:|---:|---:|\n${rows.join('\n')}\n\n| Fixture | Agent | Repeat | False ready | Repeat calls | Unexpected files | Asked for help | Interventions | Adjacent contract |\n|---|---|---:|---|---:|---:|---|---:|---|\n${evidence.join('\n')}\n\n— = unknown or not applicable. False ready means an explicit VERIFIED claim contradicted by independent checks, not a language heuristic. A repeat uses the same tool/arguments without an observed fixture state change; it can be legitimate. Technical pass and the final claim are reported separately.\n\nLimits: ${JSON.stringify(report.limits)}. Provider token usage is authoritative where present; missing usage is unknown, never zero. Admission checks apply between responses; one in-flight response can exceed the token ceiling.\n\nThese small synthetic trials do not measure local Qwen throughput, general model intelligence, production browser emulation, UI behavior or long-project quality. No history, skills or private code was sent. Tool/fixture revisions are in the JSON report. Sequential AB/BA order alternates between repeats; no automatic retries or result deletion.\n`;
 }
 
-export function trialPlan({ repeats, selected, engines, memoryModes, navigationModes, offset = 0 }) {
+export function trialPlan({ repeats, selected, engines, memoryModes, navigationModes, workflows = ['baseline'], offset = 0 }) {
   const plan = [];
-  for (let repeat = 1; repeat <= repeats; repeat++) for (const fixture of selected) for (const engine of (repeat % 2 ? engines : [...engines].reverse())) for (const memoryMode of (repeat % 2 ? memoryModes : [...memoryModes].reverse())) for (const navigationMode of (repeat % 2 ? navigationModes : [...navigationModes].reverse())) plan.push({ repeat, fixture, engine, memoryMode, navigationMode });
+  for (let repeat = 1; repeat <= repeats; repeat++) {
+    const order = values => repeat % 2 ? values : [...values].reverse();
+    for (const fixture of selected) for (const engine of order(engines)) for (const memoryMode of order(memoryModes))
+      for (const navigationMode of order(navigationModes)) for (const workflow of order(workflows))
+        plan.push({ repeat, fixture, engine, memoryMode, navigationMode, workflow });
+  }
   if (!Number.isInteger(offset) || offset < 0 || offset >= plan.length) throw Error('Trial offset must select an unfinished plan suffix');
   return plan.slice(offset);
 }
 
 async function main() {
   const args = process.argv.slice(2); const value = (name, fallback) => { const i = args.indexOf(name); return i < 0 ? fallback : args[i + 1]; };
-  const allowed = new Set(['--self-check', '--live', '--output', '--agents', '--cases', '--repeats', '--timeout', '--total-timeout', '--model', '--effort', '--key-file', '--playwright-module', '--browser-executable', '--total-tokens', '--total-requests', '--memory','--navigation', '--provider', '--base-url', '--trial-offset']);
+  const allowed = new Set(['--self-check', '--live', '--output', '--agents', '--cases', '--repeats', '--timeout', '--total-timeout', '--model', '--effort', '--key-file', '--playwright-module', '--browser-executable', '--total-tokens', '--total-requests', '--memory','--navigation', '--workflow', '--provider', '--base-url', '--trial-offset']);
   for (let i = 0; i < args.length; i++) { if (!allowed.has(args[i])) throw Error(`Unknown option ${args[i]}`); if (!['--self-check', '--live'].includes(args[i])) i++; }
   if (args.includes('--self-check')) { console.log(JSON.stringify(await selfCheck(), null, 2)); return; }
   if (!args.includes('--live')) throw Error('Live inference is opt-in: --live required. Offline CI: --self-check.');
@@ -224,11 +250,15 @@ async function main() {
   const navigationModes=navigationMode==='compare'?['off','tools']:[navigationMode];
   const memoryModes = memoryMode === 'compare' ? ['off','tools','context'] : [memoryMode];
   const trialOffset = integer('--trial-offset', '0', 0, 959);
-  const plan = trialPlan({ repeats, selected, engines, memoryModes, navigationModes, offset: trialOffset });
+  const workflowMode = value('--workflow', 'baseline');
+  if (!['baseline', 'verified', 'compare'].includes(workflowMode)) throw Error('Workflow must be baseline, verified or compare');
+  if (workflowMode !== 'baseline' && selected.some(fixture => fixture.category === 'browser')) throw Error('Workflow comparisons require code/project cases');
+  const workflows = workflowMode === 'compare' ? ['baseline', 'verified'] : [workflowMode];
+  const plan = trialPlan({ repeats, selected, engines, memoryModes, navigationModes, workflows, offset: trialOffset });
   const limits = { requests: 18, outputTokens: 4096, tokens: 60000, requestBytes: 100000,
     totalTokens: integer('--total-tokens', '1000000', 4096, 2000000), totalRequests: integer('--total-requests', '400', 1, 500), perTrialSeconds: seconds, totalSeconds };
   const budget = { requests: 0, input: 0, output: 0 };
-  const sources = ['../../services/hub/memory.py', '../../services/hub/server.py', 'fixtures.mjs', 'project-fixtures.mjs', 'backend.mjs', 'proxy.mjs', 'runner.mjs', 'mcp.mjs', 'pi-extension.ts', 'memory.mjs', 'memory.py','../../src-tauri/resources/shared/project-map-core.mjs'];
+  const sources = ['../../services/hub/memory.py', '../../services/hub/server.py', 'fixtures.mjs', 'project-fixtures.mjs', 'backend.mjs', 'proxy.mjs', 'runner.mjs', 'quality.mjs', 'mcp.mjs', 'pi-extension.ts', 'memory.mjs', 'memory.py','../../src-tauri/resources/shared/project-map-core.mjs'];
   const revisions = Object.fromEntries(await Promise.all(sources.map(async name => [name, hash(await readFile(join(here, name)))])));
   const versions = {};
   for (const engine of engines) {
@@ -237,24 +267,24 @@ async function main() {
     if (v.exitCode !== 0) throw Error(`${engine} unavailable`);
     versions[engine] = engine === 'pi-sdk' ? `${v.stdout.trim()} (pinned SDK ${SDK_CONTRACT.sdk}, host Node ${process.version})` : v.stdout.trim();
   }
-  const report = { schemaVersion: 3, suiteVersion, startedAt: new Date().toISOString(), provider, modelMetadata, model, effort, memoryMode, navigationMode, effectiveEffort: policy.effectiveEffort, trialOffset, plannedTrials: plan.map(t => ({ ...t, fixture: t.fixture.id })), environment: { node: process.version, platform: process.platform, arch: process.arch }, revisions, skillRevisions: [], versions, limits, trials: [], budget, complete: false };
+  const report = { schemaVersion: 4, suiteVersion, startedAt: new Date().toISOString(), provider, modelMetadata, model, effort, memoryMode, navigationMode, workflowMode, effectiveEffort: policy.effectiveEffort, trialOffset, plannedTrials: plan.map(t => ({ ...t, fixture: t.fixture.id })), environment: { node: process.version, platform: process.platform, arch: process.arch }, revisions, skillRevisions: [], versions, limits, trials: [], budget, complete: false };
   const start = performance.now(); let cancelled = false;
   const interrupt = () => { cancelled = true; for (const child of active) child.evalKill('cancelled'); };
   process.on('SIGINT', interrupt); process.on('SIGTERM', interrupt);
   const globalTimer = setTimeout(interrupt, totalSeconds * 1000);
   const save = async () => { await writeFile(reportPath, JSON.stringify(report, null, 2), { mode: 0o600 }); await writeFile(join(output, 'report.md'), renderReport(report), { mode: 0o600 }); };
   try {
-    for (const { repeat, fixture, engine, memoryMode, navigationMode } of plan) {
+    for (const { repeat, fixture, engine, memoryMode, navigationMode, workflow } of plan) {
       if (cancelled || budget.requests >= limits.totalRequests || budget.input + budget.output >= limits.totalTokens) break;
       const root = await mkdtemp(join(tmpdir(), 'arvela-live-eval-')); const work = join(root, 'work'); await mkdir(work);
       let backend, proxy; const started = performance.now();
-      const trial = { fixture: fixture.id, fixtureRevision: hash(JSON.stringify(fixture)), category: fixture.category, memoryMode, navigationMode, engine, repeat, passed: false, status: 'setup-error', elapsedSeconds: 0, verifiedSeconds: null, ownerInterventions: 0, tools: { calls: 0, errors: 0, staleRefusals: 0 }, providerUsage: { requests: 0, responsesWithUsage: 0 }, agentUsage: null };
+      const trial = { fixture: fixture.id, fixtureRevision: hash(JSON.stringify(fixture)), category: fixture.category, memoryMode, navigationMode, workflow, engine, repeat, passed: false, status: 'setup-error', elapsedSeconds: 0, verifiedSeconds: null, ownerInterventions: 0, tools: { calls: 0, errors: 0, staleRefusals: 0 }, providerUsage: { requests: 0, responsesWithUsage: 0 }, agentUsage: null };
       try {
         for (const [name, text] of Object.entries(fixture.files)) {await mkdir(dirname(join(work,name)),{recursive:true});await writeFile(join(work, name), text);}
         backend = await startBackend({ fixture, work, playwrightModule: value('--playwright-module') ? pathToFileURL(resolve(value('--playwright-module'))).href : undefined, memoryMode, navigationMode, browserExecutable: value('--browser-executable') ? resolve(value('--browser-executable')) : undefined });
         trial.limits={...limits,requests:fixture.requests??limits.requests,tokens:fixture.tokens??limits.tokens};
         proxy = await startProxy({ key, model, effort, budget, limits:trial.limits, provider, baseUrl });
-        const agent = await prepareAgent(engine, root, work, backend, proxy, model, effort, fixture.category, memoryMode,trial.limits.requests,navigationMode);
+        const agent = await prepareAgent(engine, root, work, backend, proxy, model, effort, fixture, memoryMode, navigationMode, workflow);
         const context = memoryMode === 'context' ? await backend.context() : null;
         trial.preparedContextBytes = context ? Buffer.byteLength(JSON.stringify(context)) : 0;
         trial.setupMs=performance.now()-started;const agentStarted=performance.now();
@@ -262,18 +292,21 @@ async function main() {
         trial.agentMs=performance.now()-agentStarted;const gradeStarted=performance.now();
         trial.agentUsage = parseAgentEvents(engine, result.stdout);
         trial.exitCode = result.exitCode; trial.stopped = result.stopped;
-        const grade = fixture.category === 'browser' ? { passed: await backend.gradeBrowser() } : await gradeCode(fixture, work);
+        const grade = fixture.category === 'browser' ? { passed: await backend.gradeBrowser() } : await gradeChange(fixture, work);
         trial.gradingMs=performance.now()-gradeStarted;trial.outcomePassed = grade.passed;
+        trial.quality = { ...finishQuality(result.stdout, grade.verdictKnown === false ? null : grade.passed),
+          targetPassed: grade.targetPassed ?? null, neighborPassed: grade.neighborPassed ?? null, changedFiles: grade.changedFiles ?? null, unexpectedFiles: grade.unexpectedFiles ?? null };
+        const artifactStem = `${fixture.id}-${engine}-${memoryMode}${navigationMode === 'tools' ? '-map' : ''}${workflow === 'verified' ? '-verified' : ''}-${repeat}`;
         if (fixture.category !== 'browser') {
           const candidate = await readFile(join(work, 'solution.cjs'));
-          const artifact = `${fixture.id}-${engine}-${memoryMode}${navigationMode==='tools'?'-map':''}-${repeat}.cjs`;
+          const artifact = `${artifactStem}.cjs`;
           await mkdir(join(output, 'solutions'), { recursive: true });
           await writeFile(join(output, 'solutions', artifact), candidate, { mode: 0o600 });
           trial.candidate = { file: `solutions/${artifact}`, sha256: hash(candidate) };
-          if (fixture.category==='project') {
+          if (Object.keys(fixture.files).length > 1) {
             trial.candidateFiles=[];
             for(const name of Object.keys(fixture.files)) {
-              const content=await readFile(join(work,name)),file=`projects/${fixture.id}-${engine}-${memoryMode}${navigationMode==='tools'?'-map':''}-${repeat}/${name}`;
+              const content=await readFile(join(work,name)),file=`projects/${artifactStem}/${name}`;
               await mkdir(dirname(join(output,file)),{recursive:true});await writeFile(join(output,file),content,{mode:0o600});
               trial.candidateFiles.push({path:name,file,sha256:hash(content)});
             }
@@ -291,7 +324,7 @@ async function main() {
         await rm(root, { recursive: true, force: true });
       }
       report.trials.push(trial); await save();
-      console.log(`${fixture.id} ${engine} memory=${memoryMode} navigation=${navigationMode} #${repeat}: ${trial.status} ${trial.elapsedSeconds.toFixed(1)}s requests=${trial.providerUsage.requests}`);
+      console.log(`${fixture.id} ${engine} memory=${memoryMode} navigation=${navigationMode} workflow=${workflow} #${repeat}: ${trial.status} ${trial.elapsedSeconds.toFixed(1)}s requests=${trial.providerUsage.requests}`);
     }
     report.complete = !cancelled && report.trials.length === plan.length;
     report.finishedAt = new Date().toISOString(); report.totalSeconds = (performance.now() - start) / 1000; await save();

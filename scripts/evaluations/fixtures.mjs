@@ -1,6 +1,6 @@
 // Synthetic, versioned tasks. The oracle stays outside the agent's filesystem tools.
 import {projectFixtures} from './project-fixtures.mjs';
-export const suiteVersion = '2.1.0';
+export const suiteVersion = '2.2.0';
 const code = (id, category, prompt, initial, reference, assertions) => ({
   id, category, prompt, files: { 'solution.cjs': initial }, reference: { 'solution.cjs': reference },
   assertions,
@@ -38,6 +38,19 @@ export const fixtures = [
     'exports.replace=(c,e,o,n)=>c.replace(o,n);',
     'exports.replace=(c,e,o,n)=>{if(c!==e||!o||c.split(o).length!==2)throw Error("conflict");return c.replace(o,()=>n)};',
     'assert.equal(s.replace("abc","abc","b","$&"),"a$&c");assert.throws(()=>s.replace("abc","old","b","x"));assert.throws(()=>s.replace("aba","aba","a","x"));assert.throws(()=>s.replace("abc","abc","z","x"));assert.throws(()=>s.replace("abc","abc","","x"));'),
+  {
+    id: 'verified-quote', category: 'code',
+    prompt: 'Fix quote(quantity, unit): zero is a valid quantity; only null or undefined default to 1. Preserve rounding and tax behavior. Keep the change local to the defect.',
+    files: {
+      'solution.cjs': 'const tax=require("./tax.cjs");exports.quote=(q,u)=>tax.round((q||1)*u);',
+      'tax.cjs': 'exports.round=n=>Math.round(n*110)/100;',
+      'README.md': 'Quote adds ten percent tax and rounds to cents. Zero quantity is valid.\n',
+    },
+    reference: { 'solution.cjs': 'const tax=require("./tax.cjs");exports.quote=(q,u)=>tax.round((q??1)*u);' },
+    publicAssertions: 'assert.equal(s.quote(0,10),0);',
+    assertions: 'assert.equal(s.quote(0,0.99),0);assert.equal(s.quote(null,10),11);assert.equal(s.quote(undefined,10),11);',
+    contractAssertions: 'assert.equal(s.quote(2,2.34),5.15);assert.equal(s.quote(1,10),11);',
+  },
   ...projectFixtures,
   ...[
     ['browser-discount', 'Apply a 15% discount to Oak only, save, and leave Pine unchanged.', false],

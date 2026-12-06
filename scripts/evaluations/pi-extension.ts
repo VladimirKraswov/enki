@@ -16,7 +16,7 @@ export default function (pi: any) {
     check: 'Run bounded public smoke checks of the synthetic miniature project.', list: 'List allowed fixture files.', browser_snapshot: 'Observe the isolated browser and get current refs and revision.',
     browser_action: 'Click or fill an observed ref at the current revision. On STALE_SNAPSHOT get a fresh snapshot. Refresh after each mutation.',
   };
-  for (const [name, parameters] of Object.entries(schemas).filter(([name])=>name!=='project_map'||process.env.ARVELA_EVAL_NAVIGATION==='tools').filter(([name])=>name!=='check'||process.env.ARVELA_EVAL_CATEGORY==='project').filter(([name]) => name !== 'memory_search' || process.env.ARVELA_EVAL_MEMORY === 'tools').filter(([name]) => process.env.ARVELA_EVAL_CATEGORY === 'browser' ? name.startsWith('browser_') : !name.startsWith('browser_'))) pi.registerTool({
+  for (const [name, parameters] of Object.entries(schemas).filter(([name])=>name!=='project_map'||process.env.ARVELA_EVAL_NAVIGATION==='tools').filter(([name])=>name!=='check'||process.env.ARVELA_EVAL_CHECK==='enabled').filter(([name]) => name !== 'memory_search' || process.env.ARVELA_EVAL_MEMORY === 'tools').filter(([name]) => process.env.ARVELA_EVAL_CATEGORY === 'browser' ? name.startsWith('browser_') : !name.startsWith('browser_'))) pi.registerTool({
     name: `fixture_${name}`, label: name, description: descriptions[name as keyof typeof descriptions], parameters,
     async execute(_id: string, args: unknown, signal: AbortSignal) {
       const response = await fetch(`${process.env.ARVELA_EVAL_URL}/tool`, {

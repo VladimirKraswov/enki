@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import {projectMap,mapTool} from '../../src-tauri/resources/shared/project-map-core.mjs';
 import { evaluationMemory, memoryTool } from './memory.mjs';
 import { browserHtml,browserWorkflowHtml } from './fixtures.mjs';
+import { toolObservations } from './quality.mjs';
 
 const object = properties => ({ type: 'object', properties, additionalProperties: false });
 const string = { type: 'string' };
@@ -22,7 +23,8 @@ export async function startBackend({ fixture, work, playwrightModule, browserExe
   const token = randomUUID();
   const memory = memoryMode === 'off' ? null : await evaluationMemory(join(work, '..'), fixture);
   let browser, page, revision = 0, refs = [], disturbed = false;
-  const metrics = { durationMs:0, checkMs:0, checks:0, calls: 0, errors: 0, errorCodes: {}, staleRefusals: 0, validationErrors: 0, memoryCalls: 0, mapCalls:0 };
+  const observations = toolObservations();
+  const metrics = { durationMs:0, checkMs:0, checks:0, calls: 0, errors: 0, errorCodes: {}, staleRefusals: 0, validationErrors: 0, memoryCalls: 0, mapCalls:0, quality: observations.metrics };
   async function file(path) {
     if (!Object.hasOwn(fixture.files, path)) throw Error('FILE_NOT_ALLOWED');
     const target = join(work, path);
@@ -33,6 +35,7 @@ export async function startBackend({ fixture, work, playwrightModule, browserExe
     metrics.calls++;
     const started=performance.now();
     try {
+      observations.observe(name, args);
       if (name === 'memory_search') { metrics.memoryCalls++;  if (!memory || memoryMode !== 'tools') throw Error('MEMORY_DISABLED'); return await memory.search(args); }
       if(name==='project_map'){metrics.mapCalls++;if(navigationMode!=='tools'||fixture.category!=='project')throw Error('MAP_DISABLED');return projectMap(work,args);}
       if (name === 'list') return Object.keys(fixture.files);
@@ -40,14 +43,21 @@ export async function startBackend({ fixture, work, playwrightModule, browserExe
         if (!fixture.publicAssertions) throw Error('NO_PUBLIC_CHECK');
         metrics.checks++;
         const {gradeCode}=await import('./runner.mjs');
+        const revisionAtStart = observations.metrics.changedWrites;
         const checked=await gradeCode({...fixture,assertions:fixture.publicAssertions},work);
+        if (!checked.stopped) observations.checked(checked.passed, revisionAtStart);
         return {passed:checked.passed,diagnostic:checked.diagnostic};
       }
       if (name === 'read') return await readFile(await file(args.path), 'utf8');
       if (name === 'write') {
         if(fixture.readOnly?.includes(args.path))throw Error('READ_ONLY_FILE');
         if (typeof args.text !== 'string' || Buffer.byteLength(args.text) > 64 * 1024) throw Error('FILE_TOO_LARGE');
-        await writeFile(await file(args.path), args.text); return 'saved';
+        const target = await file(args.path);
+        if (!(await readFile(target)).equals(Buffer.from(args.text))) {
+          await writeFile(target, args.text);
+          observations.wrote();
+        }
+        return 'saved';
       }
       if (!page) throw Error('BROWSER_NOT_AVAILABLE');
       if (name === 'browser_snapshot') {
@@ -60,7 +70,7 @@ export async function startBackend({ fixture, work, playwrightModule, browserExe
       if (name === 'browser_action') {
         if (fixture.disturbance && !disturbed) {
           disturbed = true; await page.setViewportSize({ width: 520, height: 360 });
-          await page.evaluate(() => window.scrollTo(0, 150)); revision++;
+          await page.evaluate(() => window.scrollTo(0, 150)); revision++; observations.stateChanged();
         }
         if (args.revision !== revision) { metrics.staleRefusals++; throw Error('STALE_SNAPSHOT: refresh browser_snapshot'); }
         const index = /^r\d+$/.test(args.ref) ? Number(args.ref.slice(1)) : -1;
@@ -71,7 +81,7 @@ export async function startBackend({ fixture, work, playwrightModule, browserExe
         else if (args.action === 'fill' && ref.tag === 'INPUT' && typeof args.value === 'string') await locator.fill(args.value, { timeout: 3000 });
         else throw Error('INVALID_ACTION');
         // Every mutation invalidates prior refs, including layout changes from a dialog.
-        revision++; refs = [];
+        revision++; refs = []; observations.stateChanged();
         return { refreshRequired: true };
       }
       throw Error('UNKNOWN_TOOL');
