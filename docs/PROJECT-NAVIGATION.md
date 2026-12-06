@@ -14,6 +14,13 @@ Git inventory uses tracked/untracked nonignored files with fsmonitor disabled, n
 
 Limits: 2,000 walk nodes, 1,000 candidate paths, 2 MiB sampled per query, 64 KiB/file, 64 symbols/file, 30 check names, 1–40 output entries, 1–8 KiB whole UTF-8 JSON, 20 calls/64 KiB per connection. Native preview has a 15-second deadline. No file text, shell command bodies, remote URLs, environment, arbitrary roots or writes are supported. The backend validates folder/CWD and registry grant; SDK wrapper revalidates before and after each read and rejects changed registrations. Scripts use the existing verified Node runtime and pinned official MCP SDK.
 
+При известном точном имени сначала используйте [`repo_inspect(symbol)`](PROJECT-TOOLS.md).
+Для незнакомой области открывайте карту по нескольким различающим словам, а не
+выгружайте весь проект. При запросе карта повышает точные имена символов и
+снижает приоритет копий из `archive`, `legacy`, `examples`, `fixtures` и каталогов
+снимков. Это эвристика, не утверждение о том, какой файл выполняется. Явно
+запрошенный архивный путь остаётся доступен; пустой обзор не меняет порядок.
+
 ## Evaluation
 
-Synthetic suite 2.1.0 adds `--navigation off|tools|compare` to the existing bounded runner. Tools mode exposes the very same map core on the miniature project directory. It does not change held-out assertions or task prompts, inject prepared context or expose the oracle. Provider, bounds and scope remain identical between modes. This compares task outcomes/tokens/time, not native transport latency, large-project performance or local Qwen quality. A tool can be useful for navigation without reliably improving task success; no automatic promotion follows from a few successful runs.
+Synthetic suite 2.1.0 adds `--navigation off|tools|compare` to the existing bounded runner. Tools mode exposes the very same map core on the miniature project directory. It does not change held-out assertions or task prompts, inject prepared context or expose the oracle. Provider, bounds and scope remain identical between modes. This compares task outcomes/tokens/time, not native transport latency, large-project performance or local Qwen quality. A tool can be useful for navigation without reliably improving task success; no automatic promotion follows from a few successful runs. Suite 2.3.0 adds a [six-stage navigation pair](EVALUATIONS.md#парное-сравнение-навигации-в-одной-длинной-сессии) with exact symbol search available in both arms.

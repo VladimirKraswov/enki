@@ -17,6 +17,23 @@ it('returns scoped symbols and check names without source bodies or credentials;
  const map=await projectMap(root);expect(map.entries.find(e=>e.path==='src/router.ts')?.symbols).toEqual([{name:'route',line:1}]);expect(map.checks).toEqual([{path:'package.json',name:'test'}]);expect(map.entries.find(e=>e.path==='AGENTS.md')?.authority).toBe(true);
  expect(JSON.stringify(map)).not.toMatch(/secret literal|SECRET|private instructions|private.example/);await writeFile(join(root,'src/router.ts'),'export function changed(){}');expect((await projectMap(root)).revision).not.toBe(map.revision);
 });
+it('ranks an exact working definition over archived copies and near names without hiding the archive', async () => {
+ const root = await folder();
+ for (const [name, text] of Object.entries({
+  'src/archive/checkout.ts': 'export function checkout() {}',
+  'src/workflows/order.ts': 'export function checkout() {}',
+  'src/checkout-helper.ts': 'export function checkoutLegacy() {}\n'.repeat(24),
+  'test/checkout.test.ts': 'checkout();',
+ })) {
+  const parts = name.split('/'), file = parts.pop()!;
+  const dir = join(root, ...parts); await mkdir(dir, { recursive: true }); await writeFile(join(dir, file), text);
+ }
+ const broad = await projectMap(root, { query: 'checkout', limit: 4 });
+ expect(broad.entries.map(e => e.path)).toEqual(['src/workflows/order.ts', 'src/checkout-helper.ts', 'test/checkout.test.ts', 'src/archive/checkout.ts']);
+ expect((await projectMap(root, { query: 'src checkout', limit: 1 })).entries[0].path).toBe('src/workflows/order.ts');
+ expect((await projectMap(root, { query: 'src/archive/checkout.ts', limit: 1 })).entries[0].path).toBe('src/archive/checkout.ts');
+});
+
 it('honours Git ignores including nested roots, filters tracked secrets and refuses symlink traversal',async()=>{
  const root=await folder(),outside=await folder();execFileSync('git',['init','--quiet',root]);await writeFile(join(root,'.gitignore'),'ignored.ts\n');await mkdir(join(root,'src'));await writeFile(join(root,'src/ignored.ts'),'export const ignored=1;');await writeFile(join(root,'src/auth.json'),'{}');await writeFile(join(root,'src/good.ts'),'export const good=1;');await writeFile(join(outside,'outside.ts'),'export const outside=1;');
  // Junctions exercise real outside-root reparse points without elevated Windows

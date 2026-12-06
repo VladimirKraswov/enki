@@ -1,6 +1,7 @@
 // Synthetic, versioned tasks. The oracle stays outside the agent's filesystem tools.
 import {projectFixtures} from './project-fixtures.mjs';
-export const suiteVersion = '2.2.0';
+import {navigationSession} from './navigation-session.mjs';
+export const suiteVersion = '2.3.0';
 const code = (id, category, prompt, initial, reference, assertions) => ({
   id, category, prompt, files: { 'solution.cjs': initial }, reference: { 'solution.cjs': reference },
   assertions,
@@ -52,6 +53,7 @@ export const fixtures = [
     contractAssertions: 'assert.equal(s.quote(2,2.34),5.15);assert.equal(s.quote(1,10),11);',
   },
   ...projectFixtures,
+  navigationSession,
   ...[
     ['browser-discount', 'Apply a 15% discount to Oak only, save, and leave Pine unchanged.', false],
     ['browser-validation', 'Try to save Oak discount 120. Verify validation refuses it, then correct to 20 and save. Leave Pine unchanged.', false],

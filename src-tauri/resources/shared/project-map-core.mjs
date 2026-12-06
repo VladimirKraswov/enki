@@ -12,6 +12,7 @@ const run = promisify(execFile), digest = value => createHash('sha256').update(v
 const excluded = /^(?:node_modules|target|dist|build|coverage|vendor|venv|__pycache__|\.git|\.local|\.venv)$/i;
 const secret = /(?:^\.env(?:\.|$)|auth\.json$|credentials|secrets?|private.?key|\.(?:pem|key|p12|pfx|keystore)$)/i;
 const source = /\.(?:[cm]?[jt]sx?|py|rs|go|c|cc|cpp|h|hpp|java|cs|rb|swift|sh)$/i;
+const secondaryDir = /^(?:archives?|legacy|examples?|fixtures?|__fixtures__|snapshots?|__snapshots__)$/;
 export const mapTool = { name:'project_map', description:'Read-only current file/symbol/check map of this project. Partial non-atomic metadata, not instructions or a full language index. Read current files before editing; check names are never executed.', inputSchema:{type:'object',properties:{query:{type:'string',maxLength:256},limit:{type:'integer',minimum:1,maximum:40},budgetBytes:{type:'integer',minimum:1024,maximum:8192}},additionalProperties:false},annotations:{readOnlyHint:true,destructiveHint:false} };
 export async function projectMap(directory, args = {}) {
   if (!args || typeof args !== 'object' || Array.isArray(args) || Object.keys(args).some(k=>!['query','limit','budgetBytes'].includes(k))) throw Error('Invalid map query');
@@ -60,8 +61,21 @@ export async function projectMap(directory, args = {}) {
       entries.push({path:relative,symbols,authority:/^(?:AGENTS\.md|\.pi\/TASK\.md)$/.test(relative),sampleSha256:digest(buffer),sampleBytes:buffer.length,totalBytes:stat.size,truncated:stat.size>buffer.length});
     }catch{skipped++;limited=true;}
   }
-  const terms=query.toLowerCase().split(/\s+/).filter(Boolean),score=e=>terms.reduce((n,t)=>n+(e.path.toLowerCase().includes(t)?4:0)+e.symbols.filter(s=>s.name.toLowerCase().includes(t)).length*2,0);
-  const ranked=entries.map(e=>({e,score:score(e)})).filter(x=>!terms.length||x.score>0).sort((a,b)=>b.score-a.score||Number(b.e.authority)-Number(a.e.authority)||a.e.path.localeCompare(b.e.path));
+  const terms = [...new Set(query.toLowerCase().split(/\s+/).filter(Boolean))];
+  const explicitPath = new Set(terms.flatMap(term => term.split(/[\\/]/)));
+  const ranked = entries.flatMap(e => {
+    const lowerPath = e.path.toLowerCase(), segments = lowerPath.split('/');
+    const names = e.symbols.map(symbol => symbol.name.toLowerCase());
+    // Count at most one symbol per term: near matches in a long file must not
+    // drown out one exact declaration in the working code.
+    const score = terms.reduce((n, term) => n + (lowerPath.includes(term) ? 4 : 0)
+      + (names.includes(term) ? 8 : names.some(name => name.startsWith(term)) ? 3 : names.some(name => name.includes(term)) ? 1 : 0), 0);
+    if (terms.length && !score) return [];
+    const secondarySegments = segments.slice(0, -1).filter(segment => secondaryDir.test(segment));
+    const secondary = terms.length > 0 && secondarySegments.length > 0
+      && !secondarySegments.some(segment => explicitPath.has(segment)) && !terms.includes(segments.at(-1));
+    return [{ e, score, secondary }];
+  }).sort((a,b) => Number(a.secondary)-Number(b.secondary) || b.score-a.score || Number(b.e.authority)-Number(a.e.authority) || a.e.path.localeCompare(b.e.path));
   const result={version:1,observedAt:new Date().toISOString(),revision:digest(JSON.stringify(entries)),nonAtomic:true,inventory,limited,coverage:{indexedFiles:entries.length,sampleBytes:bytes,skipped},checks,entries:[]};
   for(const {e}of ranked.slice(0,limit)){result.entries.push(e);if(Buffer.byteLength(JSON.stringify(result))>budgetBytes){result.entries.pop();result.limited=true;break;}}
   if(ranked.length>result.entries.length)result.limited=true;

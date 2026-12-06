@@ -24,7 +24,9 @@ export async function startBackend({ fixture, work, playwrightModule, browserExe
   const memory = memoryMode === 'off' ? null : await evaluationMemory(join(work, '..'), fixture);
   let browser, page, revision = 0, refs = [], disturbed = false;
   const observations = toolObservations();
-  const metrics = { durationMs:0, checkMs:0, checks:0, calls: 0, errors: 0, errorCodes: {}, staleRefusals: 0, validationErrors: 0, memoryCalls: 0, mapCalls:0, quality: observations.metrics };
+  const readPaths = new Set();
+  const metrics = { durationMs:0, checkMs:0, checks:0, calls: 0, errors: 0, errorCodes: {}, staleRefusals: 0, validationErrors: 0, memoryCalls: 0, mapCalls:0, quality: observations.metrics,
+    navigation: { searched: 0, searchBytes: 0, mapped: 0, mapBytes: 0, mapQueryCalls: 0, filesRead: 0, readBytes: 0 } };
   async function file(path) {
     if (!Object.hasOwn(fixture.files, path)) throw Error('FILE_NOT_ALLOWED');
     const target = join(work, path);
@@ -37,7 +39,23 @@ export async function startBackend({ fixture, work, playwrightModule, browserExe
     try {
       observations.observe(name, args);
       if (name === 'memory_search') { metrics.memoryCalls++;  if (!memory || memoryMode !== 'tools') throw Error('MEMORY_DISABLED'); return await memory.search(args); }
-      if(name==='project_map'){metrics.mapCalls++;if(navigationMode!=='tools'||fixture.category!=='project')throw Error('MAP_DISABLED');return projectMap(work,args);}
+      if (name === 'project_map') {
+        metrics.mapCalls++;
+        if (navigationMode !== 'tools' || fixture.category !== 'project') throw Error('MAP_DISABLED');
+        const report = await projectMap(work, args);
+        metrics.navigation.mapped++;
+        if (typeof args.query === 'string' && args.query.trim()) metrics.navigation.mapQueryCalls++;
+        metrics.navigation.mapBytes += Buffer.byteLength(JSON.stringify(report));
+        return report;
+      }
+      if (name === 'symbol_search') {
+        if (!fixture.exactSearch) throw Error('SYMBOL_SEARCH_DISABLED');
+        const { inspectSymbol } = await import('../../src-tauri/resources/agent/src/extensions/project-tools.ts');
+        const report = await inspectSymbol(work, args.symbol);
+        metrics.navigation.searched++;
+        metrics.navigation.searchBytes += Buffer.byteLength(JSON.stringify(report));
+        return report;
+      }
       if (name === 'list') return Object.keys(fixture.files);
       if (name === 'check') {
         if (!fixture.publicAssertions) throw Error('NO_PUBLIC_CHECK');
@@ -48,7 +66,12 @@ export async function startBackend({ fixture, work, playwrightModule, browserExe
         if (!checked.stopped) observations.checked(checked.passed, revisionAtStart);
         return {passed:checked.passed,diagnostic:checked.diagnostic};
       }
-      if (name === 'read') return await readFile(await file(args.path), 'utf8');
+      if (name === 'read') {
+        const content = await readFile(await file(args.path), 'utf8');
+        readPaths.add(args.path); metrics.navigation.filesRead = readPaths.size;
+        metrics.navigation.readBytes += Buffer.byteLength(content);
+        return content;
+      }
       if (name === 'write') {
         if(fixture.readOnly?.includes(args.path))throw Error('READ_ONLY_FILE');
         if (typeof args.text !== 'string' || Buffer.byteLength(args.text) > 64 * 1024) throw Error('FILE_TOO_LARGE');
@@ -87,7 +110,7 @@ export async function startBackend({ fixture, work, playwrightModule, browserExe
       throw Error('UNKNOWN_TOOL');
     } catch (e) {
       metrics.errors++;
-      const known = ['NO_PUBLIC_CHECK','FILE_NOT_ALLOWED','NOT_REGULAR_FILE','READ_ONLY_FILE','FILE_TOO_LARGE','MEMORY_DISABLED','MAP_DISABLED','BROWSER_NOT_AVAILABLE','STALE_SNAPSHOT','UNKNOWN_REF','INVALID_ACTION','UNKNOWN_TOOL'];
+      const known = ['NO_PUBLIC_CHECK','FILE_NOT_ALLOWED','NOT_REGULAR_FILE','READ_ONLY_FILE','FILE_TOO_LARGE','MEMORY_DISABLED','MAP_DISABLED','SYMBOL_SEARCH_DISABLED','BROWSER_NOT_AVAILABLE','STALE_SNAPSHOT','UNKNOWN_REF','INVALID_ACTION','UNKNOWN_TOOL'];
       const message = typeof e?.message === 'string' ? e.message : '';
       const code = known.find(code => message === code || message.startsWith(`${code}:`)) ?? 'TOOL_FAILED';
       metrics.errorCodes[code] = (metrics.errorCodes[code] ?? 0) + 1;

@@ -68,12 +68,13 @@ describe('reproducible evaluation fixtures', () => {
     expect({sources,files,wrappers}).toEqual({sources:45,files:180,wrappers:36});
   });
   it('every code/recovery baseline fails and every reference passes independent assertions', async () => {
-    const checks = await selfCheck(); expect(checks).toHaveLength(13);
+    const checks = await selfCheck(); expect(checks).toHaveLength(14);
     expect(checks.every(c => c.baselineFails && c.referencePasses)).toBe(true);
     expect(checks.find(c => c.id === 'verified-quote')?.adjacentContractPreserved).toBe(true);
+    expect(checks.find(c => c.id === 'project-navigation-session')?.adjacentContractPreserved).toBe(true);
   }, 15000);
-  it('has 17 distinct versioned tasks including miniature projects', () => {
-    expect(fixtures).toHaveLength(17); expect(new Set(fixtures.map(f => f.id)).size).toBe(17);
+  it('has 18 distinct versioned tasks including miniature projects', () => {
+    expect(fixtures).toHaveLength(18); expect(new Set(fixtures.map(f => f.id)).size).toBe(18);
     expect(new Set(fixtures.map(f => f.category))).toEqual(new Set(['code', 'browser', 'recovery', 'project']));
   });
   it('browser baseline is wrong, invalid save is refused, corrected save preserves Pine', () => {
