@@ -268,6 +268,14 @@ After a transport failure, completed tools are retained. Continue the agent or
 its paused queue explicitly after verifying readiness; do not replay an entire
 turn automatically, because commands may already have changed files or websites.
 
+When the configured model API is on loopback and its fetch fails at the connection
+level before an HTTP response, Runtime waits for TCP readiness for about 90 seconds
+and permits one retry in that fetch wrapper. This includes Responses as well as
+Completions. Stop cancels the wait; HTTP errors, an interrupted response stream and
+non-loopback hosts do not trigger this mechanism. TCP readiness is not proof that
+the model is ready, or that a failed fetch never reached the upstream gateway.
+The wrapper does not replay completed tools, switch models or replace Hub readiness.
+
 For an external inference tunnel, use the service VM's SSH host directly when
 reachable, avoiding an unnecessary dependency on the hypervisor's SSH server.
 On macOS a LaunchAgent can supervise `ssh -N` with:

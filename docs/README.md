@@ -15,7 +15,7 @@
 - [Модели](LOCAL-MODELS.md), [навыки и MCP](CAPABILITIES.md), [создание навыка](SHARED-SKILL-AUTHORING.md).
 - [Библиотека Hub](HUB.md), [память проекта](PROJECT-MEMORY.md), [карта проекта](PROJECT-NAVIGATION.md).
 - [Результаты задач](TASK-RESULTS.md), [диагностика времени](TASK-DIAGNOSTICS.md).
-- [Обновления](HUB-UPDATES.md), [данные и восстановление](DATA-RECOVERY.md), [системный доступ](ACCESS.md).
+- [Обновления](HUB-UPDATES.md), [данные и восстановление](DATA-RECOVERY.md), [системный доступ](ACCESS.md), [разрешения macOS](PERMISSIONS.md).
 
 ## Разработка и сопровождение
 
@@ -23,17 +23,18 @@
 - [Архитектура](ARCHITECTURE.md), [runtime](RUNTIME.md), [слой клиента](AGENT-BACKENDS.md), [API](API.md).
 - [Кэш сборки на Hub](BUILD-CACHE.md).
 - [Обмен Мастерских, сообщения агентов и логи](WORKSHOP-EXCHANGE.md).
-- [Обновление SDK](SDK-UPGRADE.md), [удалённый runtime](REMOTE-RUNTIME.md).
+- [Обновление SDK](SDK-UPGRADE.md), [удалённый runtime](REMOTE-RUNTIME.md), [прототип удалённого транспорта](REMOTE-TRANSPORT.md).
 - [Мастерская и выпуск](SELF-DEVELOPMENT.md), [Windows bootstrap](WINDOWS-BOOTSTRAP.md), [задание Windows-агенту](WINDOWS-AGENT-PROMPT.md).
 - [Внешнее управление приложением](AGENT-CONTROL.md), [длительные задачи](AGENT-FACTORY.md).
 - [Инструменты проекта](PROJECT-TOOLS.md), [надёжность инструментов](TOOL-RELIABILITY.md), [оценки задач](EVALUATIONS.md).
-- [Карта инфраструктуры](AI-ENVIRONMENT.md), [управление моделями](MODEL-SERVICES.md).
+- [Карта инфраструктуры](AI-ENVIRONMENT.md), [управление моделями](MODEL-SERVICES.md), [пилот внешнего Responses-провайдера](CODEX-KZ-PROXY.md).
 - [Имя и идентичность](BRANDING.md), [иконка](ENKI-ICON.md), [текущий план](../ROADMAP.md).
 
 ## Сервисы и встроенные ресурсы
 
 Операторские инструкции: [Hub](../services/hub/README.md),
-[ASR](../services/asr/README.md), [генерация изображений](IMAGE-GENERATION.md),
+[ASR](../services/asr/README.md), [локальный помощник](../services/helper/README.md),
+[поиск SearXNG](../services/hub/SEARXNG.md), [генерация изображений](IMAGE-GENERATION.md),
 [Strata](../services/strata/README.md), [V100](../services/v100/README.md).
 Публикация клиента сама по себе не развёртывает серверные службы.
 
