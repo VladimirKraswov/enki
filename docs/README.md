@@ -35,7 +35,8 @@
 Операторские инструкции: [Hub](../services/hub/README.md),
 [ASR](../services/asr/README.md), [локальный помощник](../services/helper/README.md),
 [поиск SearXNG](../services/hub/SEARXNG.md), [генерация изображений](IMAGE-GENERATION.md),
-[Strata](../services/strata/README.md), [V100](../services/v100/README.md).
+[Strata](../services/strata/README.md), [V100](../services/v100/README.md),
+[FreeCAD Inspector](../services/freecad/README.md).
 Публикация клиента сама по себе не развёртывает серверные службы.
 
 Встроенные `SKILL.md`, prompt мастерской и описания fixture рядом с исходниками
