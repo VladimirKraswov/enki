@@ -7,6 +7,7 @@ import fs from "node:fs";
 import { SessionUi, type WorkerUiPorts } from "../plugin-ui/runtime.ts";
 import type { CommandReceipt, MessageDTO, ModelRef, PromptCommand, PromptPart, SessionStatusDTO } from "../protocol.ts";
 import { steeringText } from "../policy/prompt.ts";
+import { dictationContext } from "../policy/dictation.ts";
 import {
   ownedSessionFile, appendRecoveryToolResult, bindSessionUi, openReadableSessionReader, contextUsage, estimateSessionContext, findModel, isThinkingLevel, openAgentSession, sessionReaderOf,
   IMAGE_TOKEN_ALLOWANCE, type SessionContextEstimate,
@@ -56,7 +57,7 @@ export interface RunOutcome {
   reason?: "answered" | "handled" | "length" | "no_answer" | "terminated" | "error" | "aborted" | "refused" | "stopped";
 }
 
-export interface PromptInput { text: string; images: SdkImage[] }
+export interface PromptInput { text: string; images: SdkImage[]; dictated?: true }
 
 const PREFLIGHT_MS = 60_000;
 /** The tiny availability probe before a summary call must never add real delay
@@ -159,7 +160,8 @@ export function promptInput(parts: readonly PromptPart[]): PromptInput {
   }
   const text = [texts.join("\n\n"), ...attached].filter(Boolean).join("\n\n");
   if (!text.trim() && !images.length) throw new Error("Пустой запрос.");
-  return { text: text || "Проанализируй приложенные изображения.", images };
+  const dictated = parts.some(p => p.type === "text" && !p.synthetic && p.text.trim() && p.metadata?.enkiDictated === true);
+  return { text: text || "Проанализируй приложенные изображения.", images, ...(dictated ? { dictated: true } : {}) };
 }
 
 /**
@@ -298,7 +300,8 @@ export class SessionWorker {
   private sdkStarted = false;
   private settled: (() => void) | undefined;
   private transcriptFailure: { command: string; error: string } | null = null;
-  private readonly correlations: Array<{ command: string; text: string; entry?: string }> = [];
+  private readonly correlations: Array<{ command: string; text: string; dictated?: true; entry?: string }> = [];
+  private dictatedMessage?: { text: string; timestamp: number };
   private readonly steeringCommands = new Set<string>();
   private invalidating = false;
   private closed = false;
@@ -324,7 +327,7 @@ export class SessionWorker {
       ...(record.sessionFile && fs.existsSync(record.sessionFile) ? { sessionFile: record.sessionFile } : { newSessionId: record.id }),
       modelRuntime: deps.modelRuntime,
       settings: deps.settings(),
-      resources,
+      resources: { ...resources, extensions: [...resources.extensions, dictationContext(() => instance?.dictatedMessage)] },
       inference: { supported: model => deps.promptProgress?.(model) === true, update: inference => {
         if (!instance || instance.closed || instance.invalidating || !instance.busy()) return;
         instance.status = { type: 'busy', inference: { ...inference, ...(instance.session.isCompacting ? { task: 'compaction' as const } : {}) } };
@@ -516,6 +519,12 @@ export class SessionWorker {
           this.deps.journal.append(this.directory, this.id, { type: 'session.status', properties: { sessionID: this.id, status: this.status } }, true);
         }
       }
+      if (event.type === "message_start" && event.message.role === "user") {
+        const user = event.message;
+        const text = typeof user.content === "string" ? user.content : user.content.flatMap(block => block.type === "text" ? [block.text] : []).join("\n");
+        const match = this.correlations.find(item => item.text === text && (!item.entry || item.command === this.activeCommand));
+        this.dictatedMessage = match?.dictated ? { text, timestamp: user.timestamp } : undefined;
+      }
       if (this.runFacts) observeRun(this.runFacts, event);
       if (event.type === "agent_start") { this.sdkStarted = true; this.surface?.setRunning(true); }
       if (event.type === "agent_settled") {
@@ -627,7 +636,7 @@ export class SessionWorker {
       this.activeCommand = command.id;
       this.stopRequested = null;
       this.transcriptFailure = null;
-      this.correlations.push({ command: command.id, text: input.text });
+      this.correlations.push({ command: command.id, text: input.text, dictated: input.dictated });
       this.sdkStarted = false;
       this.runFacts = { produced: false, compaction: null, retryError: null };
       const settled = new Promise<void>(resolve => { this.settled = resolve; });
@@ -693,6 +702,7 @@ export class SessionWorker {
   }
 
   private finishRun(commandId: string, accepted: boolean, failure: string | null): void {
+    this.dictatedMessage = undefined;
     // The SDK may have answered while its persisted identity could not be
     // confirmed. Settle and release the turn, but never call it completed or
     // replay it. Steering without a confirmed entry retains its uncertain state.
@@ -759,7 +769,7 @@ export class SessionWorker {
       this.deps.ledger.update(command.id, "dispatching");
       try {
         const text = steeringText(this.id, input.text);
-        this.correlations.push({ command: command.id, text });
+        this.correlations.push({ command: command.id, text, dictated: input.dictated });
         await this.session.steer(text, input.images.length ? input.images : undefined);
         this.steeringCommands.add(command.id);
       } catch (error) {

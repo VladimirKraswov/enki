@@ -340,7 +340,7 @@ export function buildRoutes(runtime: Runtime, relay: ClientRelayBroker | null): 
     const text = typeof body.text === "string" ? body.text.slice(0, 200_000) : "";
     const parts = partsParam(body.parts);
     if (!text.trim() && !parts.length) throw new HttpError(400, "Пустой запрос.");
-    return runtime.queue.enqueue(current.id, current.directory, { id: body.id, text, parts, model: body.model });
+    return runtime.queue.enqueue(current.id, current.directory, { id: body.id, text, parts, model: body.model, dictated: body.dictated === true });
   });
   // Item routes act only on an item of the scoped chat (ids are global).
   const ownedItem = (request: Request): string => {
@@ -360,6 +360,7 @@ export function buildRoutes(runtime: Runtime, relay: ClientRelayBroker | null): 
       ...(body.parts !== undefined ? { parts: partsParam(body.parts) } : {}),
       ...(body.addParts !== undefined ? { addParts: partsParam(body.addParts) } : {}),
       ...(Array.isArray(removeAttachments) ? { removeAttachments } : {}),
+      ...(typeof body.dictated === "boolean" ? { dictated: body.dictated } : {}),
       ...(isModelRef(body.model) ? { model: body.model } : {}),
     });
   });

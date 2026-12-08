@@ -29,6 +29,7 @@ export interface PromptQueueHost {
   getModelChoice(): ModelChoice | null;
   getDraft(): string;
   setDraft(text: string): void;
+  draftWasDictated?(text: string): boolean;
   backend(): RuntimeBackend | null;
   /**
    * Prepare draft files for this model exactly as a direct send would. `parts`
@@ -50,7 +51,7 @@ function queued(item: QueueItemDTO): QueuedPrompt {
     id: item.id, text: item.text, directory: item.directory, sessionID: item.sessionID,
     model: { ...item.model }, state: item.state, ...(item.error ? { error: item.error } : {}), queuedAt: item.queuedAt,
     ...(item.attachments?.length ? { attachments: { scope: "runtime", files: item.attachments } } : {}),
-    ...(item.held ? { held: true } : {}),
+    ...(item.held ? { held: true } : {}), ...(item.dictated ? { dictated: true } : {}),
   };
 }
 
@@ -135,7 +136,7 @@ export class PromptQueueController {
   }
 
   /** Idempotent add: a lost acknowledgement is retried once with the same item id. */
-  private async add(backend: RuntimeBackend, sid: string, directory: string, item: { id: string; text: string; parts: PromptPart[]; model: ModelRef }) {
+  private async add(backend: RuntimeBackend, sid: string, directory: string, item: { id: string; text: string; parts: PromptPart[]; model: ModelRef; dictated?: boolean }) {
     try { return await backend.client.enqueue(sid, directory, item); }
     catch (error) {
       if (!(error instanceof ConnectionError)) throw error;
@@ -155,6 +156,7 @@ export class PromptQueueController {
     }
     const workspace = this.state.prefs.workspaceKey ?? this.state.prefs.endpoint;
     const scope = attachmentScope(workspace, directory, sid), generation = this.host.generation();
+    const dictated = this.host.draftWasDictated?.(text) === true;
     const operation = this.host.beginSending();
     const current = () => !operation.signal.aborted && generation === this.host.generation() && this.currentScope(context) && sid === this.state.activeSessionId;
     try {
@@ -166,6 +168,7 @@ export class PromptQueueController {
       const ref: ModelRef = { providerID: model.providerID, modelID: model.modelID, variant: model.variant ?? null };
       const queue = await this.add(backend, sid, directory, {
         id, text: text.trim() || "Проанализируй приложенные файлы.", parts: prepared.parts, model: ref,
+        ...(dictated ? { dictated: true } : {}),
       });
       // The old runtime still owns a successful add, but its acknowledgement
       // must not change a newly selected runtime's cache, drafts or image scope.
@@ -328,7 +331,7 @@ export class PromptQueueController {
       }
       // The runtime keeps the original entry and its position until Apply succeeds.
       this.edits.set(item.sessionID, { id, scope, directory: item.directory, removed: new Set() });
-      this.host.setDraft(item.text);
+      this.host.setDraft(live.text);
       kept = true;
       return true;
     } catch (error) {
@@ -363,6 +366,9 @@ export class PromptQueueController {
     const kept = this.editKeptFiles();
     if (!text.trim() && !files.length && !kept.length) return false;
     const model = item.model, generation = this.host.generation();
+    // Re-opened rows have only a flag, not character offsets. Preserve their
+    // provenance only if the original text is intact, or new speech was added.
+    const dictated = this.host.draftWasDictated?.(text) === true || item.dictated === true && text.includes(item.text);
     const operation = this.host.beginSending();
     const current = () => !operation.signal.aborted && generation === this.host.generation() && this.currentScope(context) && context.sid === this.state.activeSessionId && this.getQueueEdit() === edit;
     try {
@@ -371,6 +377,7 @@ export class PromptQueueController {
       if (!current()) return false;
       const next = await context.backend.client.editQueued(context.sid, context.directory, item.id, {
         text: text.trim() || "Проанализируй приложенные файлы.",
+        ...(dictated || item.dictated ? { dictated } : {}),
         ...(prepared.parts.length ? { addParts: prepared.parts } : {}),
         ...(edit.removed.size ? { removeAttachments: [...edit.removed] } : {}),
       });

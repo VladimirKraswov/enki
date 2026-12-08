@@ -5,6 +5,7 @@ import type { Session, PermissionRule } from "../api/types";
 import type { QueuedPrompt } from "./queue";
 import type { AccessMode } from "./access";
 import { defaultAsr, type AsrSettings } from "../voice/asr";
+import type { DraftOrigins } from "../voice/draftOrigin";
 import { DEFAULT_HELPER_ENDPOINT } from "../attachments/helper";
 // Persisted shell preferences. The shell owns theme/layout/directories/drafts;
 // the Enki Runtime owns sessions, queues, schedules, models and credentials.
@@ -84,6 +85,7 @@ export interface Prefs {
   dismissedOperations?: string[];
   /** Audio is removed only after its text and receipt are durably saved together. */
   dictationReceipts?: string[];
+  dictationOrigins?: DraftOrigins;
   modelServices?: import("../models/services").ModelService[];
   /** Owner-configured monthly token limit per provider; absent = unknown, no invented percent. */
   monthlyLimits?: Record<string, number>;

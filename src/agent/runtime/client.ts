@@ -322,10 +322,10 @@ export class RuntimeClient {
 
   // ------------------------------------------------------------------ queue
   queue(id: string, directory: string) { return this.request<QueueStateDTO>("GET", `/sessions/${encodeURIComponent(id)}/queue`, { query: { directory } }); }
-  enqueue(id: string, directory: string, item: { id: string; text: string; parts: PromptPart[]; model: ModelRef }) {
+  enqueue(id: string, directory: string, item: { id: string; text: string; parts: PromptPart[]; model: ModelRef; dictated?: boolean }) {
     return this.request<QueueStateDTO>("POST", `/sessions/${encodeURIComponent(id)}/queue`, { query: { directory }, body: item, timeoutMs: 120000 });
   }
-  editQueued(id: string, directory: string, item: string, patch: { text?: string; parts?: PromptPart[]; addParts?: PromptPart[]; removeAttachments?: string[]; model?: ModelRef }) {
+  editQueued(id: string, directory: string, item: string, patch: { text?: string; parts?: PromptPart[]; addParts?: PromptPart[]; removeAttachments?: string[]; model?: ModelRef; dictated?: boolean }) {
     return this.request<QueueStateDTO>("PATCH", `/sessions/${encodeURIComponent(id)}/queue/${encodeURIComponent(item)}`, { query: { directory }, body: patch, timeoutMs: 120000 });
   }
   removeQueued(id: string, directory: string, item: string) {

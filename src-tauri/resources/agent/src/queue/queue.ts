@@ -32,6 +32,9 @@ function isStoredParts(value: unknown): value is StoredPart[] {
     || (p.kind === "file" && typeof p.id === "string" && typeof p.name === "string" && typeof p.mime === "string" && typeof p.size === "number")));
 }
 
+const dictationMarker = (p: StoredPart) => p.kind === "text" && p.synthetic === true && p.text === "" && p.metadata?.enkiDictated === true;
+const dictatedPart: StoredPart = { kind: "text", text: "", synthetic: true, metadata: { enkiDictated: true } };
+
 type ItemState = QueueItemDTO["state"];
 const STATES: readonly ItemState[] = ["ready", "sending", "uncertain"];
 
@@ -65,6 +68,7 @@ function dto(item: ItemRecord): QueueItemDTO {
   const attachments: QueueAttachmentRef[] = item.parts.flatMap((p) => p.kind === "file" ? [{ id: p.id, name: p.name, mime: p.mime, size: p.size }] : []);
   return {
     id: item.id, sessionID: item.sessionID, directory: item.directory, text: item.text, model: item.model, state: item.state,
+    ...(item.parts.some(dictationMarker) ? { dictated: true } : {}),
     ...(item.error ? { error: item.error } : {}), queuedAt: item.queuedAt, ...(attachments.length ? { attachments } : {}), commandId: item.commandId,
   };
 }
@@ -82,6 +86,7 @@ export interface EnqueueInput {
   text: string;
   /** Prepared prompt parts beyond the text (files as data: URLs, synthetic markers). */
   parts: PromptPart[];
+  dictated?: boolean;
   model: ModelRef;
 }
 
@@ -228,8 +233,8 @@ export class PromptQueue {
 
   private promptParts(item: ItemRecord): PromptPart[] {
     return [
-      { type: "text", text: item.text },
-      ...item.parts.map((part): PromptPart => part.kind === "text"
+      { type: "text", text: item.text, ...(item.parts.some(dictationMarker) ? { metadata: { enkiDictated: true } } : {}) },
+      ...item.parts.filter(part => !dictationMarker(part)).map((part): PromptPart => part.kind === "text"
         ? { type: "text", text: part.text, ...(part.synthetic ? { synthetic: true } : {}), ...(part.metadata ? { metadata: part.metadata } : {}) }
         : { type: "file", mime: part.mime, filename: part.name, url: this.attachments.dataUrl(part.id) }),
     ];
@@ -247,6 +252,7 @@ export class PromptQueue {
     this.db.transaction(() => {
       const last = integer(this.db.get("SELECT MAX(position) AS position FROM queue WHERE session_id=?", sessionID), "position");
       const parts = this.storeParts(`queue:${input.id}`, input.parts);
+      if (input.dictated && input.text.trim()) parts.push(dictatedPart);
       this.db.run("INSERT INTO queue(id,session_id,directory,position,text,attachments,model,state,queued_at) VALUES(?,?,?,?,?,?,?,?,?)",
         input.id, sessionID, directory, last + 1, text, JSON.stringify(parts), JSON.stringify(input.model), "ready", Date.now());
       this.setArmed(sessionID, true, null);
@@ -286,20 +292,26 @@ export class PromptQueue {
    * `removeAttachments` drops stored files by id. Stored attachment bytes never
    * travel back to the client to be re-uploaded.
    */
-  edit(id: string, patch: { text?: string; parts?: PromptPart[]; addParts?: PromptPart[]; removeAttachments?: string[]; model?: ModelRef }): QueueStateDTO {
+  edit(id: string, patch: { text?: string; parts?: PromptPart[]; addParts?: PromptPart[]; removeAttachments?: string[]; model?: ModelRef; dictated?: boolean }): QueueStateDTO {
     const item = this.item(id);
     if (!item) throw new Error("Запрос не найден в очереди.");
     if (item.state !== "ready") throw new Error("Этот запрос уже отправляется.");
     this.db.transaction(() => {
-      if (patch.parts) {
-        this.attachments.release(`queue:${id}`);
-        this.db.run("UPDATE queue SET attachments=? WHERE id=?", JSON.stringify(this.storeParts(`queue:${id}`, patch.parts)), id);
-      } else if (patch.addParts?.length || patch.removeAttachments?.length) {
-        const removed = new Set(patch.removeAttachments ?? []);
-        const kept = item.parts.filter((part) => part.kind !== "file" || !removed.has(part.id));
-        for (const part of item.parts) if (part.kind === "file" && removed.has(part.id)) this.attachments.releaseOne(part.id, `queue:${id}`);
-        const added = this.storeParts(`queue:${id}`, patch.addParts ?? []);
-        this.db.run("UPDATE queue SET attachments=? WHERE id=?", JSON.stringify([...kept, ...added]), id);
+      if (patch.parts || patch.addParts?.length || patch.removeAttachments?.length || patch.dictated !== undefined || patch.text !== undefined && item.parts.some(dictationMarker)) {
+        let parts: StoredPart[];
+        if (patch.parts) {
+          this.attachments.release(`queue:${id}`);
+          parts = this.storeParts(`queue:${id}`, patch.parts);
+        } else {
+          const removed = new Set(patch.removeAttachments ?? []);
+          parts = item.parts.filter((part) => part.kind !== "file" || !removed.has(part.id));
+          for (const part of item.parts) if (part.kind === "file" && removed.has(part.id)) this.attachments.releaseOne(part.id, `queue:${id}`);
+          parts.push(...this.storeParts(`queue:${id}`, patch.addParts ?? []));
+        }
+        const dictated = patch.dictated ?? (patch.text === undefined || patch.text.trim() === item.text ? item.parts.some(dictationMarker) : false);
+        parts = parts.filter(part => !dictationMarker(part));
+        if (dictated && (patch.text ?? item.text).trim()) parts.push(dictatedPart);
+        this.db.run("UPDATE queue SET attachments=? WHERE id=?", JSON.stringify(parts), id);
       }
       if (patch.text !== undefined) this.db.run("UPDATE queue SET text=? WHERE id=?", patch.text.trim() || "Проанализируй приложенные файлы.", id);
       if (patch.model) this.db.run("UPDATE queue SET model=? WHERE id=?", JSON.stringify(patch.model), id);

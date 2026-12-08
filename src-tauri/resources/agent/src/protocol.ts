@@ -368,6 +368,7 @@ export interface QueueItemDTO {
   sessionID: string;
   directory: string;
   text: string;
+  dictated?: boolean;
   model: ModelRef;
   agent?: string;
   state: "ready" | "sending" | "uncertain";

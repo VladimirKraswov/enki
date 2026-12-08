@@ -46,6 +46,35 @@ const choose = (sessionId: string | null, variant = "medium") => {
 };
 const stream = (directory = "/test/A") => fx.directoryStreams.filter(s => s.directory === directory && !s.subscription.signal.aborted).at(-1)!.subscription;
 
+it("sends a mixed draft unchanged with a speech flag, then clears provenance for the next typed draft", async () => {
+  choose("speech-a");
+  const workspace = store.state.prefs.workspaceKey ?? store.state.prefs.endpoint;
+  store.setDraft("Проверь /srv/my_app --force:");
+  store.appendDictation(workspace, "speech-a", "порт восемьдесят", "speech-origin-receipt");
+  const mixed = "Проверь /srv/my_app --force: порт восемьдесят. Ответь кратко.";
+  store.setDraft(mixed);
+  expect(await store.sendPrompt(mixed)).toBe(true);
+  expect(commands()[0].payload.parts).toEqual([{ type: "text", text: mixed, metadata: { enkiDictated: true } }]);
+  expect(store.state.prefs.dictationOrigins["speech-a"]).toBeUndefined();
+  store.setDraft(mixed);
+  expect(store.draftWasDictated(mixed)).toBe(false);
+});
+
+it("isolates a dictated fragment by draft and removes its flag when only typed text remains", () => {
+  choose("speech-a");
+  const workspace = store.state.prefs.workspaceKey ?? store.state.prefs.endpoint;
+  store.setDraft("Проверь /srv");
+  store.appendDictation(workspace, "speech-a", "добавочная устная фраза", "speech-delete");
+  const mixed = store.getDraft();
+  expect(store.draftWasDictated(mixed)).toBe(true);
+  choose("speech-b");
+  store.setDraft(mixed);
+  expect(store.draftWasDictated(mixed)).toBe(false);
+  choose("speech-a");
+  store.setDraft("Проверь /srv");
+  expect(store.draftWasDictated("Проверь /srv")).toBe(false);
+});
+
 it("R1: session.created must not invalidate the current project stream", async () => {
   const before = stream();
   fx.emit({ type: "session.created", properties: { info: session("ses_new") } } as never, "/test/A");

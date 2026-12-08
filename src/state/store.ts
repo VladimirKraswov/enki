@@ -37,6 +37,7 @@ import { reportTransportFailure } from "../hub/transportDiagnostics";
 import { accessRules, accessMode, type AccessMode } from "./access";
 import { newMessageId, type QueuedPrompt } from "./queue";
 import type { AsrSettings } from "../voice/asr";
+import { appendDictationRange, setDraftOrigin, trackDraftEdits } from "../voice/draftOrigin";
 import type { TypingPrefs } from "./prefs";
 import { attachmentDrafts, attachmentScope, type DraftAttachment } from "../attachments/drafts";
 import { prepareAttachments } from "../attachments/prepare";
@@ -259,12 +260,19 @@ class Store {
       this.mutate((x) => ({
         prefs: {
           ...x.prefs,
-          drafts: (() => {
+          ...(() => {
             const drafts = { ...x.prefs.drafts }, from = draftKey(session.id, session.directory), to = draftKey(created.id, created.directory);
             const text = drafts[from] ?? "", existing = drafts[to] ?? "";
-            if (text) drafts[to] = existing && existing !== text ? `${existing}\n\n${text}` : text;
+            const origins = x.prefs.dictationOrigins;
+            let dictationOrigins = origins;
+            if (text) {
+              const offset = existing && existing !== text ? existing.length + 2 : 0;
+              drafts[to] = offset ? `${existing}\n\n${text}` : text;
+              if (origins?.[from]) dictationOrigins = setDraftOrigin(setDraftOrigin(origins, from, []), to,
+                [...(origins[to] ?? []), ...origins[from].map(([a, b]) => [a + offset, b + offset] as const)]);
+            }
             delete drafts[from];
-            return drafts;
+            return { drafts, dictationOrigins };
           })(),
           modelChoice: {
             ...x.prefs.modelChoice,
@@ -715,6 +723,7 @@ class Store {
     getModelChoice: () => this.getModelChoice(),
     getDraft: () => this.getDraft(),
     setDraft: text => this.setDraft(text),
+    draftWasDictated: text => this.draftWasDictated(text),
     // The runtime owns dispatch: no local loop, no timers, no replay here.
     backend: () => this.runtime,
     prepareParts: async (files, model, signal) => {
@@ -787,6 +796,11 @@ class Store {
     patch: Partial<AppState> | ((s: AppState) => Partial<AppState>),
   ): void {
     const p = typeof patch === "function" ? patch(this.state) : patch;
+    const previous = this.state.prefs, next = p.prefs;
+    if (next && previous.dictationOrigins && next.dictationOrigins === previous.dictationOrigins
+        && (next.workspaceKey ?? next.endpoint) === (previous.workspaceKey ?? previous.endpoint) && next.drafts !== previous.drafts) {
+      p.prefs = { ...next, dictationOrigins: trackDraftEdits(previous.dictationOrigins, previous.drafts, next.drafts) };
+    }
     this.state = { ...this.state, ...p, rev: this.state.rev + 1 };
     // Local model services proxy only for the runtime on this computer.
     if (p.providers) modelServices.setSources(RUNTIME_AGENT_ID, (!this.currentHost() ? p.providers : []).flatMap(provider =>
@@ -2114,6 +2128,8 @@ class Store {
               ...s.prefs.drafts,
               [draftKey(null, workspace.directory)]: draft,
             },
+            dictationOrigins: setDraftOrigin(s.prefs.dictationOrigins, draftKey(null, workspace.directory),
+              s.prefs.dictationOrigins?.[draftKey(null, null)] ?? []),
           },
         }));
         const nextGen = this.directoryGeneration + 1;
@@ -2742,6 +2758,12 @@ class Store {
     );
   }
 
+  draftWasDictated(text: string): boolean {
+    const key = draftKey(this.state.activeSessionId, this.state.directory);
+    const prefs = this.state.prefs;
+    return text === (prefs.drafts[key] ?? "") && (prefs.dictationOrigins?.[key]?.length ?? 0) > 0;
+  }
+
   setDraft(text: string): void {
     const key = draftKey(this.state.activeSessionId, this.state.directory);
     this.mutate((s) => ({
@@ -2894,6 +2916,7 @@ class Store {
       this.patchUi({ sendError: "Этот чат доступен только для чтения. Нажмите «Продолжить чат», чтобы работать с его контекстом. Черновик сохранён." });
       return false;
     }
+    const dictated = this.draftWasDictated(text);
     const initialScope = attachmentScope(this.state.prefs.workspaceKey ?? this.state.prefs.endpoint, this.state.directory, this.state.activeSessionId);
     if (!this.state.directory && !(await this.ensureChatWorkspace()))
       return false;
@@ -2978,13 +3001,19 @@ class Store {
         this.rememberActivitySession(created);
         this.mutate((s) => {
           const drafts = { ...s.prefs.drafts };
-          if (drafts[slotKey] !== undefined) { drafts[created.id] = drafts[slotKey]; delete drafts[slotKey]; }
+          let dictationOrigins = s.prefs.dictationOrigins;
+          if (drafts[slotKey] !== undefined) {
+            drafts[created.id] = drafts[slotKey]; delete drafts[slotKey];
+            if (dictationOrigins?.[slotKey]) dictationOrigins = setDraftOrigin(
+              setDraftOrigin(dictationOrigins, created.id, dictationOrigins[slotKey]), slotKey, []);
+          }
           return {
             sessions: [created, ...s.sessions.filter((x) => x.id !== created.id)],
             activeSessionId: created.id,
             prefs: {
               ...s.prefs,
               drafts,
+              dictationOrigins,
               lastSessionByDir: {
                 ...s.prefs.lastSessionByDir,
                 [directory]: created.id,
@@ -3027,7 +3056,7 @@ class Store {
         // Only the user's own parts: the runtime appends the app policy blocks
         // (language, tool workflow, schedules, workshop) to every turn's system
         // prompt, so repeating them in a fresh user message duplicated them.
-        parts: [{ type: "text", text: trimmed }, ...imagePromptParts(parts,!!modelInfo?.capabilities?.input?.image,referenceImages)],
+        parts: [{ type: "text", text: trimmed, ...(dictated ? { metadata: { enkiDictated: true } } : {}) }, ...imagePromptParts(parts,!!modelInfo?.capabilities?.input?.image,referenceImages)],
       });
       });
       if (attachments.length) {
@@ -3401,6 +3430,8 @@ class Store {
         return {
           prefs: {
             ...prefs,
+            dictationOrigins: setDraftOrigin(prefs.dictationOrigins, key,
+              appendDictationRange(prefs.dictationOrigins?.[key], s.prefs.drafts[key] ?? "", text)),
             drafts: {
               ...s.prefs.drafts,
               [key]: [s.prefs.drafts[key], text].filter(Boolean).join(" "),
@@ -3415,6 +3446,8 @@ class Store {
             ...s.prefs.endpointState,
             [workspace]: {
               ...old,
+              dictationOrigins: setDraftOrigin(old?.dictationOrigins, key,
+                appendDictationRange(old?.dictationOrigins?.[key], old?.drafts?.[key] ?? "", text)),
               drafts: {
                 ...old?.drafts,
                 [key]: [old?.drafts?.[key], text].filter(Boolean).join(" "),

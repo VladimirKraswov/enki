@@ -1,6 +1,7 @@
 export interface QueuedPrompt {
   id: string;
   text: string;
+  dictated?: boolean;
   directory: string;
   sessionID: string;
   model: { providerID: string; modelID: string; variant?: string | null };
