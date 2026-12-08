@@ -297,14 +297,20 @@ export const AssistantTurnView = memo(function AssistantTurnView({sessionId, mes
   useEffect(() => { if (progressState && progressKey) progressState[progressKey] = expanded; }, [progressState, progressKey, expanded]);
   const progress = hasFinal ? messages.slice(0, -1) : messages;
   const allParts = snapshot.parts;
-  // The SDK records each transport retry as an assistant step. Keep the
-  // original history, but show one failure with the actual attempt count when
-  // every step failed identically without producing text or tool activity.
-  const repeatedConnectionFailures = messages.length > 1 && messages.every(m =>
-    !!m.time.completed && m.providerID === last.providerID && m.modelID === last.modelID
-    && isModelConnectionError(m.error) && describeMessageError(m.error) === describeMessageError(last.error)
-    && visibleParts(allParts.filter(p => p.messageID === m.id)).length === 0
-    && !allParts.some(p => p.messageID === m.id && p.type === 'file'));
+  // Retries may report different transport errors after completed tools or a
+  // partial answer. Group only the terminal streak for this provider/model;
+  // never drop its message parts or merge failures across a successful step.
+  let firstFailed = messages.length;
+  while (firstFailed > 0) {
+    const candidate = messages[firstFailed - 1];
+    if (!candidate.time.completed || candidate.providerID !== last.providerID || candidate.modelID !== last.modelID
+      || !isModelConnectionError(candidate.error)) break;
+    firstFailed--;
+  }
+  const repeatedConnectionFailures = messages.length - firstFailed > 1 ? messages.slice(firstFailed) : [];
+  const groupedIds = new Set(repeatedConnectionFailures.map(m => m.id));
+  const steps = messages.filter(m => !groupedIds.has(m.id) || allParts.some(p => p.messageID === m.id &&
+    (p.type === 'file' || visibleParts([p]).length > 0)));
   // A later successful step proves recovery; merely receiving another retry
   // does not. Keep every original diagnostic in a disclosure, not as a row of
   // current red alerts interleaved with successful tools.
@@ -324,18 +330,22 @@ export const AssistantTurnView = memo(function AssistantTurnView({sessionId, mes
   const terminal = !!last.time.completed && last.finish !== 'tool-calls' && last.finish !== 'tool_calls';
   const connected = snapshot.connected;
   const confirmedActive = active && connected && !snapshot.waitingForUser;
+  const runningTool = confirmedActive && !terminal && snapshot.status === 'busy' && parts.find(p =>
+    p.type === 'tool' && p.state?.status === 'running' && p.state.time?.start);
+  const toolLabel = runningTool && (runningTool.tool === 'bash' || runningTool.tool === 'powershell'
+    ? 'Выполняю команду' : 'Выполняю инструмент');
   const label = last.summary ? 'Сжатие контекста' : active && connected && snapshot.waitingForUser ? 'Ожидает вашего ответа'
-    : confirmedActive ? 'Работаю' : active ? 'Ожидаю подтверждения состояния' : 'Ход работы';
+    : confirmedActive ? toolLabel || 'Работаю' : active ? 'Ожидаю подтверждения состояния' : 'Ход работы';
   const toggle = () => {
     // Explicit disclosure is reader navigation, not new streaming content to follow to the tail.
     document.getElementById(regionId)?.dispatchEvent(new Event('conversation-disclosure', {bubbles:true}));
     setExpanded(v => !v);
   };
   return <section className="assistant-turn" aria-label="Ответ ассистента">
-    {progress.length > 0 && <button className="turn-progress-toggle" data-scroll-anchor={`disclosure:${progressKey ?? messages[0].id}`} aria-expanded={expanded} aria-controls={progress.map(m => `${regionId}-${m.id}`).join(' ')} onClick={toggle}>
+    {progress.length > 0 && <button className="turn-progress-toggle" data-scroll-anchor={`disclosure:${progressKey ?? messages[0].id}`} aria-expanded={expanded} aria-controls={regionId} onClick={toggle}>
       <span className={`turn-chevron${expanded ? ' expanded' : ''}`} aria-hidden>›</span>
       {confirmedActive && <span className="tool-spinner" aria-hidden />}
-      <span>{label}</span>{actions > 0 && <span className="turn-count turn-activity-summary">{activitySummary.join(' · ') || `${actions} действий`}</span>}
+      <span>{label}</span>{actions > 0 && !runningTool && <span className="turn-count turn-activity-summary">{activitySummary.join(' · ') || `${actions} действий`}</span>}
       {partial && <span className="turn-count">продолжение</span>}
       {errors > 0 && <span className="turn-tool-errors">Ошибок инструментов: {errors}</span>}
     </button>}
@@ -344,14 +354,13 @@ export const AssistantTurnView = memo(function AssistantTurnView({sessionId, mes
         <summary>Связь с моделью восстановлена после временных сбоев: {recoveredFailures.length}. Работа продолжилась.</summary>
         {recoveredFailures.map(m => <p key={m.id}>{describeMessageError(m.error)}</p>)}
       </details>}
-      {repeatedConnectionFailures && <p className="msg-meta">Не удалось подключиться к модели. Попыток: {messages.length}.</p>}
-      {(repeatedConnectionFailures ? [last] : messages).map((m, messageIndex) => {
+      {steps.map(m => {
         const isFinal = hasFinal && m.id === last.id;
         // An aborted/failed step is historical once a later assistant step
         // exists: the run continued, so its old banner must not read as current.
-        const historicalError = recoveredIds.has(m.id) || isAbortedError(m.error) && messageIndex < messages.length - 1;
+        const historicalError = groupedIds.has(m.id) || recoveredIds.has(m.id) || isAbortedError(m.error) && m.id !== last.id;
         // Message failures and output limits must remain visible even if the user folded progress.
-        const problem = (!!m.error && !historicalError) || (!!m.finish && !['stop','end_turn','stop_sequence','tool-calls','tool_calls'].includes(m.finish));
+        const problem = m.error ? !historicalError : !!m.finish && !['stop','end_turn','stop_sequence','tool-calls','tool_calls'].includes(m.finish);
         // A step where the assistant actually wrote an answer is content, not work
         // trace: folding it away hides substantive replies merely because the model
         // called one more tool afterwards.
@@ -363,6 +372,13 @@ export const AssistantTurnView = memo(function AssistantTurnView({sessionId, mes
           {(visible || visited.current.has(m.id)) && <AssistantMessageView sessionId={sessionId} message={m} active={active && !terminal} historicalError={historicalError} />}
         </div>;
       })}
+      {repeatedConnectionFailures.length > 0 && <div className="msg-error" role="alert">
+        <div>{describeMessageError(last.error)} Попыток: {repeatedConnectionFailures.length}.</div>
+        <details className="model-attempt-details"><summary>Ошибки по попыткам</summary>
+          <ol>{repeatedConnectionFailures.map(m => <li key={m.id}>{describeMessageError(m.error)}</li>)}</ol>
+        </details>
+        {last.providerID && last.modelID && <ModelConnectionCheck providerID={last.providerID} modelID={last.modelID} agent={store.isPiSession(sessionId) ? 'pi' : 'opencode'} />}
+      </div>}
     </div>
     {awaitingJob && <div className="turn-image-jobs"><ImageCardPlaceholder label="Отправляю задание…" /></div>}
     {imageJobs.length>0 && <Suspense fallback={generated.length ? null : <ImageCardPlaceholder label="Загрузка статуса…" />}><ImageJobs jobs={imageJobs} imageUrls={imageUrls}/></Suspense>}

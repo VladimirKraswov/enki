@@ -34,6 +34,14 @@ it("deduplicates only the last visible assistant error and accepts legacy raw ba
   expect(sessionBannerError(raw, [])).toBe(raw);
   expect(sessionBannerError(null, [failed])).toBeNull();
 });
+it('distinguishes a model timeout, interrupted stream and unrelated HTTP error',()=>{
+ const provider=(message:string,statusCode?:number)=>({name:'ProviderError',data:{message,statusCode}});
+ expect(describeMessageError(provider('Request timed out.'))).toBe('API модели не ответило вовремя.');
+ expect(describeMessageError(provider('terminated'))).toBe('Поток ответа модели оборвался.');
+ expect(describeMessageError(provider('504 {"error":{"code":"upstream_timeout"}}',504))).toBe('API модели не ответило вовремя.');
+ expect(isModelConnectionError(provider('Request timed out.',403))).toBe(false);
+ expect(isModelConnectionError(provider('504 Gateway Timeout',504))).toBe(false);
+});
 it('recognizes the pinned SDK ProviderError connection failure without masking other failures',()=>{
  const error={name:'ProviderError',message:'Connection error.'};
  expect(isModelConnectionError(error)).toBe(true);

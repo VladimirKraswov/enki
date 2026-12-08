@@ -88,6 +88,16 @@ it('does not show a final copy or phantom whitespace for an in-progress tool-onl
  expect(document.querySelectorAll('.msg-assistant > [data-scroll-anchor]')).toHaveLength(1);
  expect(document.querySelector('.message-footer')).toBeNull();expect(document.querySelector('.turn-answer')).toBeNull();
 });
+it('names a running shell tool even when the work trace is collapsed',()=>{
+ parts('a',[{type:'tool',tool:'bash',state:{status:'running',time:{start:1000}}}]);
+ mount([message('a')],true);
+ act(()=>toggle().click());
+ expect(toggle().getAttribute('aria-expanded')).toBe('false');
+ expect(toggle().textContent).toContain('Выполняю команду');
+ parts('a',[{type:'tool',tool:'bash',state:{status:'completed',time:{start:1000,end:2000}}}]);
+ mount([{...message('a')}],true);
+ expect(toggle().textContent).not.toContain('Выполняю команду');
+});
 it('restores the user disclosure state when returning to a conversation',()=>{
  const progressState:Record<string,boolean>={};parts('a',[{text:'Reading progress'}]);
  mount([message('a')],true);
@@ -201,6 +211,17 @@ it('keeps recovered model errors in one disclosure instead of flooding successfu
  expect(document.querySelectorAll('.recovered-model-errors p')).toHaveLength(2);
 });
 
+it('groups consecutive mixed transport failures even after successful tool steps',()=>{
+ const providerID='kz-codex';
+ parts('tools',[{type:'tool',tool:'bash',state:{status:'completed',output:'done'}}]);
+ const failures=['Request timed out.','fetch failed','fetch failed','fetch failed'].map((text,i)=>
+  ({...message(`retry${i}`,'error'),providerID,error:{name:'ProviderError',message:text}}));
+ mount([{...message('tools'),providerID},...failures]);
+ expect(document.querySelectorAll('.msg-error')).toHaveLength(1);
+ expect(document.querySelector('.msg-error')?.textContent).toContain('Попыток: 4');
+ expect(document.querySelector('.model-attempt-details')?.textContent).toContain('вовремя');
+ expect(document.querySelector('.tool')).not.toBeNull();
+});
 it('shows one SDK transport failure with the real retry count but preserves distinct failures',async()=>{
  const failures=['a','b','c','d'].map(id=>({...message(id,'error'),error:{name:'ProviderError',message:'Connection error.'}}));
  mount(failures);
@@ -208,6 +229,7 @@ it('shows one SDK transport failure with the real retry count but preserves dist
  expect(document.body.textContent).toContain('Попыток: 4');
  parts('a',[{text:'Partial output that must survive'}]);mount(failures.map(m=>({...m})));
  await vi.waitFor(()=>expect(document.body.textContent).toContain('Partial output that must survive'));
- expect(document.querySelectorAll('.msg-error')).toHaveLength(4);
+ expect(document.querySelectorAll('.msg-error')).toHaveLength(1);
+ expect(document.querySelectorAll('.model-attempt-details li')).toHaveLength(4);
  expect(document.body.textContent).toContain('Partial output that must survive');
 });

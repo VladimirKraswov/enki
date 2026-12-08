@@ -6,7 +6,7 @@
 // published declarations of @earendil-works/pi-coding-agent 0.85.1.
 
 import { syncOwnedFile } from "../platform/owned-sync.ts";
-import { withShellTimeout } from "./shell-timeout.ts";
+import { DEFAULT_SHELL_TIMEOUT_SECONDS, withShellTimeout } from "./shell-timeout.ts";
 import {
   createAgentSession,
   createBashToolDefinition,
@@ -297,9 +297,9 @@ export async function openAgentSession(options: OpenSessionOptions): Promise<Ope
         const execute = tool.execute;
         pi.registerTool({
           ...tool,
-          description: `${tool.description} Enki applies a 1800-second timeout when omitted; set timeout explicitly for longer tasks.`,
+          description: `${tool.description} Enki applies a ${DEFAULT_SHELL_TIMEOUT_SECONDS}-second timeout when omitted. For short diagnostics (SSH/SCP, HTTP probes), set an explicit 10–30 second tool timeout as well as connection limits. Set a justified longer timeout for builds or other long operations.`,
           parameters: { ...tool.parameters, properties: { ...tool.parameters.properties,
-            timeout: { ...tool.parameters.properties.timeout, description: "Timeout in seconds; defaults to 1800. Set explicitly for longer tasks." } } },
+            timeout: { ...tool.parameters.properties.timeout, description: `Timeout in seconds; defaults to ${DEFAULT_SHELL_TIMEOUT_SECONDS}. Use 10–30 for short diagnostics. Set explicitly for longer tasks.` } } },
           execute: (id, input, signal, onUpdate, context) => execute.call(tool, id, withShellTimeout(input), signal, onUpdate, context),
         });
       }

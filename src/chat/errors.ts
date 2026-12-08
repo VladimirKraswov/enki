@@ -11,11 +11,20 @@ function rawError(error: unknown): string {
   return typeof error === "string" ? error : "Ответ ассистента завершился ошибкой.";
 }
 
+function modelTransportDetail(error: unknown): 'timeout' | 'interrupted' | null {
+  const message = rawError(error).trim();
+  if (/^(?:request|model upstream) timed out\.?$/i.test(message) || /\bupstream_timeout\b/.test(message)) return 'timeout';
+  if (/^terminated\.?$/i.test(message) || /\bupstream_transport\b/.test(message)) return 'interrupted';
+  return null;
+}
+
 /** A model transport failure is separate from engine connectivity or HTTP rejection. */
 export function isModelConnectionError(error: unknown): boolean {
   const e = record(error), data = record(e.data);
-  if (!["APIError", "ProviderError"].includes(String(e.name)) || typeof data.statusCode === "number" && data.statusCode >= 400) return false;
-  return /^Connection error\.?$|Cannot connect to API|Unable to connect|\b(?:ECONNREFUSED|ECONNRESET|ENOTFOUND|ETIMEDOUT)\b|fetch failed|socket (?:closed|hang up)/i.test(rawError(error));
+  if (!["APIError", "ProviderError"].includes(String(e.name))) return false;
+  const status = data.statusCode;
+  if (typeof status === "number" && status >= 400) return (status === 502 || status === 504) && modelTransportDetail(error) !== null;
+  return modelTransportDetail(error) !== null || /^Connection error\.?$|Cannot connect to API|Unable to connect|\b(?:ECONNREFUSED|ECONNRESET|ENOTFOUND|ETIMEDOUT)\b|fetch failed|socket (?:closed|hang up)/i.test(rawError(error));
 }
 
 /** A user/runtime stop, not a transport or provider failure. */
@@ -30,6 +39,9 @@ export function describeMessageError(error: unknown): string {
   if (e.name === "MessageAbortedError") return "Ответ остановлен.";
   if (e.name === "ContextOverflowError") return "История превышает контекст модели. При переходе на меньшую модель сначала сожмите её предыдущей большой моделью через «Сжать сейчас». Полная история сохранена.";
   if (isModelConnectionError(error)) {
+    const detail = modelTransportDetail(error);
+    if (detail === 'timeout') return 'API модели не ответило вовремя.';
+    if (detail === 'interrupted') return 'Поток ответа модели оборвался.';
     // Inspect only the hostname. Never render credentials, query strings or private URLs.
     const metadata = record(record(e.data).metadata);
     try {

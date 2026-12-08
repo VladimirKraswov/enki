@@ -119,7 +119,8 @@ test("without overrides the host Bash fallback spawns with the original environm
   // a byte format the shell itself changes before executing any command.
   const home = process.platform === "win32" ? '$(cygpath -w "${HOME-unset}")' : '${HOME-unset}';
   const output = await f.runTool(worker, "bash", `printf '%s|%s|%s|%s|%s' "\${PI_CODING_AGENT_DIR-unset}" "\${PI_OFFLINE-unset}" "\${GOOGLE_APPLICATION_CREDENTIALS-unset}" "${home}" "\${PI_SESSION_ID-unset}"`);
-  assert.ok(delays.includes(1_800_000), "real SDK shell did not arm the Enki default deadline");
+  assert.ok(delays.includes(120_000), "real SDK shell did not arm the two-minute default deadline");
+  assert.ok(!delays.includes(1_800_000), "real SDK shell still armed the old thirty-minute deadline");
   const env = projectToolEnvironment(process.env);
   const expected = [env.PI_CODING_AGENT_DIR ?? "unset", env.PI_OFFLINE ?? "unset", env.GOOGLE_APPLICATION_CREDENTIALS ?? "unset", process.env.HOME ?? "unset", f.record.id].join("|");
   assert.ok(output.includes(expected), `fallback output ${output} lacks ${expected}`);
