@@ -3,6 +3,7 @@
 // validated endpoint the Runtime executes (`prompt`, `session.create`). Nothing
 // here is a second agent loop: the Hub stores and routes, the receiving Runtime
 // runs the request with its own dispatcher and queue.
+import { handoffModel, remoteTransferModel, transferModelPolicy } from "../../src-tauri/resources/agent/src/remote/transfer-model";
 import { request } from "./client";
 
 export interface RemoteModelRef { providerID: string; modelID: string; variant?: string | null }
@@ -60,22 +61,21 @@ export function newestSession(device: RemoteDevice | undefined): RemoteSession |
 
 /** Send a request into an existing remote session. */
 export async function sendToSession(device: string, session: RemoteSession, text: string, id?: string) {
-  const model = modelRef(session);
-  if (!model) throw new Error("У сессии получателя не записана модель — выберите другую сессию или создайте новую.");
+  const model = handoffModel(modelRef(session));
   const command = id ?? crypto.randomUUID();
   const card = await request<RemoteCommandCard>("remote/command", {
-    id: command, device, session: session.id, kind: "prompt", payload: { text, model },
+    id: command, device, session: session.id, kind: "prompt", payload: { text, model, modelPolicy: transferModelPolicy },
   });
   return { id: command, card };
 }
 
 /** Create a session on the receiving device and start it with the request. */
-export async function createRemoteSession(device: string, directory: string, text: string, model?: RemoteModelRef, id?: string) {
+export async function createRemoteSession(device: string, directory: string, text: string, id?: string) {
   if (!directory.trim()) throw new Error("Выберите папку проекта на устройстве получателя.");
   const command = id ?? crypto.randomUUID();
   const card = await request<RemoteCommandCard>("remote/command", {
     id: command, device, session: null, kind: "session.create",
-    payload: { directory, prompt: text, ...(model ? { model } : {}) },
+    payload: { directory, prompt: text, model: remoteTransferModel, modelPolicy: transferModelPolicy },
   });
   return { id: command, card };
 }
@@ -83,7 +83,7 @@ export async function createRemoteSession(device: string, directory: string, tex
 export async function createRemoteProject(device: string, projectName: string, text: string, id = crypto.randomUUID()) {
   if (!projectName.trim()) throw new Error('Введите имя нового проекта.');
   const card = await request<RemoteCommandCard>('remote/command', {id, device, session:null, kind:'session.create',
-    payload:{projectName:projectName.trim(), prompt:text}});
+    payload:{projectName:projectName.trim(), prompt:text, model:remoteTransferModel, modelPolicy:transferModelPolicy}});
   return {id, card};
 }
 

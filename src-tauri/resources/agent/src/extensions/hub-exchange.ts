@@ -1,3 +1,4 @@
+import { handoffModel, remoteTransferModel, transferModelPolicy } from "../remote/transfer-model.ts";
 import { Type, type Static } from "typebox";
 import type { Broker } from "../control/broker.ts";
 import type { SdkExtension } from "../sdk/adapter.ts";
@@ -15,7 +16,7 @@ const parameters = Type.Object({
   projectQuery: Type.Optional(Type.String({ maxLength: 4096, description: 'Точное имя или путь существующего проекта для resolve-target.' })),
   sessionTitle: Type.Optional(Type.String({ maxLength: 300, description: 'Точное название или ID существующего чата для resolve-target.' })),
   projectName: Type.Optional(Type.String({ maxLength: 120, description: "Имя новой папки проекта, без пути. Только create-project." })),
-  model: Type.Optional(Type.String({ maxLength: 400, description: "Необязательно. JSON {providerID, modelID, variant?}. Если не указана, получатель сам выберет модель (сессия/новейшая/по умолчанию)." })),
+  model: Type.Optional(Type.String({ maxLength: 400, description: "Устаревшее поле. Не указывайте: новый чат использует локальную Qwen Flash Next, существующий — свою модель." })),
   id: Type.Optional(Type.String({ maxLength: 64, description: "Message, change receipt or remote command ID." })),
   after: Type.Optional(Type.Integer({ minimum: 0 })),
   code: Type.Optional(Type.String({ maxLength: 80 })),
@@ -137,19 +138,26 @@ export function hubExchangeTool(broker: Broker, session: string) {
               throw new Error('Получатель не подтвердил поддержку создания проекта. Проверьте связь и версию Enki; задание не отправлено.');
             path = "remote/command"; body = { id: input.requestId ?? call, device: input.recipient, session: null,
               kind: "session.create", payload: { projectName: input.projectName, ...(input.text?.trim() ? {prompt:input.text} : {}),
-                ...(input.model ? { model: JSON.parse(input.model) } : {}) } }; break;
+                model: remoteTransferModel, modelPolicy: transferModelPolicy } }; break;
           }
         case "create-session":
           if (input.recipientSession || input.projectName) throw new Error("Для нового проекта используйте create-project; существующий чат не указывается.");
           if (!input.recipient || !input.directory) throw new Error("Нужны устройство и папка.");
           path = "remote/command"; body = { id: input.requestId ?? call, device: input.recipient, session: null,
             kind: "session.create", payload: { directory: input.directory, ...(input.text?.trim() ? {prompt:input.text} : {}),
-              ...(input.model ? { model: JSON.parse(input.model) } : {}) } }; break;
-        case "prompt":
+              model: remoteTransferModel, modelPolicy: transferModelPolicy } }; break;
+        case "prompt": {
           if (!input.recipient || !input.recipientSession || !input.text) throw new Error("Нужны устройство, сессия и текст.");
+          // A legacy receiver does not understand modelPolicy, so pass the
+          // exact target's model alongside it. A current receiver rereads it.
+          const overview = await request("remote/overview") as { devices?: Array<{ id: string; overview?: { sessions?: Array<{ id: string; model?: {id?: string; providerID?: string; variant?: string | null} }> } }> };
+          const target = overview?.devices?.find(d => d.id === input.recipient)?.overview?.sessions?.find(s => s.id === input.recipientSession);
+          if (!target) throw new Error("Указанный чат не найден на устройстве. Ничего не отправлено.");
+          const saved = target.model;
+          const model = handoffModel(saved?.id && saved.providerID ? {providerID: saved.providerID, modelID: saved.id, variant: saved.variant ?? null} : null);
           path = "remote/command"; body = { id: input.requestId ?? call, device: input.recipient,
-            session: input.recipientSession, kind: "prompt", payload: { text: input.text,
-              ...(input.model ? { model: JSON.parse(input.model) } : {}) } }; break;
+            session: input.recipientSession, kind: "prompt", payload: { text: input.text, model, modelPolicy: transferModelPolicy } }; break;
+        }
         case "overview":
           path = "remote/overview"; break;
         case "workshop": {

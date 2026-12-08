@@ -3,7 +3,7 @@
 // executes them through its dispatcher, queue and interaction broker.
 import type { Runtime, RuntimeSettings } from "./core/runtime.ts";
 import { validSettings } from "./core/runtime.ts";
-import { refreshCatalog } from "./sdk/adapter.ts";
+import { findModel, refreshCatalog } from "./sdk/adapter.ts";
 import { sessionDTO, type SessionRecord } from "./sessions/catalog.ts";
 import path from "node:path";
 import { validDirectory } from "./platform/paths.ts";
@@ -11,14 +11,10 @@ import { isModelRef, isReadOnlyOrigin, type CommandRequest, type ModelRef } from
 import { remoteOverview, remoteDetail } from "./remote/snapshot.ts";
 import { RemoteSyncTransport, type RemoteCommand } from "./remote/sync.ts";
 import { hubRequest } from "./remote/hub.ts";
+import { handoffModel, remoteTransferModel, transferModelPolicy } from "./remote/transfer-model.ts";
 import { newRemoteProject } from "./remote/project.ts";
 import fs from "node:fs";
 export { fitRemoteDetail } from "./remote/snapshot.ts";
-
-function newestModel(runtime: Runtime): ModelRef | null {
-  const records = runtime.catalog.all().filter(r => r.model).sort((a, b) => (b.updated ?? 0) - (a.updated ?? 0));
-  return records[0]?.model ?? null;
-}
 
 function text(value: unknown, limit = 200_000): string {
   if (typeof value !== "string") throw new Error("Нужен текст.");
@@ -57,6 +53,13 @@ export class RemoteControl {
       kind === "prompt" || kind === "steer" ? { source: "manual", sourceId: null } : undefined);
   }
 
+  private verifyTransferModel(model: ModelRef): void {
+    if (!findModel(this.runtime.modelRuntime, model.providerID, model.modelID))
+      throw new Error(model.providerID === remoteTransferModel.providerID && model.modelID === remoteTransferModel.modelID
+        ? "На получателе недоступна локальная Qwen Flash Next. Другая модель не выбрана."
+        : "Модель выбранного чата недоступна на получателе. Другая модель не выбрана.");
+  }
+
   private async execute(command: RemoteCommand, signal: AbortSignal): Promise<unknown> {
     const payload = command.payload;
     switch (command.kind) {
@@ -65,8 +68,8 @@ export class RemoteControl {
         if (isReadOnlyOrigin(record.origin)) throw new Error("Архив доступен только для чтения.");
         const rawModel = payload.model;
         if (rawModel !== undefined && rawModel !== null && !isModelRef(rawModel)) throw new Error("Некорректная модель.");
-        const model = isModelRef(rawModel) ? rawModel : (record.model ?? newestModel(this.runtime) ?? this.runtime.configDefaults().model);
-        if (!model) throw new Error("Выберите модель.");
+        const model = payload.modelPolicy === transferModelPolicy || !isModelRef(rawModel) ? handoffModel(record.model) : rawModel;
+        if (payload.modelPolicy === transferModelPolicy || !isModelRef(rawModel)) this.verifyTransferModel(model);
         const value = text(payload.text);
         if (!value.trim()) throw new Error("Пустой запрос.");
         if (this.runtime.dispatcher.inFlight(record.id)) {
@@ -113,10 +116,10 @@ export class RemoteControl {
         if (project && payload.directory !== undefined) throw new Error("Укажите новое имя проекта или имеющуюся папку, не оба поля.");
         const rawModel = payload.model;
         if (rawModel !== undefined && rawModel !== null && !isModelRef(rawModel)) throw new Error("Некорректная модель.");
-        const fallback = newestModel(this.runtime) ?? this.runtime.configDefaults().model;
-        const model = isModelRef(rawModel) ? rawModel : fallback;
+        const useLocal = payload.modelPolicy === transferModelPolicy || !isModelRef(rawModel);
+        const model = useLocal ? remoteTransferModel : rawModel;
+        if (useLocal) this.verifyTransferModel(model);
         const prompt = payload.prompt === undefined ? "" : text(payload.prompt);
-        if (prompt.trim() && !model) throw new Error("Выберите модель для нового задания.");
         signal.throwIfAborted();
         const directory = project ? newRemoteProject(payload.projectName) : text(payload.directory, 4096);
         if (!path.isAbsolute(directory) || !validDirectory(directory)) throw new Error("Папка проекта недоступна на этом компьютере.");
@@ -128,10 +131,8 @@ export class RemoteControl {
         }
         let receipt: unknown = null;
         if (prompt.trim()) {
-          const selected = created.model ?? fallback;
-          if (!selected) throw new Error("Выберите модель для нового задания.");
           receipt = this.runtime.dispatcher.submit({ id: `${command.id}:prompt`, sessionID: created.id, directory,
-            kind: "prompt", payload: { parts: [{ type: "text", text: prompt }], model: selected } }, { source: "manual", sourceId: null });
+            kind: "prompt", payload: { parts: [{ type: "text", text: prompt }], model } }, { source: "manual", sourceId: null });
         }
         return { session: sessionDTO(created), receipt, ...(project ? { project: { directory, name: path.basename(directory) } } : {}) };
       }

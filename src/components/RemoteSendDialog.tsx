@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Session } from "../api/types";
 import { store, useAppState } from "../state/store";
 import { Icon } from "./Icon";
-import { remoteOverview, remoteCommand, sendToSession, createRemoteSession, createRemoteProject, pasteToSession, modelRef,
+import { remoteOverview, remoteCommand, sendToSession, createRemoteSession, createRemoteProject, pasteToSession,
   type RemoteDevice, type RemoteSession } from "../hub/remote";
 import { pathBasename } from "../util/paths";
 
@@ -135,8 +135,7 @@ function RemoteSendForm({ source }: { source: Session }) {
             </label>}
         <label>Запрос<textarea aria-label="Текст запроса" placeholder="Что нужно сделать в сессии на другом компьютере…" rows={4} maxLength={200000} value={text} disabled={sending} onChange={e => setText(e.target.value)}/></label>
         {mode === 'project' && device && !canCreateProject && <p className="handoff-note">Обновите Enki на устройстве получателя для создания проекта.</p>}
-        {mode !== 'existing' && <p className="handoff-note">Запрос запустится в новой сессии на получателе. Существующие чаты не меняются.</p>}
-        {mode === "existing" && target && !modelRef(target) && <p className="handoff-note">У выбранной сессии не записана модель: «Переслать и выполнить» недоступно, «Только переслать» работает.</p>}
+        {mode !== 'existing' && <p className="handoff-note">Новый чат использует бесплатную локальную Qwen Flash Next. Существующие чаты не меняются.</p>}
       </>}
       {receipt && <div className="handoff-receipt" role="status">
         <h4>{receipt.state === "accepted" ? "Запрос отправлен" : receipt.state === "pending" ? "Отправляю…" : receipt.state === "failed" ? "Получатель не выполнил запрос" : "Доставка не подтверждена"}</h4>
@@ -150,7 +149,7 @@ function RemoteSendForm({ source }: { source: Session }) {
           <button className="btn" disabled={!ready || sending || mode !== "existing" || !target}
             title={mode !== "existing" ? "Для новой сессии сразу запускается работа" : "Текст появится в поле ввода получателя, агент не запустится"}
             onClick={() => void send(false)}>Только переслать</button>
-          <button className="btn primary" disabled={!ready || sending || (mode === "existing" && !!target && !modelRef(target))} onClick={() => void send(true)}>{sending ? "Отправляю…" : "Переслать и выполнить"}</button>
+          <button className="btn primary" disabled={!ready || sending} onClick={() => void send(true)}>{sending ? "Отправляю…" : "Переслать и выполнить"}</button>
         </>}
         {receipt && <button className="btn primary" onClick={close}>Готово</button>}
       </div>

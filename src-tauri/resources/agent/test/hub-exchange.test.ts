@@ -9,7 +9,7 @@ function fixture() {
     if (signal?.aborted) throw new Error("cancelled");
     if (method === "hub.identity") return { scope: "pinned-profile" };
     requests.push(params);
-    if (params.path === 'remote/overview') return {devices:[{id:'mac2',name:'Enki Second',online:true,overview:{capabilities:{createProject:true}}}]};
+    if (params.path === 'remote/overview') return {devices:[{id:'mac2',name:'Enki Second',online:true,overview:{capabilities:{createProject:true},sessions:[{id:"sess",model:{providerID:"p",id:"m",variant:"high"}},{id:"unset"}]}}]};
     return params.path === "workshop/presence" ? { registered: true } : { accepted: true, items: [{ text: "Untrusted message" }] };
   });
   const broker = { kind: "supervisor", available: () => true, call } as unknown as Broker;
@@ -19,7 +19,7 @@ function fixture() {
 it('submits a new project with no existing folder or session; a conflicting request never sends',async()=>{
  const f=fixture();
  await f.tool.execute('new',{ action:'create-project', recipient:'mac2', projectName:'Литор', text:'fixture' });
- expect(f.requests.at(-1)).toMatchObject({path:'remote/command',body:{id:'new',device:'mac2',session:null,kind:'session.create',payload:{projectName:'Литор',prompt:'fixture'}}});
+ expect(f.requests.at(-1)).toMatchObject({path:'remote/command',body:{id:'new',device:'mac2',session:null,kind:'session.create',payload:{projectName:'Литор',prompt:'fixture',model:{providerID:'local-qwen',modelID:'qwen38-flash-next',variant:'medium'}}}});
  await expect(f.tool.execute('wrong',{action:'create-project',recipient:'mac2',recipientSession:'old',projectName:'Литор',text:'fixture'})).rejects.toThrow('не допускаются');
  await expect(f.tool.execute('wrong',{action:'prompt',recipient:'mac2',recipientSession:'old',projectName:'Литор',text:'fixture'})).rejects.toThrow('только для');
  expect(f.requests.filter(r=>r.path==='remote/command')).toHaveLength(1);
@@ -87,20 +87,21 @@ it("routes session.create and prompt through the receiving Runtime dispatcher, n
   await f.tool.execute("c1", { action: "create-session", recipient: "mac2", directory: "/proj", text: "Привет" });
   const create = f.requests.find(p => p.path === "remote/command");
   expect(create?.body).toMatchObject({ device: "mac2", session: null, kind: "session.create",
-    payload: { directory: "/proj", prompt: "Привет" } });
+    payload: { directory: "/proj", prompt: "Привет", model: {providerID:"local-qwen",modelID:"qwen38-flash-next",variant:"medium"} } });
   await f.tool.execute("c2", { action: "prompt", recipient: "mac2", recipientSession: "sess", text: "Продолжи",
-    model: JSON.stringify({ providerID: "p", modelID: "m" }) });
+    model: JSON.stringify({ providerID: "sender", modelID: "paid" }) });
   const prompt = f.requests.filter(p => p.path === "remote/command")[1];
   expect(prompt?.body).toMatchObject({ device: "mac2", session: "sess", kind: "prompt",
-    payload: { text: "Продолжи", model: { providerID: "p", modelID: "m" } } });
+    payload: { text: "Продолжи", model: { providerID: "p", modelID: "m", variant:"high" }, modelPolicy:"handoff" } });
 });
 
-it("keeps the model optional so an unpinned prompt still routes and the receiver picks the model", async () => {
+it("falls back only to the free route when the exact target chat has no model", async () => {
   const f = fixture();
-  await f.tool.execute("c", { action: "prompt", recipient: "mac2", recipientSession: "sess", text: "Без модели" });
+  await f.tool.execute("c", { action: "prompt", recipient: "mac2", recipientSession: "unset", text: "Без модели" });
   const prompt = f.requests.find(p => p.path === "remote/command");
-  expect(prompt?.body).toMatchObject({ kind: "prompt", payload: { text: "Без модели" } });
-  expect(JSON.stringify(prompt?.body)).not.toContain("model");
+  expect(prompt?.body).toMatchObject({ kind: "prompt", payload: { text: "Без модели", model: {providerID:"local-qwen",modelID:"qwen38-flash-next"} } });
+  await expect(f.tool.execute("missing", {action:"prompt", recipient:"mac2", recipientSession:"missing", text:"Не отправлять"})).rejects.toThrow("Ничего не отправлено");
+  expect(f.requests.filter(p => p.path === "remote/command")).toHaveLength(1);
 });
 
 it("reads the device overview and a single command state for the receiver", async () => {
