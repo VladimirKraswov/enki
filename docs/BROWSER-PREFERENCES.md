@@ -105,3 +105,21 @@ node src-tauri/resources/browser/test/preferences.mjs /absolute/runtime/current 
 Omit `--chrome` if Google Chrome is not installed. Rendering fixture:
 `/test/fixtures/browser-settings.html` on a disposable Vite server. Neither test
 requires inference or navigates to an external website.
+
+## Производительность панели
+
+Панель и окно наблюдения запрашивают только служебные данные, когда JPEG
+не изменился. Кадры не переиспользуются между вкладками и чатами. Контекст
+Chrome остаётся открыт, но снятие кадров отдельной вкладки выключается через
+6 секунд, если её никто не наблюдает. Скрытая панель не опрашивает кадры;
+при возврате сразу запрашивает свежий. Контент при этом продолжает работать.
+
+Изолированная проверка на настоящем Chromium (без пользовательского профиля):
+
+```sh
+node src-tauri/resources/browser/test/projection-live.mjs /absolute/runtime/current /absolute/browser-cache
+```
+
+Она сверяет объём JSON до и после устранения повторных JPEG, прокрутку по двум
+осям и новый кадр при переключении вкладки. Цифры относятся к транспорту и
+тестовой странице, а не к общей частоте кадров установленного приложения.

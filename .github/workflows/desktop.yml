@@ -79,7 +79,7 @@ jobs:
       - run: npm test -- --maxWorkers=2
       - name: Interruption and delivery fault acceptance
         run: npm run test:faults
-      - run: node --test src-tauri/resources/browser/test/evaluate-result.test.mjs
+      - run: node --test src-tauri/resources/browser/test/evaluate-result.test.mjs src-tauri/resources/browser/test/view-transport.test.mjs
       - run: npm run eval:check
       - run: python -m unittest discover -s services/hub/tests
       # Same ASR gate as release:local (stdlib only; inference engine and ffmpeg are fixtures).

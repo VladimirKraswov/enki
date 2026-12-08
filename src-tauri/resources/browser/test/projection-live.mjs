@@ -1,0 +1,95 @@
+// Opt-in macOS/Linux/Windows real Chromium transport test; owner profiles are never opened.
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import http from 'node:http';
+import path from 'node:path';
+import os from 'node:os';
+import { setTimeout as pause } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+
+const [deps, browsers] = process.argv.slice(2);
+assert(deps && path.isAbsolute(deps) && browsers && path.isAbsolute(browsers), 'Pass absolute runtime/current and browsers paths');
+const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'enki-projection-')));
+const runtime = path.join(root, 'current');
+const workspace = path.join(root, 'workspace');
+const fixture = http.createServer((req, res) => {
+  res.setHeader('Content-Type', 'text/html');
+  // Static but nontrivial texture. No external network requests.
+  res.end(`<!doctype html><title>${req.url === '/second' ? 'Second' : 'Projection'}</title><style>html,body{margin:0}div{width:2400px;height:1800px;background:repeating-linear-gradient(135deg,#175673 0 9px,#afbd78 9px 17px)}</style><div></div>`);
+});
+let child, exit, ready;
+try {
+  await fs.mkdir(runtime); await fs.mkdir(workspace);
+  const source = fileURLToPath(new URL('../', import.meta.url));
+  for (const name of await fs.readdir(source)) if (name.endsWith('.mjs')) await fs.copyFile(path.join(source,name),path.join(runtime,name));
+  await fs.symlink(path.join(deps, 'node_modules'), path.join(runtime, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir');
+  child = spawn(process.execPath,[path.join(runtime,'daemon.mjs'),root],{stdio:['pipe','ignore','pipe'],env:{...process.env,OCDESKTOP_BROWSER_OWNER_PIPE:'1',PLAYWRIGHT_BROWSERS_PATH:browsers}});
+  exit = once(child, 'exit');
+  let stderr=''; child.stderr.on('data',data=>{stderr=(stderr+data).slice(-1000);});
+  for (let i = 0; i < 80 && !ready && child.exitCode === null; i++) {
+    await pause(100);
+    ready = await fs.readFile(path.join(root,'ready.json'),'utf8').then(JSON.parse).catch(()=>undefined);
+  }
+  assert(ready,stderr || 'no daemon readiness');
+  await new Promise(resolve=>fixture.listen(0,'127.0.0.1',resolve));
+  const url=`http://127.0.0.1:${fixture.address().port}`;
+  const request=async (endpoint,payload,expected=200)=>{
+    const response=await fetch(`http://127.0.0.1:${ready.port}/${endpoint}`,{headers:{authorization:`Bearer ${ready.token}`,'content-type':'application/json'},...(payload?{method:'POST',body:JSON.stringify(payload)}:{}),signal:AbortSignal.timeout(8000)});
+    const text=await response.text(); assert.equal(response.status,expected, text.slice(0,120));
+    return {value:JSON.parse(text),bytes:Buffer.byteLength(text)};
+  };
+  const rpc=async payload=>{
+    const {value}=await request('rpc',payload); assert(!value.error); assert(!value.result?.isError,JSON.stringify(value.result).slice(0,200)); return value.result;
+  };
+  const session={engine:'pi',sessionID:'fixture'};
+  const tool=(name,args)=>rpc({method:'tools/call',workspace,session,params:{name,arguments:args}});
+  await rpc({method:'desktop/session',workspace,session,revision:1});
+  await tool('browser_navigate',{url});
+  let full=await request('view');
+  // Wait for the real warm cast and find a byte-identical frame (first direct
+  // screenshot and first cast are allowed to encode the same scene differently).
+  for(let i=0;i<20;i++) {
+    await pause(60);
+    const next=await request('monitor-view',{knownImage:full.value.imageKey});
+    if (next.value.imageUnchanged) break;
+    full=next;
+  }
+  assert(full.value.image?.length>1000);
+  let totalFull=0,totalCompact=0; const samples=[];
+  for(let i=0;i<12;i++) {
+    const t=performance.now(); const compact=await request('monitor-view',{knownImage:full.value.imageKey}); samples.push(performance.now()-t);
+    assert.equal(compact.value.imageUnchanged,true); assert.equal(compact.value.image,undefined);assert.equal(compact.value.pageId,full.value.pageId);
+    totalCompact+=compact.bytes; totalFull+=(await request('view')).bytes;
+  }
+  assert(totalCompact<totalFull/10);
+  await request('monitor-view',{knownImage:'invalid'},400);
+  const {pageId,revision,url:pageUrl,width,height,instanceId,geometryRevision,scrollRevision,scopeKey}=full.value;
+  const t=performance.now();
+  await rpc({method:'desktop/wheel',workspace,session,scopeKey,owner:'user', expected:{pageId,revision,url:pageUrl,width,height,instanceId,geometryRevision,scrollRevision},dx:310,dy:180});
+  let after;
+  for(let i=0;i<20;i++) {
+    const {value}=await request('monitor-view',{knownImage:full.value.imageKey});
+    if(value.image && !value.stale && value.scrollRevision>scrollRevision) {after=value;break;}
+    await pause(35);
+  }
+  const wheelMs=Math.round(performance.now()-t);
+  assert(after?.image && after.imageKey!==full.value.imageKey,'fresh wheel pixels');
+  const beforeTab=await tool('browser_evaluate',{function:'() => `${window.scrollX}/${window.scrollY}`'});
+  assert.match(JSON.stringify(beforeTab),/310\/180/);
+  await tool('browser_tabs',{action:'new'});
+  await tool('browser_navigate',{url:url+'/second'});
+  const changed=(await request('monitor-view',{knownImage:after.imageKey})).value;
+  assert.equal(changed.title,'Second'); assert.notEqual(changed.pageId,pageId); assert(changed.image);
+  samples.sort((a,b)=>a-b);
+  console.log(JSON.stringify({samples:samples.length,fullBytes:totalFull,compactBytes:totalCompact,savedPercent:Math.round((1-totalCompact/totalFull)*1000)/10,medianCompactMs:Math.round(samples[6]*10)/10,wheelToFrameMs:wheelMs,tabSwitch:true}));
+} finally {
+  if(child?.exitCode === null) {
+    child.stdin.end();
+    const result=await Promise.race([exit,pause(5000).then(()=>null)]);
+    if(!result){child.kill();await exit;}
+  }
+  fixture.closeAllConnections(); await new Promise(resolve=>fixture.close(resolve));
+  await fs.rm(root,{recursive:true,force:true});
+}

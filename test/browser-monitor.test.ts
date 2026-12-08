@@ -31,6 +31,24 @@ it.each([["Вернуть браузер в приложение","restore"],["�
   expect(native.invoke).toHaveBeenCalledWith("browser_monitor",{action});
   expect(native.invoke.mock.calls.some(([name])=>name==="browser_stop"||name==="browser_input")).toBe(false);
 });
+it('uses a compact response only with the exact retained frame and updates agent status',async()=>{
+  const imageKey='c'.repeat(32);
+  const first={...frame,pageId:'1',revision:1,instanceId:'service',scopeKey:'fixture',imageKey};
+  native.invoke.mockResolvedValue(first);await mount();const image=document.querySelector('img');
+  const {image:_image,...metadata}=first;
+  native.invoke.mockResolvedValue({...metadata,busy:false,imageUnchanged:true});
+  await act(async()=>vi.advanceTimersByTimeAsync(300));
+  expect(native.invoke).toHaveBeenLastCalledWith('browser_monitor_frame',{knownImage:imageKey});
+  expect(document.querySelector('img')).toBe(image);
+  expect(document.querySelector('[role="status"]')?.textContent).toBe('Только наблюдение');
+  native.invoke.mockResolvedValue({...metadata,scopeKey:'wrong',imageUnchanged:true});
+  await act(async()=>vi.advanceTimersByTimeAsync(550));
+  expect(document.querySelector('[role="alert"]')?.textContent).toBe('Нет свежего кадра');
+  native.invoke.mockResolvedValue(first);
+  await act(async()=>vi.advanceTimersByTimeAsync(1100));
+  expect(native.invoke).toHaveBeenLastCalledWith('browser_monitor_frame',undefined);
+  expect(document.querySelector('[role="alert"]')).toBeNull();
+});
 it("marks failed observations stale instead of displaying them as current",async()=>{
   await mount();native.invoke.mockRejectedValue(new Error("fixture"));await act(async()=>vi.advanceTimersByTimeAsync(300));
   expect(document.querySelector('[role="alert"]')).not.toBeNull();

@@ -630,9 +630,33 @@ pub async fn browser_session(
 /// Read-only pixel projection; tokens remain in the native gateway. Only the
 /// trusted main window can invoke this, never the remote page being displayed.
 #[tauri::command]
-pub async fn browser_view(window: tauri::Window) -> Result<Value, String> {
+pub async fn browser_view(
+    window: tauri::Window,
+    known_image: Option<String>,
+) -> Result<Value, String> {
     main_window(&window)?;
-    blocking(move || gateway::request(&root_dir()?, Endpoint::View, None)).await
+    let known_image = checked_image_key(known_image)?;
+    blocking(move || match known_image {
+        Some(key) => gateway::request(
+            &root_dir()?,
+            Endpoint::MonitorView,
+            Some(&json!({"knownImage": key})),
+        ),
+        None => gateway::request(&root_dir()?, Endpoint::View, None),
+    })
+    .await
+}
+
+fn checked_image_key(key: Option<String>) -> Result<Option<String>, String> {
+    if key.as_ref().is_some_and(|value| {
+        value.len() != 32
+            || !value
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    }) {
+        return Err("Некорректный ключ кадра браузера.".into());
+    }
+    Ok(key)
 }
 
 /// Lightweight presence polling must not spawn Node version probes or capture
@@ -713,7 +737,14 @@ fn panel_tool(action: &str, args: &Value) -> Result<Value, String> {
                 .as_f64()
                 .filter(|n| n.is_finite() && n.abs() <= 2000.0)
                 .ok_or("Некорректная прокрутка.")?;
-            ("desktop/wheel", json!({"dy":dy}))
+            let dx = match args.get("dx") {
+                None => 0.0,
+                Some(value) => value
+                    .as_f64()
+                    .filter(|n| n.is_finite() && n.abs() <= 2000.0)
+                    .ok_or("Некорректная прокрутка.")?,
+            };
+            ("desktop/wheel", json!({"dx":dx,"dy":dy}))
         }
         "copy" => ("desktop/copy", json!({})),
         // A page waiting on a JavaScript dialog paints nothing new and ignores
@@ -916,6 +947,7 @@ mod tests {
             ("click", json!({"x":-1,"y":20})),
             ("click", json!({"x":1921,"y":20})),
             ("wheel", json!({"dy":2001})),
+            ("wheel", json!({"dx":-2001,"dy":0})),
             ("key", json!({"key":"Alt+F4"})),
             ("select", json!({"index":128})),
             ("close", json!({"index":-1})),

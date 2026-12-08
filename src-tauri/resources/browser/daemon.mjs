@@ -17,7 +17,7 @@ import { createConnection } from '@playwright/mcp';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { ListRootsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
-import { createView } from './view.mjs';
+import { createView, projectFrame } from './view.mjs';
 import { actionTools, createActions, createMetrics, validateComposition, createToolQueue } from './actions.mjs';
 import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv';
 
@@ -238,7 +238,9 @@ const server = http.createServer(async (req, res) => {
       ? AbortSignal.any([cancellation.signal, AbortSignal.timeout(45000)]) : cancellation.signal;
     if (req.url === '/monitor-view') {
       if (request.pageId != null && (typeof request.pageId !== 'string' || !/^[0-9]{1,20}$/.test(request.pageId))) throw new Error('Invalid observed page');
-      return reply(res, 200, await captureFrame(request.pageId || undefined));
+      const known = request.knownImage;
+      if (known != null && (typeof known !== 'string' || !/^[a-f0-9]{32}$/.test(known))) throw new Error('Invalid image key');
+      return reply(res, 200, projectFrame(await captureFrame(request.pageId || undefined), known));
     }
     if (req.url === '/stop') {
       reply(res, 200, { stopped: true });

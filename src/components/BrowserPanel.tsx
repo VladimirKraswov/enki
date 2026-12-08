@@ -6,14 +6,14 @@ import { browserEnabled } from "../browser/preferences";
 import { browserPoint, parseFrame, frameForSession, olderBrowserFrame, browserChrome, browserInputTarget, type BrowserFrame } from "../browser/view";
 import { BrowserPixels } from "../browser/pixels";
 import { InputQueue, TEXT_LIMIT_BYTES, WHEEL_LIMIT, textBytes } from "../browser/inputQueue";
-import { fileChooserOpen } from "../attachments/composerBridge";
+import { fileChooserOpen, subscribeFileChooser } from "../attachments/composerBridge";
 import { isNative } from "../native/platform";
 import { isLocalComputer } from "../state/computer";
 import { store, useAppSelector } from "../state/store";
 import type { AppState } from "../state/types";
 import { presentations, presentationKey } from "./browserPresentationState";
 
-const FRAME_MS = 150, IDLE_FRAME_MS = 250, MAX_BACKOFF_MS = 800, SUSPENDED_MS = 400;
+const FRAME_MS = 150, IDLE_FRAME_MS = 250, MAX_BACKOFF_MS = 800;
 const INPUT_FRAME_MS = 32, ANIMATION_FRAME_MS = 95, ACTIVITY_MS = 350, WHEEL_BATCH_MS = 32;
 const PIXEL_ACTIONS = new Set(["click", "drag", "wheel", "text", "key", "copy", "dialog"]);
 const POINTER_ACTIONS = new Set(["click", "drag", "wheel"]);
@@ -128,7 +128,7 @@ export function BrowserPanel() {
       setScrolling(false);
       setWorking(false);
     };
-    let cancelled = false, failures = 0, first = true, active = true, inFlight = false, refreshPending = false;
+    let cancelled = false, failures = 0, first = true, active = true, inFlight = false, refreshPending = false, requestFull = false;
     let motionUntil = 0;
     const nextFrameDelay = () => {
       const now = Date.now();
@@ -140,19 +140,23 @@ export function BrowserPanel() {
     const poll = async () => {
       if (cancelled) return;
       // The first frame always loads; afterwards nothing is captured while nobody can see it.
-      if (!first && suspended()) { timer = setTimeout(() => void poll(), SUSPENDED_MS); return; }
+      if (!first && suspended()) return;
       first = false; inFlight = true;
       try {
-        const raw = await browserNative<unknown>("browser_view");
-        if (cancelled) return;
         const previous = latestFrame.current;
-        const next = parseFrame(raw, previous?.image);
+        const knownImage = !requestFull && previous?.imageKey;
+        const raw = await browserNative<unknown>("browser_view", knownImage ? { knownImage } : undefined);
+        if (cancelled) return;
+        const next = parseFrame(raw, previous?.image, previous);
+        requestFull = false;
         if (!frameForSession(next, store.engineIdFor(), app.activeSessionId)) {
           if (signature !== undefined) { setFrame(undefined); resetInput(); projection.clear(); }
           signature = undefined; latestFrame.current = undefined;
         } else if (!olderBrowserFrame(next, previous)) {
-          if (previous && (next.instanceId !== previous.instanceId || next.scopeKey !== previous.scopeKey)) {
+          if (previous && (next.instanceId !== previous.instanceId || next.scopeKey !== previous.scopeKey || next.pageId !== previous.pageId)) {
             projection.clear(); resetInput();
+            setChangingMode(false);
+            setResizing(false);
           }
           active = next.busy;
           if (!next.stale && previous?.image && next.image && next.image !== previous.image) motionUntil = Date.now() + ACTIVITY_MS;
@@ -167,21 +171,34 @@ export function BrowserPanel() {
         }
       } catch {
         failures++;
+        requestFull = true;
         if (!cancelled) setFrameError("Нет свежего кадра. Проверьте подключение браузера.");
       }
       inFlight = false;
       const urgent = refreshPending; refreshPending = false;
       // A failing service is not hammered continuously, but the panel must not
       // look frozen either: retry soon while the last frame stays on screen.
-      if (!cancelled) timer = setTimeout(() => void poll(), failures ? Math.min(MAX_BACKOFF_MS, FRAME_MS * failures) : urgent ? 0 : nextFrameDelay());
+      if (!cancelled && !suspended()) timer = setTimeout(() => void poll(), failures ? Math.min(MAX_BACKOFF_MS, FRAME_MS * failures) : urgent ? 0 : nextFrameDelay());
     };
     refreshFrame.current = () => {
       if (cancelled || failures) return;
       if (inFlight) { refreshPending = true; return; }
       clearTimeout(timer); void poll();
     };
+    const onVisibility = () => {
+      clearTimeout(timer);
+      if (suspended()) return;
+      if (inFlight) refreshPending = true;
+      else void poll();
+    };
+    const stopChooser = subscribeFileChooser(onVisibility);
+    document.addEventListener('visibilitychange', onVisibility);
     void poll();
-    return () => { projection.clear(); pixels.current = undefined; refreshFrame.current = undefined; gesture.current = undefined; cancelled = true; alive.current = false; generation.current++; queue.current?.clear(); clearTimeout(timer); };
+    return () => {
+      stopChooser(); document.removeEventListener('visibilitychange', onVisibility);
+      projection.clear(); pixels.current = undefined; refreshFrame.current = undefined; gesture.current = undefined;
+      cancelled = true; alive.current = false; generation.current++; queue.current?.clear(); clearTimeout(timer);
+    };
   }, [local, app.activeSessionId, app.endpoint, app.workspaceKey, app.directory, app.browser?.nodeProgram]);
   // Never overwrite an address the user is typing; show the real URL otherwise.
   useEffect(() => { if (!editingAddress.current) setAddress(frame?.url || ""); }, [frame?.url]);
@@ -189,6 +206,7 @@ export function BrowserPanel() {
     ? pixels.current?.frame : latestFrame.current) {
     if (!local || !seen?.scopeKey || frame?.busy || widthDrag.current || resizing || changingMode || detachPending.current
         || (scrollPending.current && !DURING_SCROLL.has(action))) return;
+    if (POINTER_ACTIONS.has(action) && (seen.pageId !== latestFrame.current?.pageId || seen.geometryRevision !== latestFrame.current?.geometryRevision)) return;
     if (PIXEL_ACTIONS.has(action) && action !== "dialog" && (!frame?.hasImage || frameError)) return;
     if (action === "text" && textBytes(String(args.text ?? "")) > TEXT_LIMIT_BYTES) {
       setError("Текст больше 16 КБ панель не вставляет. Поручите ввод агенту через инструменты браузера.");
@@ -222,9 +240,13 @@ export function BrowserPanel() {
     const wheel = (event: WheelEvent) => {
       event.preventDefault(); event.stopPropagation();
       const seen = pixels.current?.frame;
-      const factor = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? node.clientHeight : 1;
-      const delta = event.deltaY * factor;
-      if (seen && Number.isFinite(delta) && delta) latestInput.current("wheel", { dy: Math.max(-WHEEL_LIMIT, Math.min(WHEEL_LIMIT, delta)) }, seen);
+      // Pinch gestures are not a request to scroll the remote page.
+      if (event.ctrlKey) return;
+      const dx = event.deltaX * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? node.clientWidth : 1);
+      const dy = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? node.clientHeight : 1);
+      const cap = (n: number) => Math.max(-WHEEL_LIMIT, Math.min(WHEEL_LIMIT, n));
+      if (seen && Number.isFinite(dx) && Number.isFinite(dy) && (dx || dy))
+        latestInput.current("wheel", { ...(dx ? { dx: cap(dx) } : {}), dy: cap(dy) }, seen);
     };
     node.addEventListener("wheel", wheel, { passive: false });
     return () => node.removeEventListener("wheel", wheel);
@@ -246,13 +268,18 @@ export function BrowserPanel() {
         const scopeKey = latestFrame.current?.scopeKey;
         if (!scopeKey) return;
         void browserNative("browser_input", { action: "resize", args: { ...next, scopeKey } }).catch(e => {
-          if (!cancelled && epoch === generation.current) { setFrameError("Не удалось изменить размер страницы. Повторите подключение браузера."); setError(String(e)); }
+          if (!cancelled && epoch === generation.current && viewport.current === next) {
+            viewport.current = undefined;
+            setResizing(false);
+            setError(`Не удалось изменить размер страницы. ${String(e)}`);
+            refreshFrame.current?.();
+          }
         });
       }, 200);
     });
     observer.observe(surface.current);
     return () => { cancelled = true; clearTimeout(timer); observer.disconnect(); viewport.current = undefined; };
-  }, [local, app.endpoint, frame?.scopeKey, frame?.instanceId, dragWidth !== undefined]);
+  }, [local, app.endpoint, frame?.scopeKey, frame?.instanceId, frame?.pageId, dragWidth !== undefined]);
   async function changeMode(mode: "fast" | "human") {
     if (!frame?.scopeKey) return;
     setChangingMode(true); queue.current?.clear();

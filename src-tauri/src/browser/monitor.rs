@@ -145,6 +145,7 @@ pub async fn browser_monitor(
 pub async fn browser_monitor_frame(
     window: tauri::Window,
     page_id: Option<String>,
+    known_image: Option<String>,
     state: tauri::State<'_, super::BrowserRuntime>,
 ) -> Result<Option<Value>, String> {
     if window.label() != LABEL {
@@ -162,8 +163,9 @@ pub async fn browser_monitor_frame(
     let epoch = state
         .projection_epoch
         .load(std::sync::atomic::Ordering::Acquire);
+    let known_image = super::checked_image_key(known_image)?;
     let frame = super::blocking(move || {
-        let request = serde_json::json!({"pageId": page_id});
+        let request = serde_json::json!({"pageId": page_id, "knownImage": known_image});
         super::gateway::request(
             &super::root_dir()?,
             super::gateway::Endpoint::MonitorView,
@@ -197,7 +199,10 @@ pub async fn browser_monitor_frame(
 }
 
 fn projection_size(frame: &Value) -> Option<(f64, f64)> {
-    if frame["browserOpen"].as_bool() != Some(true) || frame["image"].as_str()?.is_empty() {
+    if frame["browserOpen"].as_bool() != Some(true)
+        || (frame["imageUnchanged"].as_bool() != Some(true)
+            && frame["image"].as_str().is_none_or(str::is_empty))
+    {
         return None;
     }
     let width = frame["width"].as_f64()?;

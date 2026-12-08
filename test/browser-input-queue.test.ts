@@ -19,6 +19,15 @@ it("runs in order and merges only waiting typing/scrolling for the same page", a
   ]);
 });
 
+it('merges both wheel axes, but does not overflow the horizontal limit', async () => {
+  const gate = deferred(), seen: BrowserInput[] = [];
+  const queue = new InputQueue(async input => { seen.push(input); if (seen.length === 1) await gate.promise; });
+  queue.push({action:'key',args:{key:'Tab'}});
+  for (const dx of [1500, 200, 500]) queue.push({action:'wheel',args:{dx,dy:12}});
+  gate.resolve(); await flush();
+  expect(seen.slice(1).map(x=>x.args)).toEqual([{dx:1700,dy:24},{dx:500,dy:12}]);
+});
+
 it("never replays a failed action and refuses an unbounded backlog", async () => {
   const gate = deferred();
   const run = vi.fn(async (input: BrowserInput) => { if (input.action === "key") { await gate.promise; throw new Error("rejected"); } });

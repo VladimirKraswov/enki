@@ -1,6 +1,14 @@
 // Trusted pixel projection of the real browser. Remote HTML never enters the
 // privileged Desktop WebView. No extra listener, exposed CDP or injected script.
-export function createView(getContext) {
+import { randomBytes } from 'node:crypto';
+
+export function projectFrame(frame, knownImage) {
+  if (!frame.image || !frame.imageKey || frame.imageKey !== knownImage) return frame;
+  const { image: _image, ...metadata } = frame;
+  return { ...metadata, imageUnchanged: true };
+}
+
+export function createView(getContext, { castIdleMs = 6000 } = {}) {
   let active;
   let cursor;
   let busy = false;
@@ -29,12 +37,9 @@ const FRAME_BUDGET_MS = 1600;
 // therefore cheaper and fresher than screenshot polling: no CDP screenshot per
 // poll, no cost at all while the page is static, and frames appear as soon as
 // something changes. A screenshot stays as the fallback path.
-const CAST_IDLE_MS = 6000;
 const CAST_PAINT_GRACE_MS = 180;
-// Pages with a live screencast. A Set (not a WeakMap) because idle shutdown
-// must be able to iterate them; entries are removed on close, resize and stop.
 const casts = new WeakMap();
-const castPages = new Set();
+const castIdle = new WeakMap();
 const castStarts = new WeakMap();
 const castEpochs = new WeakMap();
   const watched = new WeakSet();
@@ -132,24 +137,23 @@ const castEpochs = new WeakMap();
     const state = value && !value.isClosed() ? blocked.get(value) : null;
     return state ? { kind: state.kind, ...(state.type ? { type: state.type } : {}) } : null;
   };
-  let castIdle;
   async function stopCast(value) {
     if (!value) return;
+    clearTimeout(castIdle.get(value));
+    castIdle.delete(value);
     castEpochs.set(value, (castEpochs.get(value) || 0) + 1);
-    const cast = value && casts.get(value);
+    const cast = casts.get(value);
     if (!cast) return;
     casts.delete(value);
-    castPages.delete(value);
     await cast.session.send('Page.stopScreencast').catch(() => {});
     await cast.session.detach().catch(() => {});
   }
-  function idle() {
-    clearTimeout(castIdle);
-    castIdle = setTimeout(() => {
-      // Nobody is looking at the panel: stop encoding instead of burning CPU.
-      for (const value of [...castPages]) void stopCast(value).catch(() => {});
-    }, CAST_IDLE_MS);
-    castIdle.unref?.();
+  function observedNow(value) {
+    clearTimeout(castIdle.get(value));
+    // Polling a different tab must not keep this tab encoding in the background.
+    const timer = setTimeout(() => void stopCast(value).catch(() => {}), castIdleMs);
+    castIdle.set(value, timer);
+    timer.unref?.();
   }
   /** Start (or reuse) the screencast of one page at the current size. Failure
    * is not fatal: frame() falls back to a screenshot. */
@@ -180,7 +184,6 @@ const castEpochs = new WeakMap();
         maxWidth: size.width, maxHeight: size.height, everyNthFrame: 1 });
       if (value.isClosed() || castEpochs.get(value) !== epoch) { await session.detach().catch(() => {}); return; }
       casts.set(value, record);
-      castPages.add(value);
       return record;
     } catch { await session?.detach().catch(() => {}); }
   }
@@ -279,6 +282,14 @@ const castEpochs = new WeakMap();
     }
   }
   const lastFrames = new WeakMap();
+  const pixels = new WeakMap();
+  function keyFor(page, image, size) {
+    const old = pixels.get(page);
+    if (old?.image === image && old.width === size.width && old.height === size.height) return old.key;
+    const key = randomBytes(16).toString('hex');
+    pixels.set(page, { ...size, image, key });
+    return key;
+  }
   async function frame(context, observedPageId) {
     if (!context) return { browserOpen: false, tabs: [], busy: false, mode, blocked: null };
     const pages = context.pages();
@@ -293,7 +304,7 @@ const castEpochs = new WeakMap();
     const lastFrame = lastFrames.get(current);
     const retained = reason => ({ ...lastFrame, stale: true, staleReason: reason, busy, mode, blocked: blockState(current),
       cursor: lastFrame.cursor && Date.now() - lastFrame.cursor.at < 8000 ? lastFrame.cursor : null });
-    idle();
+    observedNow(current);
     // A warm screencast answers synchronously; a cold one is started in the
     // background so this frame is never delayed by stream setup.
     const warm = casts.get(current);
@@ -329,7 +340,7 @@ const castEpochs = new WeakMap();
       return { browserOpen: true, mode, tabs, url: capturedUrl, title,
         pageId: pageId(current), revision: paintedRevision, geometryRevision: capturedGeometry,
         scrollRevision: source?.scrollRevision ?? capturedScroll,
-        width: size.width, height: size.height, image, busy,
+        width: size.width, height: size.height, image, imageKey: keyFor(current, image, size), busy,
         ...(paintedRevision === revision ? {} : { stale: true, staleReason: 'paint' }),
         blocked: blockState(current),
         cursor: current === agentPage && cursor && Date.now() - cursor.at < 8000 ? cursor : null };
@@ -376,9 +387,10 @@ const castEpochs = new WeakMap();
         cursor = { ...cursor, x: args.endX, y: args.endY };
       }
     } else if (method === 'desktop/wheel') {
-      if (!Number.isFinite(args.dy) || Math.abs(args.dy) > 2000) throw new Error('Invalid wheel');
+      const dx = args.dx === undefined ? 0 : args.dx;
+      if (![dx, args.dy].every(n => Number.isFinite(n) && Math.abs(n) <= 2000)) throw new Error('Invalid wheel');
       observationEpoch++; scrolled();
-      await current.mouse.wheel(0, args.dy);
+      await current.mouse.wheel(dx, args.dy);
       return { applied: true, revision, scrollRevision };
     } else if (method === 'desktop/key') {
       if (!['Enter','Tab','Backspace','Delete','Escape','ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End','PageUp','PageDown','ControlOrMeta+a'].includes(args.key)) throw new Error('Invalid key');

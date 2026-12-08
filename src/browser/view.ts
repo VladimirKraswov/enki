@@ -4,6 +4,8 @@ export interface BrowserFrame {
   url?: string; title?: string; image?: string; width?: number; height?: number;
   pageId?: string; revision?: number;
   instanceId?: string;
+  imageKey?: string;
+  imageUnchanged?: boolean;
   geometryRevision?: number; scrollRevision?: number;
   scope?: { directory: string; engine: string; sessionID: string } | null;
   scopeKey?: string;
@@ -14,9 +16,20 @@ export interface BrowserFrame {
   stale?: boolean;
   staleReason?: string;
 }
-export function parseFrame(value: unknown, validatedImage?: string): BrowserFrame {
+export function parseFrame(value: unknown, validatedImage?: string, retained?: BrowserFrame): BrowserFrame {
   if (!value || typeof value !== "object") throw new Error("Некорректный кадр браузера.");
-  const f = value as BrowserFrame;
+  let f = value as BrowserFrame;
+  if ((f.imageKey !== undefined && (typeof f.imageKey !== 'string' || !/^[a-f0-9]{32}$/.test(f.imageKey)))
+      || (f.imageUnchanged !== undefined && typeof f.imageUnchanged !== 'boolean'))
+    throw new Error('Некорректный ключ кадра браузера.');
+  if (f.imageUnchanged) {
+    if (!f.browserOpen || f.image !== undefined || !f.imageKey || !retained?.image || retained.imageKey !== f.imageKey
+        || !f.pageId || f.pageId !== retained.pageId || !f.scopeKey || f.scopeKey !== retained.scopeKey
+        || !f.instanceId || f.instanceId !== retained.instanceId || f.width !== retained.width || f.height !== retained.height)
+      throw new Error('Нет исходного изображения браузера.');
+    f = { ...f, image: retained.image };
+    validatedImage = retained.image;
+  }
   if (typeof f.browserOpen !== "boolean" || typeof f.busy !== "boolean" || !Array.isArray(f.tabs)
       || f.tabs.length > 128 || f.tabs.some(t => !t || !Number.isInteger(t.index) || t.index < 0 || t.index >= 128 || (t.id !== undefined && (typeof t.id !== "string" || !/^[0-9]{1,20}$/.test(t.id))) || typeof t.title !== "string" || typeof t.url !== "string" || typeof t.active !== "boolean")
       || new Set(f.tabs.map(t => t.index)).size !== f.tabs.length)
@@ -51,7 +64,7 @@ export function olderBrowserFrame(next: BrowserFrame, previous?: BrowserFrame): 
 }
 
 export function browserChrome(frame: BrowserFrame) {
-  const { image, revision: _revision, geometryRevision: _geometry, scrollRevision: _scroll, ...chrome } = frame;
+  const { image, imageKey: _imageKey, imageUnchanged: _imageUnchanged, revision: _revision, geometryRevision: _geometry, scrollRevision: _scroll, ...chrome } = frame;
   if (chrome.staleReason === "paint") { delete chrome.stale; delete chrome.staleReason; }
   return { ...chrome, hasImage: !!image };
 }

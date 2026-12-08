@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { browserNative } from "../browser/integration";
-import { parseFrame, type BrowserFrame } from "../browser/view";
+import { browserChrome, parseFrame, type BrowserFrame } from "../browser/view";
 import { Icon } from "./Icon";
 import { listen } from "@tauri-apps/api/event";
 
@@ -14,12 +14,13 @@ export function BrowserMonitor() {
   const [error, setError] = useState("");
   const [changing, setChanging] = useState(false);
   const scopeRevision = useRef(0);
-  const observed = useRef<string | undefined>(undefined)
+  const observed = useRef<string | undefined>(undefined);
+  const retained = useRef<BrowserFrame | undefined>(undefined);
   const selectionEpoch = useRef(0);
   const [order, setOrder] = useState<string[]>([]);
   const [dragged, setDragged] = useState<string>();
   const [dropTarget, setDropTarget] = useState<string>();
-  const choose = (id: string) => { observed.current = id; selectionEpoch.current++; setFrame(undefined); setStale(false); };
+  const choose = (id: string) => { observed.current = id; retained.current = undefined; selectionEpoch.current++; setFrame(undefined); setStale(false); };
   const move = (from: string, to: string) => setOrder(previous => {
     if (from === to || !previous.includes(from) || !previous.includes(to)) return previous;
     const next = previous.filter(id => id !== from); next.splice(previous.indexOf(to), 0, from); return next;
@@ -28,29 +29,37 @@ export function BrowserMonitor() {
     let cancelled = false, failures = 0, revision = 0;
     let stop: (() => void) | undefined;
     void listen("browser-monitor://scope", () => {
-      revision++; scopeRevision.current++; selectionEpoch.current++; observed.current = undefined; setCatalog([]); setOrder([]); setDragged(undefined); setDropTarget(undefined); setFrame(undefined); setStale(false); setError(""); setChanging(false);
+      revision++; scopeRevision.current++; selectionEpoch.current++; observed.current = undefined; retained.current = undefined; setCatalog([]); setOrder([]); setDragged(undefined); setDropTarget(undefined); setFrame(undefined); setStale(false); setError(""); setChanging(false);
     }).then(unlisten => { if(cancelled) unlisten(); else stop = unlisten; }).catch(() => {});
     let timer: ReturnType<typeof setTimeout>;
     const poll = async () => {
       let delay = 800;
       try {
         const epoch = revision, selection = selectionEpoch.current;
-        const value = await browserNative<unknown>("browser_monitor_frame", observed.current ? { pageId: observed.current } : undefined);
+        const previous = retained.current;
+        const args = { ...(observed.current ? { pageId: observed.current } : {}), ...(previous?.imageKey ? { knownImage: previous.imageKey } : {}) };
+        const value = await browserNative<unknown>("browser_monitor_frame", Object.keys(args).length ? args : undefined);
         if (cancelled) return;
         if (epoch !== revision || selection !== selectionEpoch.current) { timer = setTimeout(() => void poll(), 100); return; }
         if (value !== null) {
-          const next = parseFrame(value);
+          const next = parseFrame(value, previous?.image, previous);
+          retained.current = next;
           if (observed.current && !next.tabs.some(t => t.id === observed.current)) observed.current = undefined;
-          setCatalog(next.tabs);
-          const ids = next.tabs.flatMap(t => t.id ? [t.id] : []);
-          setOrder(previous => [...previous.filter(id => ids.includes(id)), ...ids.filter(id => !previous.includes(id))]);
-          setFrame(next); setStale(false); failures = 0;
+          if (JSON.stringify(previous?.tabs) !== JSON.stringify(next.tabs)) {
+            setCatalog(next.tabs);
+            const ids = next.tabs.flatMap(t => t.id ? [t.id] : []);
+            setOrder(previous => [...previous.filter(id => ids.includes(id)), ...ids.filter(id => !previous.includes(id))]);
+          }
+          if (!previous || next.image !== previous.image || JSON.stringify(browserChrome(next)) !== JSON.stringify(browserChrome(previous)))
+            setFrame(next);
+          setStale(!!next.stale && next.staleReason !== 'paint'); failures = 0;
           delay = next.busy ? 250 : 500;
         } else {
           setStale(true); // Hidden window: never label retained pixels as current.
         }
       } catch {
         if (cancelled) return;
+        retained.current = undefined;
         setStale(true); failures++;
         delay = Math.min(4000, 500 * 2 ** failures);
       }

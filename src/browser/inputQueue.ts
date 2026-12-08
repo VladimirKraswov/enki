@@ -41,8 +41,13 @@ export class InputQueue {
         const text = String(tail.args.text ?? "") + String(next.args.text ?? "");
         if (textBytes(text) <= TEXT_LIMIT_BYTES) { tail.args.text = text; return true; }
       } else if (next.action === "wheel") {
+        const dx = Number(tail.args.dx ?? 0) + Number(next.args.dx ?? 0);
         const dy = Number(tail.args.dy) + Number(next.args.dy);
-        if (Math.abs(dy) <= WHEEL_LIMIT) { tail.args.dy = dy; return true; }
+        if (Math.abs(dx) <= WHEEL_LIMIT && Math.abs(dy) <= WHEEL_LIMIT) {
+          if (tail.args.dx !== undefined || next.args.dx !== undefined) tail.args.dx = dx;
+          tail.args.dy = dy;
+          return true;
+        }
       }
     }
     if (this.waiting.length >= this.limit) return false;

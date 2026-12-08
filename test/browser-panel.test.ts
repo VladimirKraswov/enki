@@ -77,6 +77,43 @@ it("pauses frame capture while a native file chooser is open and resumes after i
     await act(async () => vi.advanceTimersByTimeAsync(1000)); expect(views()).toBeGreaterThan(during);
   } finally { delete (document as { hidden?: boolean }).hidden; }
 });
+it('stops polling while hidden and refreshes immediately on return', async () => {
+  let hidden=false;
+  Object.defineProperty(document,'hidden',{configurable:true,get:()=>hidden});
+  try {
+    await mount();
+    hidden=true; document.dispatchEvent(new Event('visibilitychange'));
+    await act(async()=>vi.advanceTimersByTimeAsync(3000));
+    expect(views()).toBe(1);
+    hidden=false;
+    await act(async()=>document.dispatchEvent(new Event('visibilitychange')));
+    expect(views()).toBe(2);
+  } finally { delete (document as { hidden?: boolean }).hidden; }
+});
+it('reuses unchanged pixels, refreshes chrome, then discards pixels from the previous tab', async () => {
+  visible();
+  try {
+    const first = { ...frame, pageId:'1', revision:1, instanceId:'instance', imageKey:'a'.repeat(32) };
+    const {image: _image, ...delta} = first;
+    let next: unknown = first;
+    fake.invoke.mockImplementation(async command => command === 'browser_view' ? next : undefined);
+    await mount();
+    const image = document.querySelector('img');
+    next = { ...delta, title:'New title', busy:true, imageUnchanged:true };
+    await act(async () => vi.advanceTimersByTimeAsync(300));
+    expect(fake.invoke).toHaveBeenLastCalledWith('browser_view', {knownImage:first.imageKey});
+    expect(document.querySelector('img')).toBe(image);
+    expect(document.querySelector('footer [role="status"]')?.textContent).toContain('Агент действует');
+    next = { ...first, revision:2, pageId:'2', image:'/9k/', imageKey:'b'.repeat(32) };
+    await act(async () => vi.advanceTimersByTimeAsync(300));
+    expect(image?.isConnected).toBe(false);
+    expect(document.querySelector('img')?.src).toMatch(/\/9k\/$/);
+    next = { ...delta, revision:3, imageUnchanged:true };
+    await act(async () => vi.advanceTimersByTimeAsync(1200));
+    expect(fake.invoke).toHaveBeenLastCalledWith('browser_view', undefined);
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain('Нет свежего кадра');
+  } finally { delete (document as { hidden?: boolean }).hidden; }
+});
 it("does not overwrite an address the user is typing when the page URL changes", async () => {
   visible();
   try {
@@ -181,6 +218,23 @@ it("debounces resize bursts, blocks stale input and waits for the matching viewp
   } finally { delete (document as { hidden?: boolean }).hidden; }
 });
 
+it('unlocks usable controls after a rejected viewport resize without retrying it', async () => {
+  let resize!: ResizeObserverCallback;
+  vi.stubGlobal('ResizeObserver', class { constructor(callback: ResizeObserverCallback) { resize=callback; } observe() {} disconnect() {} });
+  fake.invoke.mockImplementation(async (name,args) => {
+    if(name==='browser_view') return frame;
+    if(args.action==='resize') throw new Error('resize rejected');
+  });
+  visible();
+  try {
+    await mount();
+    await act(async()=>resize([{contentRect:{width:640,height:480}} as ResizeObserverEntry],{} as ResizeObserver));
+    await act(async()=>vi.advanceTimersByTimeAsync(750));
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain('Не удалось изменить размер');
+    expect(document.querySelector<HTMLButtonElement>('[aria-label="Новая вкладка браузера"]')?.disabled).toBe(false);
+    expect(fake.invoke.mock.calls.filter(([name,args])=>name==='browser_input'&&args.action==='resize')).toHaveLength(1);
+  } finally { delete (document as { hidden?: boolean }).hidden; }
+});
 it("binds a click to decoded pixels rather than a newer frame still loading", async () => {
   const original = { ...frame, pageId: "page", revision: 1 };
   fake.invoke.mockImplementation(async command => command === "browser_view" ? original : undefined);
