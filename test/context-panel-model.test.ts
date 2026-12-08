@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { linkedPath, projectFile, safeLabel, sessionContext, sessionSources, subagentRuns } from "../src/state/taskContext";
+import { linkedPath, projectFile, safeLabel, sessionContext, sessionSources } from "../src/state/taskContext";
 import { emptySessionChat } from "../src/state/chatReducer";
 it("uses actual source attachments and completed outputs, deduplicates paths and ignores incomplete writes", () => {
  const chat=emptySessionChat(); chat.messageOrder=["u","a"];
@@ -19,7 +19,7 @@ it("never previews traversal, sibling directories or unrelated absolute files th
  expect(projectFile("../private/key","/project")).toBeNull();expect(projectFile("/project-other/key","/project")).toBeNull();
  expect(projectFile("src/main.ts","/project")).toBe("src/main.ts");expect(projectFile("C:\\Work\\src\\a.ts","C:\\Work")).toBe("src/a.ts");
 });
-it("does not manufacture context for an empty or unloaded chat",()=>expect(sessionContext()).toEqual({sources:[],results:[]}));
+it("does not manufacture context for an empty or unloaded chat",()=>expect(sessionContext()).toEqual({sources:[],results:[],runs:new Map()}));
 it("orders results by latest mention, keeps provenance and accepts file URLs with line anchors",()=>{
  const chat=emptySessionChat();chat.messageOrder=["a1","a2"];
  chat.messages.a1={id:"a1",sessionID:"s",role:"assistant",time:{created:1}};chat.messages.a2={id:"a2",sessionID:"s",role:"assistant",time:{created:2}};
@@ -34,7 +34,25 @@ it("orders results by latest mention, keeps provenance and accepts file URLs wit
 it("labels only task-reported child sessions as subagents",()=>{
  const chat=emptySessionChat();chat.messageOrder=["a"];chat.messages.a={id:"a",sessionID:"s",role:"assistant",time:{created:1}};chat.partsByMessage={a:["t"]};
  chat.parts={t:{id:"t",messageID:"a",sessionID:"s",type:"tool",tool:"task",state:{status:"error",metadata:{sessionId:"child"}}}};
- expect([...subagentRuns(chat).values()]).toEqual([{sessionID:"child",messageID:"a",status:"error"}]);expect(subagentRuns().size).toBe(0);
+ expect([...sessionContext(chat).runs.values()]).toEqual([{sessionID:"child",messageID:"a",status:"error"}]);
+});
+it("visits each part once for all context sections and skips assistant parts in the attachment viewer", () => {
+ const chat = emptySessionChat();
+ chat.messageOrder = ["u", "a"];
+ chat.messages.u = { id:"u", sessionID:"s", role:"user", time:{created:1} };
+ chat.messages.a = { id:"a", sessionID:"s", role:"assistant", time:{created:2} };
+ chat.partsByMessage = {u:["file"], a:["reply"]};
+ const reads: string[] = [];
+ chat.parts = new Proxy({
+   file:{id:"file",messageID:"u",sessionID:"s",type:"file",filename:"input.txt"},
+   reply:{id:"reply",messageID:"a",sessionID:"s",type:"text",text:"[Result](/project/report.md)"},
+ }, {get(target, key) { reads.push(String(key)); return Reflect.get(target, key); }});
+ const context = sessionContext(chat);
+ expect(reads).toEqual(["file", "reply"]);
+ expect(context.results.map(result => result.path)).toEqual(["/project/report.md"]);
+ reads.length = 0;
+ expect(sessionSources(chat)).toEqual(context.sources);
+ expect(reads).toEqual(["file"]);
 });
 it("renders control and bidirectional characters inertly and bounds long names",()=>{
  const rlo=String.fromCharCode(0x202e);

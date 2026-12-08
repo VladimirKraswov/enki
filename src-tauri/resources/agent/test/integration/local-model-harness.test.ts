@@ -5,7 +5,7 @@ import { afterEach, expect, it } from "vitest";
 import { fauxProvider } from "@earendil-works/pi-ai";
 import { fauxAssistantMessage, fauxToolCall, type FauxResponseStep } from "../../src/sdk/testing.ts";
 import { WORK_QUALITY_CONTEXT } from "../../src/policy/workQuality.ts";
-import { gate, harness, newSession, promptCommand, type Harness } from "../helpers.ts";
+import { harness, newSession, promptCommand, type Harness } from "../helpers.ts";
 
 let h: Harness;
 afterEach(async () => { await h?.stop(); });

@@ -6,14 +6,12 @@ import { validateCommand, type CommandReceipt, type PromptCommand } from "../pro
 import type { Database } from "../store/db.ts";
 import type { EventJournal } from "../store/events.ts";
 import type { SessionRecord } from "../sessions/catalog.ts";
-import { EditorDraftCas, isDraft, type DraftReceipt, type DraftSnapshot } from "./draft-cas.ts";
+import { EditorDraftCas, isDraft, type DraftSnapshot } from "./draft-cas.ts";
 import { PluginSurfaceState, initialSurfaceState, validSurfaceState } from "./surface-state.ts";
 import { EnkiVirtualTerminal } from "./virtual-terminal.ts";
 import { SessionComponentHost } from "./component-host.ts";
 import { loadSdkUiCompat, type SdkUiCompat } from "./sdk-ui-compat.ts";
-import type { PluginHostPorts } from "./sdk-ports.ts";
 import { isInput, isResize, sameScope, type SurfaceAttachment, type UiFrame, type UiScope } from "./protocol.ts";
-import type { SubmitRequest } from "./host-ports.ts";
 
 /** Native methods must validate the active window/user gesture before touching
  * clipboard or opening a URL. The runtime never falls back to shell/OSC52. */

@@ -57,27 +57,28 @@ class Remote:
             raise self.Fault(400, f'Некорректный идентификатор {field}.')
         return value
 
-    def bounded(self, value, limit=2 * 1024 * 1024):
+    def encode_bounded(self, value, limit=2 * 1024 * 1024):
         try:
-            raw = encode(value).encode()
+            raw = encode(value)
+            size = len(raw.encode('utf-8'))
         except (TypeError, ValueError):
             raise self.Fault(400, 'Некорректные данные.')
-        if len(raw) > limit:
+        if size > limit:
             raise self.Fault(413, 'Снимок или команда слишком велики.')
-        return value
+        return raw
 
     def sync(self, actor, data):
         # One atomic revisioned snapshot: overview and watched detail together.
         if not isinstance(data, dict) or not isinstance(data.get('overview'), dict):
             raise self.Fault(400, 'Нужен снимок устройства.')
-        overview = self.bounded(data['overview'])
+        overview = data['overview']
+        overview_raw = self.encode_bounded(overview)
         detail = data.get('detail')
+        detail_raw = None
         if detail is not None:
             if not isinstance(detail, dict) or not ID.fullmatch(str(detail.get('session', ''))):
                 raise self.Fault(400, 'Некорректный снимок сессии.')
-            detail = self.bounded(detail, 4 * 1024 * 1024)
-        overview_raw = encode(overview)
-        detail_raw = encode(detail) if detail is not None else None
+            detail_raw = self.encode_bounded(detail, 4 * 1024 * 1024)
         now = int(time.time() * 1000)
         changed = False
         with self.lock, self.connection() as c:
@@ -114,7 +115,7 @@ class Remote:
         if not isinstance(data, dict) or type(data.get('ok')) is not bool:
             raise self.Fault(400, 'Нужен результат команды.')
         id_ = self.identity(data.get('id'))
-        result = self.bounded(data.get('result'), 256 * 1024)
+        result_raw = self.encode_bounded(data.get('result'), 256 * 1024)
         now = int(time.time() * 1000)
         with self.lock, self.connection() as c:
             row = c.execute('SELECT state FROM remote_commands WHERE id=? AND device=?', (id_, actor['id'])).fetchone()
@@ -124,7 +125,7 @@ class Remote:
                 return {'id': id_, 'state': row['state'], 'duplicate': True}
             state = 'done' if data['ok'] else 'error'
             c.execute('UPDATE remote_commands SET state=?,result=?,updated=? WHERE id=?',
-                      (state, encode(result), now, id_))
+                      (state, result_raw, now, id_))
         return {'id': id_, 'state': state}
 
     def overview(self, query=None):
@@ -220,17 +221,17 @@ class Remote:
             raise self.Fault(400, 'Нужна сессия.')
         id_ = data.get('id') or str(uuid.uuid4())
         self.identity(id_, 'command')
-        raw_payload = data.get('payload', {})
-        if not isinstance(raw_payload, dict):
+        payload = data.get('payload', {})
+        if not isinstance(payload, dict):
             raise self.Fault(400, 'Нужны параметры команды.')
-        payload = self.bounded(raw_payload, 512 * 1024)
+        payload_raw = self.encode_bounded(payload, 512 * 1024)
         now = int(time.time() * 1000)
         with self.lock, self.connection() as c:
             if not c.execute('SELECT 1 FROM devices WHERE id=? AND revoked=0', (device,)).fetchone():
                 raise self.Fault(404, 'Устройство не подключено.')
             old = c.execute('SELECT * FROM remote_commands WHERE id=?', (id_,)).fetchone()
             if old:
-                if old['device'] != device or old['session'] != session or old['kind'] != kind or old['payload'] != encode(payload):
+                if old['device'] != device or old['session'] != session or old['kind'] != kind or old['payload'] != payload_raw:
                     raise self.Fault(409, 'ID команды уже использован для другой операции.')
                 return self.command_card(old)
             if kind == 'session.create' and session is not None:
@@ -243,7 +244,7 @@ class Remote:
                 if not target or now-target['updated'] >= 15_000 or not isinstance(caps, dict) or caps.get('createProject') is not True:
                     raise self.Fault(409, 'Устройство не подтвердило поддержку создания проекта. Обновите Enki или проверьте подключение.')
             c.execute('INSERT INTO remote_commands VALUES(?,?,?,?,?,?,?,?,?)',
-                      (id_, device, session, kind, encode(payload), 'queued', None, now, now))
+                      (id_, device, session, kind, payload_raw, 'queued', None, now, now))
             row = c.execute('SELECT * FROM remote_commands WHERE id=?', (id_,)).fetchone()
         return self.command_card(row)
 

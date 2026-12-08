@@ -41,7 +41,7 @@ import { shutdownPluginUi, type NativeUiScope } from "../plugin-ui/runtime.ts";
 import { isReadOnlyOrigin, SCHEMA_VERSION, SDK_VERSION, type MessageDTO, type ModelRef, type PromptPart, type ScheduleDTO, type SessionStatusDTO } from "../protocol.ts";
 import { PromptQueue } from "../queue/queue.ts";
 import { Scheduler } from "../schedule/scheduler.ts";
-import { assertPinnedSdk, createModelRuntime, findModel, isThinkingLevel, qualifiedResourceSpec, refreshCredentialSnapshot, trustStore, type ResourceSpec, type SdkCredential, type SdkExtension, type SdkModelRuntime, type SettingsSpec } from "../sdk/adapter.ts";
+import { assertPinnedSdk, createModelRuntime, findModel, isThinkingLevel, qualifiedResourceSpec, refreshCredentialSnapshot, trustStore, type ResourceSpec, type SdkExtension, type SdkModelRuntime, type SettingsSpec } from "../sdk/adapter.ts";
 import { SessionCatalog, type SessionRecord } from "../sessions/catalog.ts";
 import { SessionShards } from "../sessions/rehome.ts";
 import { staleRunningStatuses } from "../sessions/status-reset.ts";

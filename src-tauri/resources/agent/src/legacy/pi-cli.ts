@@ -9,7 +9,7 @@ import { SESSION_LAYOUT } from "../platform/paths.ts";
 import { validRules, type SessionCatalog } from "../sessions/catalog.ts";
 import { text, type Database } from "../store/db.ts";
 import { absoluteDirectory, MAX_TRANSCRIPT_BYTES, object, runtimePiBytes, validatePiBytes, validPiId } from "./pi-jsonl.ts";
-import { cleanupIssue, directory, HASH, identity, JOB, readStable, shaBytes, shaFile, syncDirectory, unchanged, validOrigin, writeOwned } from "./files.ts";
+import { cleanupIssue, directory, HASH, identity, JOB, readStable, shaBytes, syncDirectory, unchanged, validOrigin, writeOwned } from "./files.ts";
 
 export interface PiCliMeta {
   id: string; directory: string; title: string; created: number; updated: number;

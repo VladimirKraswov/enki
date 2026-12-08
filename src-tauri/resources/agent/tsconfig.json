@@ -19,6 +19,8 @@
     "verbatimModuleSyntax": true,
     "skipLibCheck": true,
     "noEmit": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
     "paths": {
       "@modelcontextprotocol/sdk/*": [
         "./node_modules/@modelcontextprotocol/sdk/dist/esm/*"

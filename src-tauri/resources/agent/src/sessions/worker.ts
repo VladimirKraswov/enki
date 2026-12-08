@@ -8,7 +8,7 @@ import { SessionUi, type WorkerUiPorts } from "../plugin-ui/runtime.ts";
 import type { CommandReceipt, MessageDTO, ModelRef, PromptCommand, PromptPart, SessionStatusDTO } from "../protocol.ts";
 import { steeringText } from "../policy/prompt.ts";
 import {
-  ownedSessionFile, appendRecoveryToolResult, bindSessionUi, openSessionReader, openReadableSessionReader, contextUsage, estimateSessionContext, findModel, isThinkingLevel, openAgentSession, sessionReaderOf, shutdownSession,
+  ownedSessionFile, appendRecoveryToolResult, bindSessionUi, openReadableSessionReader, contextUsage, estimateSessionContext, findModel, isThinkingLevel, openAgentSession, sessionReaderOf,
   IMAGE_TOKEN_ALLOWANCE, type SessionContextEstimate,
   setSessionCompaction, catalogSnapshot,
   type SdkAssistantMessage, type SdkEvent, type SdkImage, type SdkModel, type SdkModelRuntime, type SdkSession, type SdkSessionRuntime, type SdkCommandActions, type ResourceSpec, type SettingsSpec,

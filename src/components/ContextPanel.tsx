@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { store, useAppState } from "../state/store";
-import { safeLabel, sessionContext, subagentRuns, type ContextFile, type SubagentRun } from "../state/taskContext";
+import { safeLabel, sessionContext, type ContextFile, type SubagentRun } from "../state/taskContext";
 import { taskScheduler } from "../schedules/tasks";
 import { attachmentScope } from "../attachments/drafts";
 import { focusComposer, requestComposerFiles } from "../attachments/composerBridge";
@@ -40,7 +40,6 @@ function ContextContents({ server, sid, directory, active }: { server: string; s
   // The reducer retains the chat container while replacing changed parts.
   // Cache individual part facts, not the mutable container, so streams stay live.
   const context = sessionContext(chat);
-  const runs = subagentRuns(chat);
   const scope = attachmentScope(server, directory, sid);
   const [notice, setNotice] = useState("");
   const [proposed, setProposed] = useState<Outcome | null>(null);
@@ -101,7 +100,7 @@ function ContextContents({ server, sid, directory, active }: { server: string; s
     <FileSection id="results" title="Результаты" files={context.results} empty="Результатов пока нет."
       action={{ label: "Подготовить запрос на создание результата", disabled: !sid, run: draftResult }}
       icon="file" describe={resultOrigin} onOpen={jump} />
-    <ChildrenSection sid={sid} directory={directory} connected={s.connection.phase === "connected"} runs={runs} />
+    <ChildrenSection sid={sid} directory={directory} connected={s.connection.phase === "connected"} runs={context.runs} />
     <FileSection id="sources" title="Источники" files={context.sources} empty="Источников пока нет."
       action={{ label: "Добавить источник в черновик", disabled: !sid || !!s.ui.sending, run: addSource }}
       icon="folder" describe={f => f.mime ? `Вложение · ${safeLabel(f.mime, 60)}` : "Вложение"} onOpen={jump} />

@@ -4,6 +4,7 @@ import json
 import threading
 import time
 import unittest
+from unittest.mock import patch
 from test_http import HTTP
 from test_hub import m
 
@@ -48,6 +49,21 @@ class RemoteAPI(unittest.TestCase):
         detail = self.h.remote.session({'device':[self.mac['id']],'session':['session-1']})
         self.assertEqual(detail['detail']['messages'][0]['info']['role'],'user')
         self.assertEqual(detail['commands'][0]['state'],'done')
+
+    def test_sync_encodes_each_snapshot_once(self):
+        overview = {'version': 'fixture', 'sessions': []}
+        detail = {'session': 'fixture', 'messages': [{'text': 'Результат'}]}
+        with patch.object(m._remote_module, 'encode', wraps=m._remote_module.encode) as encode:
+            first = self.h.remote.sync(self.mac, {'overview': overview, 'detail': detail})
+            self.assertEqual([call.args[0] for call in encode.call_args_list], [overview, detail])
+        second = self.h.remote.sync(self.mac, {'overview': overview, 'detail': detail})
+        self.assertEqual(second['revision'], first['revision'])
+        self.assertEqual(second['detailRevision'], first['detailRevision'])
+        with self.assertRaises(m.Fault) as error:
+            self.h.remote.sync(self.mac, {'overview': {'text': 'я' * (1024 * 1024)}})
+        self.assertEqual(error.exception.status, 413)
+        device = next(d for d in self.h.remote.overview()['devices'] if d['id'] == self.mac['id'])
+        self.assertEqual(device['revision'], first['revision'])
 
     def test_revisioned_atomic_detail_and_long_poll_wakeup(self):
         overview = {'version':'2.0.72','sessions':[], 'providers':{'all':[]}, 'settings':{}}

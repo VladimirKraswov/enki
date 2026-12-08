@@ -1,4 +1,4 @@
-import type { AgentSession, ExtensionUIContext, ExtensionWidgetOptions } from "@earendil-works/pi-coding-agent";
+import type { ExtensionUIContext, ExtensionWidgetOptions } from "@earendil-works/pi-coding-agent";
 import type { CustomFactory, CustomOptions, PluginHostPorts, WidgetFactory } from "./sdk-ports.ts";
 
 /** Complete method surface; all execution is delegated to mandatory real worker ports. */

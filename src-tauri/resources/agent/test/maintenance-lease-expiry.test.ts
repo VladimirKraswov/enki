@@ -41,7 +41,7 @@ it("an expired fence is not reported as held by the next snapshot", () => {
     const data = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "enki-maint-")));
     const runtime = runtimeFake();
     const lease = acquireStartLease(data);
-    const maintenance = new DaemonMaintenance(data, identity, runtime as never, lease.nonce);
+    new DaemonMaintenance(data, identity, runtime as never, lease.nonce);
     const marker = JSON.parse(fs.readFileSync(path.join(data, "daemon-maintenance.json"), "utf8"));
     expect(marker.op).toBe("maintenance");
     vi.advanceTimersByTime(MAINTENANCE_TTL_MS + 1_000);

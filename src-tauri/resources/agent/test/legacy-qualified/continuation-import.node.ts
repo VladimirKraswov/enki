@@ -5,7 +5,7 @@ import path from "node:path";
 import test, { type TestContext } from "node:test";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { setup, seed } from "./continuation-fixture.ts";
+import { setup } from "./continuation-fixture.ts";
 import { validatePiBytes } from "../../src/legacy/pi-jsonl.ts";
 import type { SessionRecord } from "../../src/sessions/catalog.ts";
 /** The archive's continuation link; any other origin kind is itself a failure. */

@@ -9,7 +9,7 @@ export interface ContextFile {
   key: string; name: string; messageID: string; path?: string; mime?: string; url?: string;
   origin?: ResultOrigin; at?: number;
 }
-export interface ContextSnapshot { sources: ContextFile[]; results: ContextFile[] }
+export interface ContextSnapshot { sources: ContextFile[]; results: ContextFile[]; runs: Map<string, SubagentRun> }
 /** A child session that a `task` tool call in this chat reported starting. */
 export interface SubagentRun { sessionID: string; messageID: string; status: "pending" | "running" | "completed" | "error" }
 
@@ -41,7 +41,6 @@ export function linkedPath(target: string): string | null {
 }
 
 interface PartFacts {
-  file?: { name: string; mime?: string };
   outputs: { path: string; origin: ResultOrigin }[];
   subagent?: { sessionID: string; status: SubagentRun["status"] };
 }
@@ -53,7 +52,6 @@ function partFacts(p: MessagePart): PartFacts {
   const cached = facts.get(p);
   if (cached) return cached;
   const out: PartFacts = { outputs: [] };
-  if (p.type === "file") out.file = { name: safeLabel(p.filename || "Вложение"), mime: p.mime };
   if (p.type === "patch") {
     const files = (p as MessagePart & { files?: unknown }).files;
     if (Array.isArray(files)) for (const file of files) if (validPath(file)) out.outputs.push({ path: file, origin: "patch" });
@@ -77,70 +75,49 @@ function partFacts(p: MessagePart): PartFacts {
   return out;
 }
 
-function eachPart(chat: SessionChatState, visit: (part: MessagePart, facts: PartFacts, role: string | undefined, at: number | undefined) => void) {
+function appendSources(sources: ContextFile[], part: MessagePart, at: number | undefined): void {
+  if (part.type === "file") sources.push({ key: part.id, name: safeLabel(part.filename || "Вложение"), mime: part.mime, url: part.url, messageID: part.messageID, at });
+  const archive = archiveReference(part.metadata?.arvelaAttachment);
+  if (archive) sources.push({ key: part.id, name: safeLabel(archive.name), mime: "application/zip", url: archive.url, messageID: part.messageID, at });
+}
+
+function eachPart(chat: SessionChatState | undefined, includeAssistant: boolean, visit: (part: MessagePart, role: "user" | "assistant", at: number | undefined) => void): void {
+  if (!chat) return;
   for (const id of chat.messageOrder) {
     const message = chat.messages[id];
-    for (const pid of chat.partsByMessage[id] || []) {
-      const p = chat.parts[pid];
-      if (p && !p.ignored) visit(p, partFacts(p), message?.role, message?.time?.created);
+    const role = message?.role;
+    if (role !== "user" && !(includeAssistant && role === "assistant")) continue;
+    const at = message.time?.created;
+    for (const pid of chat.partsByMessage[id] ?? []) {
+      const part = chat.parts[pid];
+      if (part && !part.ignored) visit(part, role, at);
     }
   }
 }
 
-/**
- * Derive actual inputs/outputs from the loaded transcript, newest first, without
- * following links or reading files. Sources are files the user attached; results
- * are completed file writes and explicit local-file links in answers.
- */
+/** Derive attachments, results and task-reported children from the loaded transcript in one pass. */
 export function sessionContext(chat?: SessionChatState): ContextSnapshot {
   const sources: ContextFile[] = [], results = new Map<string, ContextFile>();
-  if (!chat) return { sources, results: [] };
-  eachPart(chat, (p, f, role, at) => {
-    if (f.file && role === "user") sources.push({ key: p.id, name: f.file.name, mime: f.file.mime, url: p.url, messageID: p.messageID, at });
-    const archive = !p.ignored && role === 'user' ? archiveReference(p.metadata?.arvelaAttachment) : undefined;
-    if (archive) sources.push({key: p.id, name: safeLabel(archive.name), mime: 'application/zip', url: archive.url, messageID: p.messageID, at});
-    if (role !== "assistant") return;
-    for (const { path: raw, origin } of f.outputs) {
+  const runs = new Map<string, SubagentRun>();
+  eachPart(chat, true, (part, role, at) => {
+    if (role === "user") { appendSources(sources, part, at); return; }
+    const { outputs, subagent } = partFacts(part);
+    if (subagent) runs.set(subagent.sessionID, { ...subagent, messageID: part.messageID });
+    for (const { path: raw, origin } of outputs) {
       const path = normalizeLocalPath(raw);
       // Re-inserting moves a path to its latest mention.
       results.delete(path);
-      results.set(path, { key: path, path, name: safeLabel(path.split("/").filter(Boolean).pop() || path), messageID: p.messageID, origin, at });
+      results.set(path, { key: path, path, name: safeLabel(path.split("/").filter(Boolean).pop() || path), messageID: part.messageID, origin, at });
     }
   });
-  return { sources: sources.reverse(), results: [...results.values()].reverse() };
+  return { sources: sources.reverse(), results: [...results.values()].reverse(), runs };
 }
 
-/**
- * Only `sessionContext(chat).sources` (files the user attached), visiting user
- * messages only: assistant parts (tool output, long answers) are not scanned,
- * so an open attachment viewer stays cheap while chats stream.
- */
+/** Attachment controls don't visit assistant parts while an answer streams. */
 export function sessionSources(chat?: SessionChatState): ContextFile[] {
   const sources: ContextFile[] = [];
-  if (!chat) return sources;
-  for (const id of chat.messageOrder) {
-    const message = chat.messages[id];
-    if (message?.role !== "user") continue;
-    for (const pid of chat.partsByMessage[id] || []) {
-      const p = chat.parts[pid];
-      if (!p || p.ignored) continue;
-      const f = partFacts(p), at = message.time?.created;
-      if (f.file) sources.push({ key: p.id, name: f.file.name, mime: f.file.mime, url: p.url, messageID: p.messageID, at });
-      const archive = archiveReference(p.metadata?.arvelaAttachment);
-      if (archive) sources.push({ key: p.id, name: safeLabel(archive.name), mime: 'application/zip', url: archive.url, messageID: p.messageID, at });
-    }
-  }
+  eachPart(chat, false, (part, _, at) => appendSources(sources, part, at));
   return sources.reverse();
-}
-
-/** Child sessions this chat's `task` calls reported. Other children (forks, …) are not subagents. */
-export function subagentRuns(chat?: SessionChatState): Map<string, SubagentRun> {
-  const runs = new Map<string, SubagentRun>();
-  if (!chat) return runs;
-  eachPart(chat, (p, f, role) => {
-    if (f.subagent && role === "assistant") runs.set(f.subagent.sessionID, { ...f.subagent, messageID: p.messageID });
-  });
-  return runs;
 }
 
 export function projectFile(path: string, directory: string): string | null {

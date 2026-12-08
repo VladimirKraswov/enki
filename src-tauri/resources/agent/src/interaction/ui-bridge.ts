@@ -1,5 +1,5 @@
 // Real extension UI: native broker dialogs + runtime-owned TUI/editor host.
-import type { SdkSession, SdkUiContext } from "../sdk/adapter.ts";
+import type { SdkUiContext } from "../sdk/adapter.ts";
 import type { EventJournal } from "../store/events.ts";
 import type { InteractionBroker } from "./broker.ts";
 import type { SessionUi } from "../plugin-ui/runtime.ts";

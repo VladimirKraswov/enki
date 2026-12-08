@@ -187,7 +187,6 @@ describe("steering, editing and attachments", () => {
   });
 
   it("publishes the current view on settle so a stale correction disappears from clients", () => {
-    const journal = (db as unknown as { events?: never });
     const before = db.all("SELECT COUNT(*) AS n FROM events WHERE type='queue.updated'").map(r => Number((r as { n: number }).n))[0];
     queue.notify("s1", "/p");
     const after = db.all("SELECT COUNT(*) AS n FROM events WHERE type='queue.updated'").map(r => Number((r as { n: number }).n))[0];
