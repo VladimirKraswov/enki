@@ -57,7 +57,7 @@ it("explains native permission refusal without exposing the raw WebKit error or 
 });
 it("records and transcribes even when Web Audio never resumes", async () => {
   const stop = vi.fn();
-  capture.mockResolvedValue({ getTracks: () => [{ stop }] });
+  capture.mockResolvedValue({ getTracks: () => [{ stop, readyState: "live", muted: false }] });
   resume.mockReturnValue(new Promise<void>(() => {}));
   vi.stubGlobal("AudioContext", class {
     resume = resume; close = close;
@@ -81,15 +81,14 @@ it("records and transcribes even when Web Audio never resumes", async () => {
   fake.transcribe.mockResolvedValue("распознано");
   await click("Надиктовать");
   expect(capture).toHaveBeenCalledOnce();
-  // Два старта: пре-ролл во время подготовки и основная запись.
-  expect(started).toHaveBeenCalledTimes(2);
+  // The encoder that warmed up must remain the one capturing the first words.
+  expect(started).toHaveBeenCalledOnce();
   expect(document.querySelectorAll('button[aria-label="Остановить диктовку"]')).toHaveLength(1);
   expect(document.querySelector('button[aria-label="Отменить диктовку"]')).toBeNull();
   await click("Остановить диктовку");
   await act(async()=>{await vi.waitFor(()=>expect(stop).toHaveBeenCalledOnce());});
-  // Два независимых фрагмента — пре-ролл и основная запись — распознаются оба,
-  // поэтому ни одно слово не теряется и ничего не дублируется.
   expect(fake.transcribe).toHaveBeenCalledOnce();
+  expect(fake.transcribe.mock.calls[0][0].size).toBe(new Blob(['first-checkpoint', 'fixture-audio']).size);
   expect(fake.appendDictation).toHaveBeenCalledWith(expect.any(String), expect.any(String), "распознано",expect.any(String));
   expect(stop).toHaveBeenCalledOnce();
 });
@@ -106,7 +105,7 @@ it("keeps the composer in recording layout until cancellation completes", async 
   await click("Отменить диктовку");
   expect(onActiveChange).toHaveBeenLastCalledWith(false);
   const stop = vi.fn();
-  await act(async () => finish({ getTracks: () => [{ stop }] }));
+  await act(async () => finish({ getTracks: () => [{ stop, readyState: "live", muted: false }] }));
   expect(onActiveChange).toHaveBeenLastCalledWith(false);
   expect(capture).toHaveBeenCalledOnce();
   expect(stop).toHaveBeenCalledOnce();
@@ -116,7 +115,7 @@ it("stops a late granted microphone stream after cancellation without transcript
   capture.mockReturnValue(new Promise(resolve => { finish = resolve; }));
   const stop = vi.fn();
   await click("Надиктовать"); await click("Отменить диктовку");
-  await act(async () => finish({ getTracks: () => [{ stop }] }));
+  await act(async () => finish({ getTracks: () => [{ stop, readyState: "live", muted: false }] }));
   expect(stop).toHaveBeenCalledOnce(); expect(fake.transcribe).not.toHaveBeenCalled();
   expect(fake.appendDictation).not.toHaveBeenCalled();
 });
@@ -165,7 +164,7 @@ it('a question keeps its send fence while unsent audio awaits recovery',async()=
 });
 
 it('does not invite speech until a real audio checkpoint arrives, and cleans up after cancellation',async()=>{
- const stop=vi.fn();fake.transcribe.mockResolvedValue('текст');capture.mockResolvedValue({getTracks:()=>[{stop}]});
+ const stop=vi.fn();fake.transcribe.mockResolvedValue('текст');capture.mockResolvedValue({getTracks:()=>[{stop,readyState:"live",muted:false}]});
  let recorder:any;
  vi.stubGlobal('MediaRecorder',class{
   static isTypeSupported(){return true;} state='inactive';mimeType='audio/webm';ondataavailable:any;onstop:any;

@@ -122,7 +122,7 @@ it('creates independently headed clips, checkpoints partial audio, and flush wai
         stop() { this.state = 'inactive'; this.ondataavailable({ data: new Blob(['tail']) }); this.onstop(); }
     });
     const context = { state: 'running', close: async () => { }, createMediaStreamSource: () => ({ connect() { } }), createAnalyser: () => ({ fftSize: 1024, getByteTimeDomainData: (array: Uint8Array) => array.fill(level) }) } as unknown as AudioContext;
-    const capture = new SegmentedCapture({ getTracks: () => [{ stop: tracks }] } as unknown as MediaStream, context, storage, 'host', 'draft', defaultAsr, { progress() { }, segmentReady() { }, stopped, error() { } });
+    const capture = new SegmentedCapture({ getTracks: () => [{ stop: tracks, readyState: 'live', muted: false }] } as unknown as MediaStream, context, storage, 'host', 'draft', defaultAsr, { progress() { }, segmentReady() { }, stopped, error() { } });
     capture.start();
     await vi.advanceTimersByTimeAsync(120000);
     expect(recorders.length).toBeGreaterThan(6);
@@ -172,7 +172,8 @@ it('readiness waits for a durable audio checkpoint and an unmuted live track',as
  capture.start();await vi.advanceTimersByTimeAsync(500);expect(ready).not.toHaveBeenCalled();
  recorder.ondataavailable({data:new Blob(['audio-head'])});await vi.advanceTimersByTimeAsync(0);expect(ready).not.toHaveBeenCalled();
  commit();await vi.advanceTimersByTimeAsync(50);expect(ready).not.toHaveBeenCalled();
- track.muted=false;await vi.advanceTimersByTimeAsync(50);expect(ready).toHaveBeenCalledOnce();
+ track.muted=false;await vi.advanceTimersByTimeAsync(50);expect(ready).not.toHaveBeenCalled();
+ recorder.ondataavailable({data:new Blob(['unmuted-audio'])});await vi.advanceTimersByTimeAsync(50);expect(ready).toHaveBeenCalledOnce();
  await capture.finish();expect(track.stop).toHaveBeenCalledOnce();expect(ready).toHaveBeenCalledOnce();
 });
 it('a recorder producing no data fails visibly instead of claiming readiness',async()=>{
@@ -194,7 +195,7 @@ it('retains a tiny final clip after rotation and releases the microphone once wi
   constructor(){recorders.push(this);}start(){this.state='recording';this.ondataavailable({data:new Blob([`header-${this.id}`])});}
   stop(){this.state='inactive';this.ondataavailable({data:new Blob(['tail'])});this.onstop();}
  });
- const capture=new SegmentedCapture({getTracks:()=>[{stop:track}]} as any,null,storage,'host','draft',defaultAsr,{progress(){},segmentReady(){},stopped,error:()=>{throw Error('unexpected capture error');}});
+ const capture=new SegmentedCapture({getTracks:()=>[{stop:track, readyState:'live', muted:false}]} as any,null,storage,'host','draft',defaultAsr,{progress(){},segmentReady(){},stopped,error:()=>{throw Error('unexpected capture error');}});
  capture.start();
  // No VAD uses forced independent recordings with overlap. Stop at the rotation boundary.
  for(let t=0;t<20000&&recorders.length<2;t+=50)await vi.advanceTimersByTimeAsync(50);

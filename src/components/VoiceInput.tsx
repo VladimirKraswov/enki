@@ -156,8 +156,7 @@ export function VoiceInput({ disabled, onActiveChange, draftTarget, holdForRecov
                 return;
             }
             if (!active()) { void context?.close().catch(() => { }); return; }
-            // Open the microphone immediately after the check and start a
-            // pre-roll: speech during the remaining preparation is kept.
+            // Start the real recorder as soon as microphone access is granted.
             streamPromise = navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true }, video: false });
             streamPromise.catch(() => undefined);
             try {
@@ -177,36 +176,6 @@ export function VoiceInput({ disabled, onActiveChange, draftTarget, holdForRecov
                 void context?.close().catch(() => { });
                 return;
             }
-            const prerollParts: Blob[] = [];
-            let preroll: MediaRecorder | null = null;
-            try {
-                const mime = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus'].find(type => MediaRecorder.isTypeSupported(type));
-                preroll = new MediaRecorder(stream, mime ? { mimeType: mime, audioBitsPerSecond: 64000 } : undefined);
-                preroll.ondataavailable = event => { if (event.data.size) prerollParts.push(event.data); };
-                preroll.start(250);
-            }
-            catch {
-                preroll = null;
-            }
-            /** Stop the pre-roll and return everything it captured, in order. */
-            const handOver = async (): Promise<Blob[]> => {
-                if (!preroll) return [];
-                const recorder = preroll;
-                preroll = null;
-                // Bounded: a platform that never reports the final chunk must not
-                // delay (or block) the actual recording from starting.
-                return await new Promise<Blob[]>(resolve => {
-                    let settled = false;
-                    const done = () => { if (!settled) { settled = true; clearTimeout(timer); resolve([...prerollParts]); } };
-                    const timer = setTimeout(done, 600);
-                    try {
-                        recorder.addEventListener?.('stop', done);
-                        recorder.onstop = done;
-                        if (recorder.state === 'inactive') done(); else recorder.stop();
-                    }
-                    catch { done(); }
-                });
-            };
             setPhase('preparing');
             const work = processor();
             const recording = new SegmentedCapture(stream, context, dictationJournal, workspace, key, settings, {
@@ -233,8 +202,7 @@ export function VoiceInput({ disabled, onActiveChange, draftTarget, holdForRecov
                 },
             });
             capture.current = recording;
-            // The pre-roll becomes the first, already complete segment.
-            recording.start(await handOver());
+            recording.start();
         }
         catch (e) {
             if (stream) stream.getTracks().forEach(t => t.stop());

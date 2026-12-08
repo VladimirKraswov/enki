@@ -42,10 +42,8 @@ export class SegmentedCapture {
     private group = crypto.randomUUID();
     constructor(private input: MediaStream, private audio: AudioContext | null, private storage: DictationStorage, private workspace: string, private draft: string, private settings: AsrSettings, private callbacks: CaptureCallbacks) { }
     ids() { return [...this.clips].map(c => c.segment.id); }
-    /** `preroll` is audio captured while preparation ran (mic opened but the
-     * journal was not ready yet). It becomes the first, already complete segment
-     * so the very first words are never lost. */
-    start(preroll: readonly Blob[] = []) {
+    /** The same encoder warms up and records the first uninterrupted clip. */
+    start() {
         captures.add(this);
         try {
             if (this.audio) {
@@ -59,23 +57,6 @@ export class SegmentedCapture {
             this.analyser = undefined;
         }
         try {
-            // A recorder that was stopped before it produced audio yields only a
-            // container header: such a segment is invalid for ASR (its HTTP 400).
-            // Keep the pre-roll only if it really captured sound.
-            const bytes = preroll.reduce((sum, part) => sum + part.size, 0);
-            const heard = preroll.filter(part => part.size > 0);
-            const audioPresent = bytes > 2048 && heard.length > 0;
-            if (audioPresent) {
-                const segment: RecorderClip = { recorder: { state: 'inactive', stop() { } } as unknown as MediaRecorder,
-                    started: this.started, segment: { id: crypto.randomUUID(), group: this.group,
-                        scope: dictationScope(this.workspace, this.draft), workspace: this.workspace, draft: this.draft,
-                        settings: { ...this.settings }, created: this.started, sequence: this.sequence++, overlap: false,
-                        mime: heard[0].type || 'audio/webm', parts: [...heard], complete: true },
-                    writes: Promise.resolve(), done: Promise.resolve(undefined), resolve: () => { } };
-                segment.writes = Promise.resolve(this.storage.put({ ...segment.segment, parts: [...segment.segment.parts] }))
-                    .then(() => { this.checkpointReady = true; this.notifyReady(); })
-                    .catch((error: unknown) => this.fail(error));
-            }
             this.current = this.create(false);
             this.timer = setInterval(() => this.tick(), 50);
         }
@@ -102,9 +83,11 @@ export class SegmentedCapture {
             clip.segment.mime = recorder.mimeType || event.data.type;
             clip.segment.parts.push(event.data);
             persist();
-            // Show readiness only after the encoder has produced real data and
-            // its first checkpoint is safe. Speech can start after this signal.
-            void clip.writes.then(() => { if (!this.ended && !this.failing) { this.checkpointReady = true; this.notifyReady(); } });
+            // A checkpoint produced while the microphone was muted must not
+            // make "ready" light up just because the track subsequently unmutes.
+            if (this.inputLive()) void clip.writes.then(() => {
+                if (!this.ended && !this.failing) { this.checkpointReady = true; this.notifyReady(); }
+            });
         } };
         recorder.onerror = () => this.fail(Error('Запись прервана. Сохранённые фрагменты можно восстановить. Проверьте микрофон.'));
         recorder.onstop = () => {
@@ -129,9 +112,13 @@ export class SegmentedCapture {
         }
         return clip;
     }
+    private inputLive(): boolean {
+        const tracks = this.input.getTracks();
+        return tracks.length > 0 && tracks.every(track => track.readyState === 'live' && !track.muted);
+    }
     private notifyReady() {
         if (this.ready || this.ended || this.failing || !this.checkpointReady) return;
-        if (!this.input.getTracks().every(track => track.readyState !== 'ended' && !track.muted)) return;
+        if (!this.inputLive()) return;
         this.ready = true;
         this.callbacks.ready?.();
     }

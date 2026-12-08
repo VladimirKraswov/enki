@@ -3,49 +3,53 @@ import { afterEach, expect, it, vi } from "vitest";
 import { SegmentedCapture } from "../src/voice/capture";
 import type { DictationSegment, DictationStorage } from "../src/voice/journal";
 
-class FakeRecorder {
-  static isTypeSupported() { return true; }
-  state: "inactive" | "recording" = "inactive";
-  mimeType = "audio/webm";
-  ondataavailable: ((event: { data: Blob }) => void) | null = null;
-  onstop: (() => void) | null = null;
-  onerror: (() => void) | null = null;
-  start() { this.state = "recording"; }
-  stop() { this.state = "inactive"; this.onstop?.(); }
-  addEventListener() { /* pre-roll listener is covered by handOver in the component */ }
-}
-const original = globalThis.MediaRecorder;
-afterEach(() => { (globalThis as { MediaRecorder?: unknown }).MediaRecorder = original; });
+const settle = async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); };
+afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 
-it("keeps audio captured during preparation as the first complete segment", async () => {
-  (globalThis as { MediaRecorder?: unknown }).MediaRecorder = FakeRecorder;
+it("waits for an unmuted checkpoint and keeps speech at the ready signal in the same recording", async () => {
+  vi.useFakeTimers();
+  const recorders: FakeRecorder[] = [];
+  class FakeRecorder {
+    static isTypeSupported() { return true; }
+    state: "inactive" | "recording" = "inactive";
+    mimeType = "audio/webm";
+    ondataavailable?: (event: { data: Blob }) => void;
+    onstop?: () => void;
+    start() { this.state = "recording"; recorders.push(this); }
+    stop() { this.state = "inactive"; this.onstop?.(); }
+    data(blob: Blob) { this.ondataavailable?.({data: blob}); }
+  }
+  vi.stubGlobal("MediaRecorder", FakeRecorder);
+  let resolveCheckpoint!: () => void;
   const put = vi.fn(async (_segment: DictationSegment) => undefined);
-  const storage = { put } as unknown as DictationStorage;
-  const input = { getTracks: () => [{ readyState: "live", muted: false, stop() {} }] } as unknown as MediaStream;
-  const ready = vi.fn();
-  const settings = { endpoint: "https://asr.invalid", model: "m", language: "ru", enabled: true } as never;
-  const capture = new SegmentedCapture(input, null, storage, "workspace", "draft", settings, {
-    ready, progress: () => undefined, segmentReady: () => undefined, stopped: () => undefined, error: () => undefined,
+  const track = {readyState: "live", muted: true, stop: vi.fn()};
+  const stream = {getTracks: () => [track]} as unknown as MediaStream;
+  const heard = new Blob(["начало фразы"]);
+  const ready = vi.fn(() => recorders[0].data(heard));
+  const capture = new SegmentedCapture(stream, null, {put} as unknown as DictationStorage, "workspace", "draft", {} as never, {
+    ready, progress() {}, segmentReady() {}, stopped() {}, error(message) { throw new Error(message); },
   });
-  const first = new Blob([new Uint8Array(4096).fill(7)], { type: "audio/webm" }); // реальный звук, не заголовок
-  capture.start([first]);
-  await Promise.resolve(); await Promise.resolve();
+  capture.start();
+  const [recorder] = recorders;
+  const muted = new Blob(["muted-data"]);
+  recorder.data(muted);
+  await settle();
+  track.muted = false;
+  await vi.advanceTimersByTimeAsync(100);
+  expect(ready).not.toHaveBeenCalled();
+  recorder.data(new Blob());
   expect(put).toHaveBeenCalledTimes(1);
-  const seeded = put.mock.calls[0][0];
-  expect(seeded.complete).toBe(true);
-  expect(seeded.parts).toEqual([first]);
-  expect(ready).toHaveBeenCalled();
+  const checkpoint = new Blob(["active-data"]);
+  put.mockImplementationOnce(() => new Promise<void>(resolve => { resolveCheckpoint = resolve; }));
+  recorder.data(checkpoint);
+  await settle();
+  expect(ready).not.toHaveBeenCalled();
+  resolveCheckpoint();
+  await settle();
+  expect(ready).toHaveBeenCalledOnce();
+  expect(recorders).toEqual([recorder]);
+  await vi.advanceTimersByTimeAsync(500);
   await capture.finish();
-});
-
-it("does not create an ASR fragment from a header-only pre-roll", async () => {
-  (globalThis as { MediaRecorder?: unknown }).MediaRecorder = FakeRecorder;
-  const put = vi.fn(async (_segment: DictationSegment) => undefined);
-  const input = { getTracks: () => [{ readyState: "live", muted: false, stop() {} }] } as unknown as MediaStream;
-  const capture = new SegmentedCapture(input, null, { put } as unknown as DictationStorage, "workspace", "draft", {} as never, {
-    ready: () => undefined, progress: () => undefined, segmentReady: () => undefined, stopped: () => undefined, error: () => undefined,
-  });
-  capture.start([new Blob(["header"], { type: "audio/webm" })]);
-  expect(put).not.toHaveBeenCalled();
-  await capture.finish();
+  expect(put.mock.lastCall?.[0]).toMatchObject({sequence: 0, complete: true, parts: [muted, checkpoint, heard]});
+  expect(track.stop).toHaveBeenCalledOnce();
 });
