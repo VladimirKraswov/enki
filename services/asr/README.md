@@ -1,5 +1,15 @@
 # CPU GigaAM service
 
+CT201 currently runs **GigaAM v4 E2E RNN-T Q8_0** with transcribe.cpp v0.6.0
+on CPU (8 threads); the previous v3 runtime and weights remain available for
+rollback. The service drop-in `60-enki-gigaam-v4.conf` selects an isolated native
+library (`TRANSCRIBE_LIBRARY`), Python bindings (`PYTHONPATH`), model file
+(`GIGAAM_MODEL`), and response label (`GIGAAM_MODEL_NAME`). The v4 model
+SHA-256 is `debd6179b9948beba5c60c0944285e577f732610dd50dee1233884e4b46e3e29`.
+Enki keeps the same URL and request model field. The optional Whisper pass is
+**off**. Roll back by backing up and removing only this drop-in, reloading
+systemd and restarting `gigaam-asr`; verify v3 in health and an API response.
+
 `server.py` tracks the deployed CPU-only service used by Enki dictation. It
 requires the separately installed `transcribe_cpp`, its GigaAM model and ffmpeg;
 these dependencies and model weights are not included in client updates.
