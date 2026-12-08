@@ -6,6 +6,8 @@ const root=path.resolve(import.meta.dirname,'..'),source=path.join(root,'scripts
 try{
  await fs.cp(source,temp,{recursive:true});await fs.mkdir(path.join(temp,'src'));await fs.mkdir(path.join(temp,'icons'));
  await fs.writeFile(path.join(temp,'src/main.rs'),(await fs.readFile(path.join(source,'main.rs'),'utf8')).replace('__TRAY_SOURCE__',JSON.stringify(path.join(root,'src-tauri/src/tray.rs'))));await fs.rm(path.join(temp,'main.rs'));
+ const manifest=path.join(temp,'Cargo.toml');
+ await fs.appendFile(manifest,`\n[patch.crates-io]\nwry = { path = ${JSON.stringify(path.join(root,'src-tauri/vendor/wry'))} }\n`);
  await fs.copyFile(path.join(root,'src-tauri/Cargo.lock'),path.join(temp,'Cargo.lock'));await fs.copyFile(path.join(root,'src-tauri/icons/icon.png'),path.join(temp,'icons/icon.png'));
  const target=path.join(root,'src-tauri/target');const build=spawnSync('cargo',['build','--offline','--manifest-path',path.join(temp,'Cargo.toml')],{cwd:root,encoding:'utf8',env:{...process.env,CARGO_BUILD_JOBS:'2',CARGO_TARGET_DIR:target},timeout:180000});
  if(build.status!==0)throw Error('Fixture build failed: '+build.stderr.slice(-4000));
