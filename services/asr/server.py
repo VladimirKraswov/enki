@@ -8,8 +8,13 @@ import binascii
 import json
 import os
 import subprocess
+import sys
+import tempfile
 import threading
 import time
+import wave
+from array import array
+from pathlib import Path
 from email import policy
 from email.parser import BytesParser
 from http import HTTPStatus
@@ -29,9 +34,136 @@ MAX_AUDIO_SECONDS = float(os.environ.get("GIGAAM_MAX_AUDIO_SECONDS", "600"))
 CHUNK_SECONDS = float(os.environ.get("GIGAAM_CHUNK_SECONDS", "24"))
 LEADING_PAD_SECONDS = float(os.environ.get("GIGAAM_LEADING_PAD_SECONDS", "0.65"))
 TRAILING_PAD_SECONDS = float(os.environ.get("GIGAAM_TRAILING_PAD_SECONDS", "0.20"))
-MAX_BODY_BYTES = int(os.environ.get("GIGAAM_MAX_BODY_BYTES", str(48 * 1024 * 1024)))
+MAX_BODY_BYTES = int(os.environ.get("GIGAAM_MAX_BODY_BYTES", str(72 * 1024 * 1024)))
 SAMPLE_RATE = 16_000
 F32_BYTES = 4
+
+
+QUALITY_BIN = os.environ.get("ENKI_ASR_QUALITY_BIN", "")
+QUALITY_MODEL = os.environ.get("ENKI_ASR_QUALITY_MODEL", "")
+QUALITY_NAME = "Whisper large-v3-turbo Q5_0"
+BASELINE_NAME = "GigaAM-v3 e2e RNN-T Q8_0"
+QUALITY_MAX_SECONDS = 24.0
+QUALITY_MIN_SECONDS = 0.6
+QUALITY_TIMEOUT = 20
+QUALITY_THREADS = 12
+
+
+class QualityPass:
+    """One bounded local worker; never queue unbounded CPU work behind dictation."""
+
+    def __init__(self, binary: str, model: str) -> None:
+        self.binary = binary
+        self.model = model
+        self.lock = threading.Lock()
+
+    def configured(self) -> bool:
+        return bool(self.binary and self.model and os.access(self.binary, os.X_OK)
+                    and Path(self.binary).is_file() and Path(self.model).is_file())
+
+    def transcribe(self, pcm: bytes, seconds: float, baseline: str) -> str | None:
+        if not baseline or not QUALITY_MIN_SECONDS <= seconds <= QUALITY_MAX_SECONDS:
+            return None
+        if not self.configured() or not self.lock.acquire(blocking=False):
+            return None
+        try:
+            with tempfile.TemporaryDirectory(prefix="enki-asr-quality-") as directory:
+                root = Path(directory)
+                values = array("f")
+                values.frombytes(pcm)
+                if values.itemsize != F32_BYTES:
+                    return None
+                if sys.byteorder != "little":
+                    values.byteswap()
+                samples = array("h", (int(max(-1.0, min(1.0, v)) * 32767) for v in values))
+                if sys.byteorder != "little":
+                    samples.byteswap()
+                with wave.open(str(root / "audio.wav"), "wb") as wav:
+                    wav.setparams((1, 2, SAMPLE_RATE, 0, "NONE", "not compressed"))
+                    wav.writeframes(samples.tobytes())
+                # Whisper audio units are 20 ms. Leave padding and cap at the model's context.
+                context = min(1500, max(256, int(seconds * 50) + 96))
+                subprocess.run([
+                    self.binary, "-m", self.model, "-f", str(root / "audio.wav"),
+                    "-l", "ru", "-t", str(QUALITY_THREADS), "-ac", str(context),
+                    "-bs", "3", "-bo", "1", "-nf", "-np", "-oj", "-of", str(root / "result"),
+                ], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                    check=True, timeout=QUALITY_TIMEOUT)
+                with (root / "result.json").open("rb") as result:
+                    raw = result.read(128 * 1024 + 1)
+                if len(raw) > 128 * 1024:
+                    return None
+                lines = [line["text"].strip() for line in json.loads(raw)["transcription"]]
+                return " ".join(line for line in lines if line) or None
+        except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError, AttributeError):
+            return None
+        finally:
+            self.lock.release()
+
+
+QUALITY = QualityPass(QUALITY_BIN, QUALITY_MODEL)
+
+
+def parse_audio_request(content_type: str, body: bytes) -> tuple[bytes, str]:
+    """Accept both OpenAI-compatible multipart and the legacy JSON payload."""
+    if content_type.lower().startswith("multipart/form-data"):
+        envelope = (
+            f"Content-Type: {content_type}\r\nMIME-Version: 1.0\r\n\r\n".encode(
+                "ascii", "strict"
+            )
+            + body
+        )
+        message = BytesParser(policy=policy.default).parsebytes(envelope)
+        if not message.is_multipart():
+            raise ValueError("Некорректное multipart-содержимое")
+        for part in message.iter_parts():
+            field_name = part.get_param("name", header="content-disposition")
+            if field_name != "file":
+                continue
+            audio = part.get_payload(decode=True) or b""
+            if not audio:
+                raise ValueError("Аудиофайл пуст")
+            return audio, (part.get_filename() or "recording.wav")[:240]
+        raise ValueError("Поле file с аудиозаписью обязательно")
+
+    request = json.loads(body)
+    encoded = request.get("audio", "")
+    if not isinstance(encoded, str) or not encoded:
+        raise ValueError("Поле audio с base64-данными обязательно")
+    if encoded.startswith("data:"):
+        encoded = encoded.split(",", 1)[-1]
+    audio = base64.b64decode(encoded, validate=True)
+    if not audio:
+        raise ValueError("Аудиофайл пуст")
+    return audio, str(request.get("filename", "recording.wav"))[:240]
+
+
+def read_chunked_body(stream, max_bytes: int) -> bytes:
+    """Read RFC 9112 chunked request data while enforcing a total size limit."""
+    body = bytearray()
+    while True:
+        size_line = stream.readline(128)
+        if not size_line:
+            raise ValueError("Поток chunked body неожиданно завершился")
+        try:
+            chunk_size = int(size_line.split(b";", 1)[0].strip(), 16)
+        except ValueError as exc:
+            raise ValueError("Некорректный размер HTTP chunk") from exc
+        if chunk_size < 0:
+            raise ValueError("Некорректный размер HTTP chunk")
+        if chunk_size == 0:
+            while True:
+                trailer = stream.readline(8192)
+                if trailer in {b"\r\n", b"\n", b""}:
+                    return bytes(body)
+        if len(body) + chunk_size > max_bytes:
+            raise OverflowError("HTTP body превышает допустимый размер")
+        chunk = stream.read(chunk_size)
+        if len(chunk) != chunk_size:
+            raise ValueError("HTTP chunk получен не полностью")
+        body.extend(chunk)
+        if stream.read(2) != b"\r\n":
+            raise ValueError("Некорректное завершение HTTP chunk")
 
 
 class ASREngine:
@@ -53,35 +185,57 @@ class ASREngine:
             flush=True,
         )
 
-    def transcribe(self, encoded_audio: bytes) -> dict[str, object]:
+    def transcribe(self, encoded_audio: bytes, filename: str = "recording.wav") -> dict[str, object]:
         started = time.perf_counter()
+        suffix = os.path.splitext(os.path.basename(filename))[1].lower()
+        if (
+            not suffix
+            or len(suffix) > 12
+            or not suffix.removeprefix(".").isalnum()
+        ):
+            suffix = ".audio"
         try:
-            decoded = subprocess.run(
-                [
-                    "/usr/bin/ffmpeg",
-                    "-hide_banner",
-                    "-loglevel",
-                    "error",
-                    "-nostdin",
-                    "-i",
-                    "pipe:0",
-                    "-map_metadata",
-                    "-1",
-                    "-vn",
-                    "-ac",
-                    "1",
-                    "-ar",
-                    str(SAMPLE_RATE),
-                    "-f",
-                    "f32le",
-                    "pipe:1",
-                ],
-                input=encoded_audio,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                check=False,
-                timeout=max(30.0, MAX_AUDIO_SECONDS * 2.0),
-            )
+            # MP4/M4A recordings commonly keep their moov index at the end.
+            # FFmpeg cannot seek to that index when stdin is used, so decode
+            # from a bounded temporary file instead.
+            with tempfile.NamedTemporaryFile(
+                mode="w+b",
+                prefix="cyberchat-asr-",
+                suffix=suffix,
+            ) as source:
+                source.write(encoded_audio)
+                source.flush()
+                decoded = subprocess.run(
+                    [
+                        "/usr/bin/ffmpeg",
+                        "-hide_banner",
+                        "-loglevel",
+                        "error",
+                        "-nostdin",
+                        "-protocol_whitelist",
+                        "file,pipe",
+                        "-format_whitelist",
+                        "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,mp3,wav,ogg,flac,aac",
+                        "-i",
+                        source.name,
+                        "-t",
+                        str(MAX_AUDIO_SECONDS + 0.15),
+                        "-map_metadata",
+                        "-1",
+                        "-vn",
+                        "-ac",
+                        "1",
+                        "-ar",
+                        str(SAMPLE_RATE),
+                        "-f",
+                        "f32le",
+                        "pipe:1",
+                    ],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    check=False,
+                    timeout=max(30.0, MAX_AUDIO_SECONDS * 2.0),
+                )
         except subprocess.TimeoutExpired as exc:
             raise ValueError("Аудио не удалось декодировать за допустимое время") from exc
 
@@ -93,10 +247,7 @@ class ASREngine:
 
         samples = len(decoded.stdout) // F32_BYTES
         audio_seconds = samples / SAMPLE_RATE
-        # Progressive dictation can end immediately after a clip boundary.
-        # Keep every decoded sample: existing leading/trailing model padding
-        # makes a short valid clip safe. Zero decoded samples is an empty result,
-        # while actual container/decoder failures still raise above.
+        # Preserve CT201 progressive dictation: accept short valid audio chunks.
         if audio_seconds > MAX_AUDIO_SECONDS + 0.05:
             raise ValueError(
                 f"Запись длится {audio_seconds:.1f} с; максимум {MAX_AUDIO_SECONDS:.0f} с"
@@ -129,10 +280,11 @@ class ASREngine:
                         )
                     )
         infer_seconds = time.perf_counter() - infer_started
+        baseline = " ".join(result.text.strip() for result in results if result.text.strip())
+        improved = QUALITY.transcribe(decoded.stdout, audio_seconds, baseline)
         total_seconds = time.perf_counter() - started
-        text = " ".join(result.text.strip() for result in results if result.text.strip())
         return {
-            "text": text,
+            "text": improved or baseline,
             "language": next((result.language for result in results if result.language), "ru"),
             "duration_seconds": round(audio_seconds, 3),
             "processing_seconds": round(total_seconds, 3),
@@ -143,7 +295,7 @@ class ASREngine:
                 audio_seconds / max(infer_seconds, 0.001), 2
             ),
             "format": "pcm_f32le_16000_mono",
-            "model": "GigaAM-v3 e2e RNN-T Q8_0",
+            "model": QUALITY_NAME if improved else BASELINE_NAME,
             "chunks": len(chunks),
             "leading_padding_seconds": LEADING_PAD_SECONDS,
             "trailing_padding_seconds": TRAILING_PAD_SECONDS,
@@ -160,43 +312,6 @@ class ASREngine:
 
 
 ENGINE = ASREngine()
-
-
-def parse_openai_multipart(body: bytes, content_type: str) -> tuple[bytes, str]:
-    """Extract OpenAI Audio API's required `file` and `model` form fields."""
-    try:
-        envelope = (
-            f"Content-Type: {content_type}\r\nMIME-Version: 1.0\r\n\r\n".encode(
-                "ascii"
-            )
-            + body
-        )
-    except UnicodeEncodeError as exc:
-        raise ValueError("Некорректный multipart Content-Type") from exc
-    message = BytesParser(policy=policy.default).parsebytes(envelope)
-    if not message.is_multipart():
-        raise ValueError("Ожидался multipart/form-data")
-
-    fields = {
-        part.get_param("name", header="content-disposition"): part
-        for part in message.iter_parts()
-        if part.get_param("name", header="content-disposition")
-    }
-    file_part = fields.get("file")
-    if file_part is None:
-        raise ValueError("Multipart-поле file обязательно")
-    audio = file_part.get_payload(decode=True)
-    if not isinstance(audio, bytes) or not audio:
-        raise ValueError("Аудиофайл пуст")
-
-    model_part = fields.get("model")
-    if model_part is None:
-        raise ValueError("Multipart-поле model обязательно")
-    model = model_part.get_content()
-    if not isinstance(model, str) or not model.strip():
-        raise ValueError("Multipart-поле model обязательно")
-
-    return audio, (file_part.get_filename() or "recording.wav")[:240]
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -228,7 +343,9 @@ class Handler(BaseHTTPRequestHandler):
             HTTPStatus.OK,
             {
                 "status": "ok",
-                "model": "GigaAM-v3 e2e RNN-T Q8_0",
+                "model": BASELINE_NAME,
+                "quality_pass_configured": QUALITY.configured(),
+                "quality_max_audio_seconds": QUALITY_MAX_SECONDS,
                 "arch": ENGINE.arch,
                 "variant": ENGINE.variant,
                 "backend": ENGINE.backend,
@@ -248,6 +365,21 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", "0")
         self.end_headers()
 
+    def _read_request_body(self) -> bytes:
+        transfer_encoding = self.headers.get("Transfer-Encoding", "").lower()
+        if "chunked" in {value.strip() for value in transfer_encoding.split(",")}:
+            return read_chunked_body(self.rfile, MAX_BODY_BYTES)
+
+        try:
+            content_length = int(self.headers.get("Content-Length", "0"))
+        except ValueError as exc:
+            raise ValueError("Некорректный Content-Length") from exc
+        if content_length <= 0:
+            raise ValueError("Тело запроса пусто")
+        if content_length > MAX_BODY_BYTES:
+            raise OverflowError("HTTP body превышает допустимый размер")
+        return self.rfile.read(content_length)
+
     def do_POST(self) -> None:  # noqa: N802
         if self.path.rstrip("/") not in {
             "/transcribe",
@@ -257,38 +389,19 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         try:
-            content_length = int(self.headers.get("Content-Length", "0"))
-        except ValueError:
-            content_length = 0
-        if content_length <= 0:
-            self._json(HTTPStatus.BAD_REQUEST, {"error": "empty_body"})
-            return
-        if content_length > MAX_BODY_BYTES:
+            body = self._read_request_body()
+            audio, filename = parse_audio_request(
+                self.headers.get("Content-Type", ""),
+                body,
+            )
+            result = ENGINE.transcribe(audio, filename)
+            result["filename"] = filename
+            self._json(HTTPStatus.OK, result)
+        except OverflowError:
             self._json(
                 HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
                 {"error": "body_too_large", "max_bytes": MAX_BODY_BYTES},
             )
-            return
-
-        try:
-            body = self.rfile.read(content_length)
-            content_type = self.headers.get("Content-Type", "")
-            if content_type.lower().startswith("multipart/form-data"):
-                audio, filename = parse_openai_multipart(body, content_type)
-            else:
-                request = json.loads(body)
-                encoded = request.get("audio", "")
-                if not isinstance(encoded, str) or not encoded:
-                    raise ValueError("Поле audio с base64-данными обязательно")
-                if encoded.startswith("data:"):
-                    encoded = encoded.split(",", 1)[-1]
-                audio = base64.b64decode(encoded, validate=True)
-                if not audio:
-                    raise ValueError("Аудиофайл пуст")
-                filename = str(request.get("filename", "recording.wav"))[:240]
-            result = ENGINE.transcribe(audio)
-            result["filename"] = filename
-            self._json(HTTPStatus.OK, result)
         except (ValueError, TypeError, json.JSONDecodeError, binascii.Error) as exc:
             self._json(
                 HTTPStatus.BAD_REQUEST,

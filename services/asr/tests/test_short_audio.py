@@ -1,5 +1,8 @@
 import importlib.util
 import struct
+import io
+import json
+import wave
 import subprocess
 import sys
 import types
@@ -46,5 +49,41 @@ class ShortAudioTests(unittest.TestCase):
         for completed in [subprocess.CompletedProcess([],1,b'',b'invalid format'),subprocess.CompletedProcess([],0,b'x',b'')]:
             with patch.object(server.subprocess,'run',return_value=completed):
                 with self.assertRaises(ValueError): server.ENGINE.transcribe(b'bad')
+
+class QualityPassTests(unittest.TestCase):
+    def test_exact_samples_and_mixed_language_text(self):
+        engine = server.QualityPass('/fixture/whisper-cli', '/fixture/model.bin')
+        raw = struct.pack('<fff', 0.0, -0.5, 1.0) * 4000
+
+        def run(args, **options):
+            self.assertEqual(options['timeout'], server.QUALITY_TIMEOUT)
+            self.assertIn('-nf', args)
+            path = args[args.index('-f') + 1]
+            with wave.open(path, 'rb') as wav:
+                self.assertEqual((wav.getframerate(), wav.getnchannels(), wav.getnframes()), (16000, 1, 12000))
+                self.assertEqual(struct.unpack('<hhh', wav.readframes(3)), (0, -16383, 32767))
+            Path(args[-1] + '.json').write_text(json.dumps({'transcription': [{'text': 'GitHub API, порт 8080.'}]}))
+
+        with patch.object(engine, 'configured', return_value=True), patch.object(server.subprocess, 'run', side_effect=run):
+            self.assertEqual(engine.transcribe(raw, 0.75, 'гитхаб'), 'GitHub API, порт 8080.')
+
+    def test_quality_failure_and_busy_do_not_block_the_baseline(self):
+        engine = server.QualityPass('/fixture/whisper-cli', '/fixture/model.bin')
+        raw = struct.pack('<f', 0.1) * 16000
+        with patch.object(engine, 'configured', return_value=True), patch.object(server.subprocess, 'run', side_effect=subprocess.TimeoutExpired('whisper', 20)) as run:
+            self.assertIsNone(engine.transcribe(raw, 1, 'текст'))
+            self.assertIsNone(engine.transcribe(raw, 1, ''))
+            self.assertIsNone(engine.transcribe(raw, 30, 'текст'))
+            with engine.lock:
+                self.assertIsNone(engine.transcribe(raw, 1, 'текст'))
+            run.assert_called_once()
+
+    def test_production_transport_accepts_legacy_multipart_and_chunked_audio(self):
+        body = b'--unit\r\nContent-Disposition: form-data; name="file"; filename="fixture.m4a"\r\n\r\naudio\r\n--unit--\r\n'
+        self.assertEqual(server.parse_audio_request('multipart/form-data; boundary=unit', body), (b'audio', 'fixture.m4a'))
+        self.assertEqual(server.read_chunked_body(io.BytesIO(b'2\r\nab\r\n0\r\n\r\n'), 2), b'ab')
+        with self.assertRaises(OverflowError):
+            server.read_chunked_body(io.BytesIO(b'3\r\nabc\r\n0\r\n\r\n'), 2)
+
 
 if __name__=='__main__':unittest.main()
