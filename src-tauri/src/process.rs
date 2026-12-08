@@ -170,6 +170,66 @@ pub fn output_with_input_timeout(
     })
 }
 
+/// Cancellable command with bounded capture; stop only its owned process tree.
+pub fn cancellable_output(
+    command: &mut Command,
+    deadline: Instant,
+    cancel: &std::sync::atomic::AtomicBool,
+    max_bytes: u64,
+) -> Result<Output, String> {
+    use std::sync::atomic::Ordering::Relaxed;
+    if cancel.load(Relaxed) {
+        return Err("Обработка отменена".into());
+    }
+    if Instant::now() >= deadline {
+        return Err("Превышено время обработки".into());
+    }
+    hide_console(command);
+    let mut tree = OwnedTree::spawn(
+        command
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped()),
+    )?;
+    let stdout = drain(tree.child.stdout.take().expect("piped stdout"), max_bytes);
+    let stderr = drain(tree.child.stderr.take().expect("piped stderr"), max_bytes);
+    let mut error = None;
+    loop {
+        if cancel.load(Relaxed) {
+            error = Some("Обработка отменена");
+            break;
+        }
+        if Instant::now() >= deadline {
+            error = Some("Превышено время обработки");
+            break;
+        }
+        match tree.primary_exited() {
+            Ok(true) => break,
+            Ok(false) => thread::sleep(Duration::from_millis(25)),
+            Err(_) => {
+                error = Some("Не удалось проверить процесс обработки");
+                break;
+            }
+        }
+    }
+    let settled = tree.settle(Duration::from_secs(2));
+    if !settled.complete {
+        return Err("Не удалось подтвердить завершение процесса обработки".into());
+    }
+    if let Some(error) = error {
+        return Err(error.into());
+    }
+    let collect = |pipe: mpsc::Receiver<Vec<u8>>| {
+        pipe.recv_timeout(Duration::from_secs(1))
+            .map_err(|_| "Не удалось прочитать вывод обработки".to_string())
+    };
+    Ok(Output {
+        status: settled.status.ok_or("Нет результата процесса")?,
+        stdout: collect(stdout)?,
+        stderr: collect(stderr)?,
+    })
+}
+
 fn drain<R: Read + Send + 'static>(pipe: R, max_bytes: u64) -> mpsc::Receiver<Vec<u8>> {
     let (sender, receiver) = mpsc::channel();
     thread::spawn(move || {

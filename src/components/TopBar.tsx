@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { attachmentScope } from "../attachments/drafts";
+import { isNative } from "../native/platform";
 import { RecoveryCenter } from "./RecoveryCenter";
 import { BrowserButton } from "./BrowserSettings";
 import { FloatingPopover } from "./FloatingPopover";
@@ -6,6 +8,8 @@ import { RUNTIME_CAPABILITIES } from "../agent/runtime/backend";
 import { store, useAppState } from "../state/store";
 import { Icon } from "./Icon";
 import { CONTEXT_PANEL_ID } from "./contextPanelId";
+
+const MediaAnalysis = lazy(() => import("./MediaAnalysis"));
 
 /** Stable compact controls; named secondary actions share one keyboard menu. */
 export function TopBar() {
@@ -43,6 +47,8 @@ export function TopBar() {
         <span className="chat-actions-heading">Панели</span>
         <button role="menuitem" disabled={!ready || !!s.ui.workspacePreparing} onClick={() => action(() => { void store.toggleTerminal(); })}><Icon name="terminal" size={17}/><span>{l.bottomOpen ? "Скрыть терминал" : "Терминал"}</span><small>Ctrl+`</small></button>
         <button role="menuitem" disabled={!store.workspaceToolsAvailable()} onClick={() => action(() => store.setLayout({ rightOpen: !l.rightOpen }))}><Icon name="panel" size={17}/><span>{l.rightOpen ? "Скрыть изменения" : "Изменения и файлы"}</span></button>
+        {isNative() && <><div role="separator"/><span className="chat-actions-heading">Инструменты</span>
+          <button role="menuitem" onClick={() => action(() => store.setUi({ mediaAnalysis: { path: "", scope: attachmentScope(workspace, s.directory, s.activeSessionId) } }))}><Icon name="file" size={17}/><span>Разбор аудио и видео</span></button></>}
         <div role="separator"/>
         {session && !archive && <button role="menuitem" disabled={!ready || !RUNTIME_CAPABILITIES.fork} onClick={() => action(() => store.setUi({ handoffSource: session }))}><Icon name="handoff" size={17}/><span>Передать задание</span></button>}
         {session && !archive && <button role="menuitem" disabled={!ready} onClick={() => action(() => store.setUi({ remoteSend: session }))}><Icon name="forward" size={17}/><span>Отправить в удалённую сессию</span></button>}
@@ -50,6 +56,9 @@ export function TopBar() {
         {s.ui.vcs?.branch && <div className="chat-actions-branch" title={s.ui.vcs.branch}><Icon name="branch" size={14}/><span>{s.ui.vcs.branch}</span></div>}
       </div>
     </FloatingPopover>}
+    {s.ui.mediaAnalysis && <Suspense fallback={null}><MediaAnalysis initialPath={s.ui.mediaAnalysis.path} scope={s.ui.mediaAnalysis.scope}
+      canAttach={scope => { const state = store.state; return !state.ui.sending && !store.isLegacySession(state.activeSessionId ?? "") && scope === attachmentScope(state.prefs.workspaceKey ?? state.prefs.endpoint, state.directory, state.activeSessionId); }}
+      close={() => { store.setUi({mediaAnalysis: null}); anchor.current?.focus(); }}/></Suspense>}
     {recovery && <RecoveryCenter key={workspace} workspace={workspace} close={() => { setRecovery(false); anchor.current?.focus(); }}/>}
   </header>;
 }

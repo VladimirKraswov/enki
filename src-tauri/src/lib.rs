@@ -19,6 +19,8 @@ mod instance_guard;
 mod journal;
 mod lifecycle;
 mod lsp;
+mod media_analysis;
+mod media_analysis_ocr;
 mod media_helper;
 mod migration;
 mod model_credentials;
@@ -109,6 +111,7 @@ pub fn run() {
         .manage(lifecycle::Lifecycle::default())
         .manage(updates::Updates::default())
         .manage(media_helper::State::new())
+        .manage(media_analysis::State::default())
         .manage(hub_updates::HubUpdates::default())
         .manage(hot)
         .manage(capabilities::SharedRuntime::default())
@@ -205,6 +208,11 @@ pub fn run() {
             images::image_job_preview,
             images::image_job_cancel,
             images::image_model_warm,
+            media_analysis::media_analysis_choose,
+            media_analysis::media_analysis_status,
+            media_analysis::media_analysis_run,
+            media_analysis::media_analysis_cancel,
+            media_analysis::media_analysis_listen,
             media_helper::media_helper_settings,
             media_helper::media_helper_status,
             media_helper::media_helper_start,
@@ -317,6 +325,7 @@ pub fn run() {
                 // Quit the runtime has already drained, so this is a no-op;
                 // an updater restart (already verified idle) stops it here.
                 app.state::<hub_updates::HubUpdates>().build.cancel();
+                media_analysis::shutdown(&app.state::<media_analysis::State>());
                 capabilities::shutdown(app.state::<capabilities::SharedRuntime>().inner());
                 app.state::<runtime::RuntimeSupervisor>()
                     .inner()

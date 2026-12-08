@@ -18,6 +18,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalSt
 import { store, useAppSelector, useAppState } from "../state/store";
 import { attachmentDrafts, attachmentScope } from "../attachments/drafts";
 import { LARGE_PASTE_THRESHOLD, pastedTextFile } from "../attachments/prepare";
+import { supportedMedia } from "../attachments/mediaAnalysis";
 import { filesFromNativeDrop, nativeDropTargetsQuestion } from "../attachments/native-drop";
 import { isAbsoluteLocalPath, normalizeLocalPath, pathBasename, pathIsWithin } from "../util/paths";
 import { openFileInput, registerComposer } from "../attachments/composerBridge";
@@ -183,8 +184,13 @@ export function Composer() {
       if (event.payload.type === "enter" || event.payload.type === "over") { setDragging(true); return; }
       setDragging(false);
       if (event.payload.type !== "drop") return;
-      if (nativeDropTargetsQuestion(event.payload.position)) return;
+      if (nativeDropTargetsQuestion(event.payload.position) || store.state.ui.mediaAnalysis) return;
       const target = scopeRef.current;
+      const paths = event.payload.paths;
+      if (paths.length === 1 && supportedMedia(paths[0])) {
+        store.setUi({ mediaAnalysis: { path: paths[0], scope: target } });
+        return;
+      }
       void filesFromNativeDrop(event.payload.paths, stat, readFile)
         .then(files => { if (!disposed) addFilesRef.current(files, target); })
         .catch(error => { if (!disposed && scopeRef.current === target) setAttachmentError(error instanceof Error ? error.message : String(error)); });

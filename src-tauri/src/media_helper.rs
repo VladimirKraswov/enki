@@ -183,11 +183,12 @@ pub fn health(port: u16) -> Option<serde_json::Value> {
 }
 
 fn ffmpeg_version(binary: &Path) -> Option<String> {
-    let output = Command::new(binary)
-        .args(["-hide_banner", "-version"])
-        .stdin(Stdio::null())
-        .output()
-        .ok()?;
+    let output = crate::process::output_with_timeout(
+        Command::new(binary).args(["-hide_banner", "-version"]),
+        Duration::from_secs(3),
+        16 * 1024,
+    )
+    .ok()?;
     if !output.status.success() {
         return None;
     }

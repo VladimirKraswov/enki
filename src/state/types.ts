@@ -65,6 +65,7 @@ export interface UiState {
   handoffSource: Session | null;
   /** Chat being sent to another Enki on the Hub. */
   remoteSend: Session | null;
+  mediaAnalysis?: { path: string; scope: string } | null;
   toast: string | null;
   /** Blocking extension dialog (confirm/input/select/editor) awaiting the user. Never auto-answered. */
   agentDialog: DialogRequestDTO | null;
