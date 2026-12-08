@@ -13,7 +13,7 @@ import uuid
 from urllib.parse import urlsplit
 
 ID = re.compile(r'^[A-Za-z0-9_.:-]{1,160}$')
-COMMANDS = {'prompt', 'stop', 'model.set', 'compact', 'question.reply', 'question.reject',
+COMMANDS = {'prompt', 'paste', 'stop', 'model.set', 'compact', 'question.reply', 'question.reject',
             'permission.reply', 'session.create', 'settings.update', 'queue.pause', 'queue.resume',
             'providers.refresh', 'update.check', 'update.prepare', 'update.apply'}
 ASR_URL = 'http://192.168.31.59:8080/api/asr/v1/audio/transcriptions'
@@ -150,12 +150,12 @@ class Remote:
     def _overview(self):
         devices = []
         with self.connection() as c:
-            rows = c.execute('''SELECT d.id,d.name,d.platform,d.app_version,d.seen,r.payload,r.updated,r.revision,r.detail_revision
-                FROM devices d LEFT JOIN remote_state r ON r.device=d.id
+            rows = c.execute('''SELECT d.id,d.name,d.platform,d.app_version,d.seen,r.payload,r.updated,r.revision,r.detail_revision,a.alias
+                FROM devices d LEFT JOIN remote_state r ON r.device=d.id LEFT JOIN device_aliases a ON a.device=d.id
                 WHERE d.revoked=0 AND (r.payload IS NOT NULL OR d.platform IN ('macos','windows','linux')) ORDER BY d.seen DESC''').fetchall()
         now = int(time.time() * 1000)
         for row in rows:
-            item = {'id': row['id'], 'name': row['name'], 'platform': row['platform'],
+            item = {'id': row['id'], 'name': row['alias'] or row['name'], 'alias': row['alias'], 'technicalName': row['name'], 'platform': row['platform'],
                     'appVersion': row['app_version'], 'seen': row['seen'],
                     'revision': row['revision'] or 0, 'detailRevision': row['detail_revision'] or 0,
                     'online': bool(row['payload'] and now-row['updated'] < 15_000)}
@@ -166,8 +166,8 @@ class Remote:
         # A pre-fix Node client could register the same host as a second
         # platform name. Keep it hidden while the live identity with that name
         # exists; its snapshots remain cached and are not deleted.
-        live_names = {item['name'] for item in devices if item['online']}
-        devices = [item for item in devices if item['online'] or item['name'] not in live_names]
+        live_names = {item['technicalName'] for item in devices if item['online']}
+        devices = [item for item in devices if item['alias'] or item['online'] or item['technicalName'] not in live_names]
         return {'devices': devices, 'serverTime': now, 'authorization': 'lan-only'}
 
     def session(self, query):
@@ -220,16 +220,28 @@ class Remote:
             raise self.Fault(400, 'Нужна сессия.')
         id_ = data.get('id') or str(uuid.uuid4())
         self.identity(id_, 'command')
-        payload = self.bounded(data.get('payload') or {}, 512 * 1024)
+        raw_payload = data.get('payload', {})
+        if not isinstance(raw_payload, dict):
+            raise self.Fault(400, 'Нужны параметры команды.')
+        payload = self.bounded(raw_payload, 512 * 1024)
         now = int(time.time() * 1000)
         with self.lock, self.connection() as c:
             if not c.execute('SELECT 1 FROM devices WHERE id=? AND revoked=0', (device,)).fetchone():
                 raise self.Fault(404, 'Устройство не подключено.')
             old = c.execute('SELECT * FROM remote_commands WHERE id=?', (id_,)).fetchone()
             if old:
-                if old['device'] != device or old['kind'] != kind or old['payload'] != encode(payload):
+                if old['device'] != device or old['session'] != session or old['kind'] != kind or old['payload'] != encode(payload):
                     raise self.Fault(409, 'ID команды уже использован для другой операции.')
                 return self.command_card(old)
+            if kind == 'session.create' and session is not None:
+                raise self.Fault(400, 'Новая сессия не может ссылаться на существующий чат.')
+            if kind == 'session.create' and 'projectName' in payload:
+                if 'directory' in payload or not isinstance(payload['projectName'], str) or not payload['projectName'].strip():
+                    raise self.Fault(400, 'Для нового проекта нужно имя, а не существующая папка.')
+                target = c.execute('SELECT payload,updated FROM remote_state WHERE device=?', (device,)).fetchone()
+                caps = json.loads(target['payload']).get('capabilities') if target else None
+                if not target or now-target['updated'] >= 15_000 or not isinstance(caps, dict) or caps.get('createProject') is not True:
+                    raise self.Fault(409, 'Устройство не подтвердило поддержку создания проекта. Обновите Enki или проверьте подключение.')
             c.execute('INSERT INTO remote_commands VALUES(?,?,?,?,?,?,?,?,?)',
                       (id_, device, session, kind, encode(payload), 'queued', None, now, now))
             row = c.execute('SELECT * FROM remote_commands WHERE id=?', (id_,)).fetchone()

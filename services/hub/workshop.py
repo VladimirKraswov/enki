@@ -178,7 +178,9 @@ class Workshop:
         with self.connection() as c: self.active(c, actor['id'])
         if method == 'GET' and route == 'status':
             with self.connection() as c:
-                devices = [dict(r) for r in c.execute('SELECT id,name,platform,seen FROM devices WHERE revoked=0 ORDER BY name')]
+                devices = [dict(r) for r in c.execute('''SELECT d.id,COALESCE(a.alias,d.name) AS name, a.alias,
+                    d.name AS technicalName,d.platform,d.seen FROM devices d LEFT JOIN device_aliases a ON a.device=d.id
+                    WHERE d.revoked=0 ORDER BY name,d.id''')]
                 agents = [dict(r) for r in c.execute('''SELECT a.* FROM workshop_agents a JOIN devices d ON d.id=a.device
                     WHERE d.revoked=0 ORDER BY a.seen DESC LIMIT 201''')]
             return {'schema': 1, 'device': actor['id'], 'devices': devices, 'execution': False,

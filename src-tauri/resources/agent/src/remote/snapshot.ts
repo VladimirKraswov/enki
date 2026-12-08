@@ -40,6 +40,7 @@ export function remoteOverview(runtime: Runtime, updates: unknown): Record<strin
   return {
     version: runtime.config.version, instance: runtime.instance, startedAt: runtime.startedAt,
     host: runtime.config.host, hostId: runtime.hostId, platform: process.platform,
+    capabilities: { createProject: true },
     sessions, statuses: runtime.statuses(null),
     providers: providers(runtime.modelRuntime, null, runtime.modelAccess?.snapshot()),
     settings: runtime.settings(), projects: runtime.catalog.directories(),

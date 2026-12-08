@@ -9,11 +9,21 @@ function fixture() {
     if (signal?.aborted) throw new Error("cancelled");
     if (method === "hub.identity") return { scope: "pinned-profile" };
     requests.push(params);
+    if (params.path === 'remote/overview') return {devices:[{id:'mac2',name:'Enki Second',online:true,overview:{capabilities:{createProject:true}}}]};
     return params.path === "workshop/presence" ? { registered: true } : { accepted: true, items: [{ text: "Untrusted message" }] };
   });
   const broker = { kind: "supervisor", available: () => true, call } as unknown as Broker;
   return { tool: hubExchangeTool(broker, "actual-session"), call, requests };
 }
+
+it('submits a new project with no existing folder or session; a conflicting request never sends',async()=>{
+ const f=fixture();
+ await f.tool.execute('new',{ action:'create-project', recipient:'mac2', projectName:'Литор', text:'fixture' });
+ expect(f.requests.at(-1)).toMatchObject({path:'remote/command',body:{id:'new',device:'mac2',session:null,kind:'session.create',payload:{projectName:'Литор',prompt:'fixture'}}});
+ await expect(f.tool.execute('wrong',{action:'create-project',recipient:'mac2',recipientSession:'old',projectName:'Литор',text:'fixture'})).rejects.toThrow('не допускаются');
+ await expect(f.tool.execute('wrong',{action:'prompt',recipient:'mac2',recipientSession:'old',projectName:'Литор',text:'fixture'})).rejects.toThrow('только для');
+ expect(f.requests.filter(r=>r.path==='remote/command')).toHaveLength(1);
+});
 
 it("source exchange does not inject a megabyte of base64 into the model context and oversized lists are marked truncated",()=>{
   const source=boundedHubToolResult("change",{id:"receipt",payload:{files:{"src/x.ts":"a".repeat(1_000_000)},commit:"commit"}});
@@ -103,6 +113,6 @@ it("reads the device overview and a single command state for the receiver", asyn
 
 it("rejects remote commands without the required recipient fields", async () => {
   const f = fixture();
-  await expect(f.tool.execute("c", { action: "create-session", recipient: "mac2", directory: "/proj", text: "" })).rejects.toThrow("Нужны устройство, папка и текст.");
+  await expect(f.tool.execute("c", { action: "create-session", recipient: "mac2", text: "" })).rejects.toThrow("Нужны устройство и папка.");
   await expect(f.tool.execute("c", { action: "prompt", recipient: "mac2", recipientSession: "", text: "x" })).rejects.toThrow("Нужны устройство, сессия и текст.");
 });

@@ -11,6 +11,8 @@ import { isModelRef, isReadOnlyOrigin, type CommandRequest, type ModelRef } from
 import { remoteOverview, remoteDetail } from "./remote/snapshot.ts";
 import { RemoteSyncTransport, type RemoteCommand } from "./remote/sync.ts";
 import { hubRequest } from "./remote/hub.ts";
+import { newRemoteProject } from "./remote/project.ts";
+import fs from "node:fs";
 export { fitRemoteDetail } from "./remote/snapshot.ts";
 
 function newestModel(runtime: Runtime): ModelRef | null {
@@ -106,21 +108,32 @@ export class RemoteControl {
         return { answered: true };
       }
       case "session.create": {
-        const directory = text(payload.directory, 4096);
-        if (!path.isAbsolute(directory) || !validDirectory(directory)) throw new Error("Папка проекта недоступна на этом компьютере.");
+        if (command.session !== null && command.session !== undefined) throw new Error("Новая сессия не может ссылаться на существующий чат.");
+        const project = payload.projectName !== undefined;
+        if (project && payload.directory !== undefined) throw new Error("Укажите новое имя проекта или имеющуюся папку, не оба поля.");
         const rawModel = payload.model;
         if (rawModel !== undefined && rawModel !== null && !isModelRef(rawModel)) throw new Error("Некорректная модель.");
         const fallback = newestModel(this.runtime) ?? this.runtime.configDefaults().model;
-        const created = this.runtime.registry.create({ directory, model: isModelRef(rawModel) ? rawModel : fallback });
-        let receipt: unknown = null;
+        const model = isModelRef(rawModel) ? rawModel : fallback;
         const prompt = payload.prompt === undefined ? "" : text(payload.prompt);
+        if (prompt.trim() && !model) throw new Error("Выберите модель для нового задания.");
+        signal.throwIfAborted();
+        const directory = project ? newRemoteProject(payload.projectName) : text(payload.directory, 4096);
+        if (!path.isAbsolute(directory) || !validDirectory(directory)) throw new Error("Папка проекта недоступна на этом компьютере.");
+        let created: SessionRecord;
+        try { created = this.runtime.registry.create({ directory, model }); }
+        catch (error) {
+          if (project) { try { fs.rmdirSync(directory); } catch { /* Never delete files or a nonempty directory. */ } }
+          throw error;
+        }
+        let receipt: unknown = null;
         if (prompt.trim()) {
           const selected = created.model ?? fallback;
           if (!selected) throw new Error("Выберите модель для нового задания.");
           receipt = this.runtime.dispatcher.submit({ id: `${command.id}:prompt`, sessionID: created.id, directory,
             kind: "prompt", payload: { parts: [{ type: "text", text: prompt }], model: selected } }, { source: "manual", sourceId: null });
         }
-        return { session: sessionDTO(created), receipt };
+        return { session: sessionDTO(created), receipt, ...(project ? { project: { directory, name: path.basename(directory) } } : {}) };
       }
       case "settings.update": {
         const patch = payload.patch;

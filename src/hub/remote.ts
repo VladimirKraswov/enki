@@ -24,6 +24,7 @@ export interface RemoteDevice {
   overview?: {
     sessions?: RemoteSession[];
     projects?: string[];
+    capabilities?: { createProject?: boolean };
     settings?: { model?: RemoteModelRef };
     host?: string;
     platform?: string;
@@ -77,6 +78,13 @@ export async function createRemoteSession(device: string, directory: string, tex
     payload: { directory, prompt: text, ...(model ? { model } : {}) },
   });
   return { id: command, card };
+}
+
+export async function createRemoteProject(device: string, projectName: string, text: string, id = crypto.randomUUID()) {
+  if (!projectName.trim()) throw new Error('Введите имя нового проекта.');
+  const card = await request<RemoteCommandCard>('remote/command', {id, device, session:null, kind:'session.create',
+    payload:{projectName:projectName.trim(), prompt:text}});
+  return {id, card};
 }
 
 /** Stage text in a remote chat without starting its agent. */

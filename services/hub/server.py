@@ -172,6 +172,8 @@ class Hub:
             CREATE TABLE IF NOT EXISTS devices(id TEXT PRIMARY KEY, name TEXT, platform TEXT,
                 app_version TEXT, token_hash TEXT UNIQUE, admin INTEGER DEFAULT 0, revoked INTEGER DEFAULT 0,
                 created INTEGER, seen INTEGER);
+            CREATE TABLE IF NOT EXISTS device_aliases(device TEXT PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE,
+                alias TEXT NOT NULL, lookup TEXT NOT NULL UNIQUE);
             CREATE TABLE IF NOT EXISTS catalog(id TEXT PRIMARY KEY, kind TEXT, title TEXT, description TEXT,
                 revision TEXT, enabled INTEGER, created INTEGER, updated INTEGER);
             CREATE TABLE IF NOT EXISTS versions(item_id TEXT, revision TEXT, manifest TEXT, created INTEGER,
@@ -273,6 +275,36 @@ class Hub:
     def admin(actor):
         if not actor['admin']:
             raise Fault(403, 'Нужен ключ администратора.')
+
+    def set_device_alias(self, actor, data):
+        self.admin(actor)
+        if not isinstance(data, dict) or set(data) != {'id', 'alias'}:
+            raise Fault(400, 'Укажите ID устройства и псевдоним.')
+        device, alias = data['id'], data['alias']
+        if not isinstance(device, str) or not re.fullmatch(r'[a-f0-9-]{36}', device) or not isinstance(alias, str) or len(alias) > 80:
+            raise Fault(400, 'Некорректный ID или псевдоним устройства.')
+        import unicodedata
+        if any(unicodedata.category(ch).startswith('C') for ch in alias):
+            raise Fault(400, 'Недопустимый символ в псевдониме.')
+        alias = ' '.join(unicodedata.normalize('NFKC', alias).split())
+        lookup = alias.casefold()
+        if len(alias) > 80 or re.fullmatch(r'[a-f0-9-]{36}', lookup):
+            raise Fault(400, 'Недопустимый псевдоним устройства.')
+        # A revoked device keeps its old name reserved until the operator
+        # explicitly clears it; never silently reassign a saved recipient.
+        with self.lock, self.connection() as c:
+            row = c.execute('SELECT revoked FROM devices WHERE id=?', (device,)).fetchone()
+            if not row or (row['revoked'] and alias):
+                raise Fault(404, 'Устройство не подключено или отозвано.')
+            if not alias:
+                c.execute('DELETE FROM device_aliases WHERE device=?', (device,))
+            else:
+                match = c.execute('SELECT device FROM device_aliases WHERE lookup=?', (lookup,)).fetchone()
+                if match and match['device'] != device:
+                    raise Fault(409, 'Этот псевдоним уже используется другим устройством.')
+                c.execute('''INSERT INTO device_aliases VALUES (?,?,?)
+                    ON CONFLICT(device) DO UPDATE SET alias=excluded.alias,lookup=excluded.lookup''', (device, alias, lookup))
+        return {'id': device, 'alias': alias or None}
 
     def cache_device_active(self, device):
         with self.connection() as c:
@@ -485,8 +517,10 @@ class Hub:
         model centre. Secrets never leave the private operator file."""
         devices = []
         with self.lock, self.connection() as c:
-            for row in c.execute("SELECT id,name,platform,app_version,admin,revoked,seen FROM devices ORDER BY seen DESC LIMIT 100"):
-                devices.append({"id": row["id"], "name": row["name"], "platform": row["platform"],
+            for row in c.execute('''SELECT d.id,d.name,d.platform,d.app_version,d.admin,d.revoked,d.seen,a.alias
+                    FROM devices d LEFT JOIN device_aliases a ON a.device=d.id ORDER BY d.seen DESC LIMIT 100'''):
+                devices.append({"id": row["id"], "name": row["alias"] or row["name"], "alias": row["alias"],
+                    "technicalName": row["name"], "platform": row["platform"],
                     "appVersion": row["app_version"], "admin": bool(row["admin"]),
                     "revoked": bool(row["revoked"]), "seen": row["seen"]})
         channels = {}
@@ -513,6 +547,8 @@ class Hub:
     def api(self, method, path, query, actor, data):
         if path == '/api/console/overview' and method == 'GET':
             return self.console_overview(actor)
+        if method == 'POST' and path == '/api/devices/alias':
+            return self.set_device_alias(actor, data)
         if path.startswith('/api/remote/'):
             return self.remote.api(method, path.removeprefix('/api/remote/'), query, actor, data)
         if path.startswith('/api/workshop/'):

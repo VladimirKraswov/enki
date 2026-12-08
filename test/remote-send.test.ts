@@ -6,7 +6,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 
 const fake = vi.hoisted(() => ({
-  overview: vi.fn(), command: vi.fn(), send: vi.fn(), create: vi.fn(), paste: vi.fn(),
+  overview: vi.fn(), command: vi.fn(), send: vi.fn(), create: vi.fn(), project: vi.fn(), paste: vi.fn(),
   state: {} as any, setUi: vi.fn(),
 }));
 vi.mock("../src/hub/remote", async () => {
@@ -14,7 +14,7 @@ vi.mock("../src/hub/remote", async () => {
   return {
     ...actual,
     remoteOverview: fake.overview, remoteCommand: fake.command,
-    sendToSession: fake.send, createRemoteSession: fake.create, pasteToSession: fake.paste,
+    sendToSession: fake.send, createRemoteSession: fake.create, createRemoteProject: fake.project, pasteToSession: fake.paste,
   };
 });
 vi.mock("../src/state/store", () => ({
@@ -29,7 +29,7 @@ const device = {
   overview: {
     sessions: [{ id: "aa11", title: "Калининград", directory: "/Users/olga/proj",
       model: { id: "deepseek-flash", providerID: "deepseek" } }],
-    projects: ["/Users/olga/proj"],
+    projects: ["/Users/olga/proj"], capabilities: {createProject:true},
   },
 };
 let root: Root;
@@ -41,6 +41,7 @@ beforeEach(() => {
   fake.command.mockResolvedValue({ id: "c1", device: device.id, session: "aa11", kind: "prompt", state: "done", result: {} });
   fake.send.mockResolvedValue({ id: "c1", card: { id: "c1", state: "queued" } });
   fake.create.mockResolvedValue({ id: "c2", card: { id: "c2", state: "queued" } });
+  fake.project.mockResolvedValue({id:'project-command'});
   fake.paste.mockResolvedValue({ id: "c3", card: { id: "c3", state: "queued" } });
   const node = document.createElement("div"); document.body.append(node); root = createRoot(node);
 });
@@ -55,12 +56,20 @@ const fill = async (label: string, value: string) => {
     field.dispatchEvent(new Event("input", { bubbles: true }));
   });
 };
+const choose = async (label:string, value:string) => {
+  const field=document.querySelector<HTMLSelectElement>(`[aria-label="${label}"]`)!;
+  await act(async()=>{field.value=value;field.dispatchEvent(new Event('change',{bubbles:true}));});
+};
+const chooseDevice = () => choose('Устройство получателя',device.id);
 const button = (text: string) => [...document.querySelectorAll("button")].find(b => b.textContent?.trim() === text)!;
 
 it("sends a request into the chosen session on the chosen device", async () => {
   await mount();
   expect(document.querySelector('[aria-label="Устройство получателя"]')).not.toBeNull();
   expect(document.body.textContent).toContain("Энки Ольга");
+  expect(document.querySelector<HTMLSelectElement>('[aria-label="Устройство получателя"]')?.value).toBe('');
+  expect(button('Переслать и выполнить').disabled).toBe(true);
+  await chooseDevice();
   await act(async () => document.querySelector<HTMLButtonElement>(".handoff-target")!.click());
   await fill("Текст запроса", "  привет из мастерской  ");
   await act(async () => button("Переслать и выполнить").click());
@@ -71,7 +80,7 @@ it("sends a request into the chosen session on the chosen device", async () => {
 });
 
 it("creates a new session in a folder of the receiving device", async () => {
-  await mount();
+  await mount(); await chooseDevice();
   const mode = document.querySelector<HTMLSelectElement>('[aria-label="Способ отправки"]')!;
   await act(async () => {
     const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(mode), "value")!.set!;
@@ -87,13 +96,13 @@ it("creates a new session in a folder of the receiving device", async () => {
   await fill("Текст запроса", "новая задача");
   await act(async () => button("Переслать и выполнить").click());
   await act(async () => { await Promise.resolve(); await Promise.resolve(); });
-  expect(fake.create).toHaveBeenCalledWith(device.id, "/Users/olga/proj", "новая задача",
-    { providerID: "deepseek", modelID: "deepseek-flash", variant: null });
+  expect(fake.create).toHaveBeenCalledWith(device.id, "/Users/olga/proj", "новая задача");
+  expect(fake.send).not.toHaveBeenCalled();
 });
 
 it("reports a receiver-side failure instead of claiming success", async () => {
   fake.command.mockResolvedValue({ id: "c1", device: device.id, session: "aa11", kind: "prompt", state: "done", result: { error: "Выберите модель." } });
-  await mount();
+  await mount(); await chooseDevice();
   await act(async () => document.querySelector<HTMLButtonElement>(".handoff-target")!.click());
   await fill("Текст запроса", "задача");
   await act(async () => button("Переслать и выполнить").click());
@@ -112,7 +121,7 @@ it("does not offer devices the Hub knows nothing about", async () => {
 
 it("delivers text only, without starting the receiver's agent", async () => {
   fake.command.mockResolvedValue({ id: "c3", device: device.id, session: "aa11", kind: "paste", state: "done", result: { staged: true, text: "черновик" } });
-  await mount();
+  await mount(); await chooseDevice();
   await act(async () => document.querySelector<HTMLButtonElement>(".handoff-target")!.click());
   await fill("Текст запроса", "черновик");
   await act(async () => button("Только переслать").click());
@@ -120,6 +129,17 @@ it("delivers text only, without starting the receiver's agent", async () => {
   expect(fake.paste).toHaveBeenCalledWith(device.id, expect.objectContaining({ id: "aa11" }), "черновик");
   expect(fake.send).not.toHaveBeenCalled();
   expect(document.body.textContent).toContain("Агент не запущен");
+});
+
+it('creates a project and a new chat without selecting the existing chat',async()=>{
+ fake.command.mockResolvedValue({state:'done',result:{session:{id:'new',directory:'/projects/Литор'}}});
+ await mount();await chooseDevice();await choose('Способ отправки','project');
+ await fill('Имя нового проекта','Литор');await fill('Текст запроса','задача');
+ expect(document.querySelector('.handoff-target')).toBeNull();
+ await act(async()=>button('Переслать и выполнить').click());
+ expect(fake.project).toHaveBeenCalledWith(device.id,'Литор','задача');
+ expect(fake.send).not.toHaveBeenCalled();expect(fake.create).not.toHaveBeenCalled();
+ expect(document.body.textContent).toContain('Новый чат: new · /projects/Литор');
 });
 
 it("does not offer text-only delivery for a session that does not exist yet", async () => {

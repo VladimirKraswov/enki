@@ -2753,7 +2753,7 @@ kbd {
 .handoff-heading h3 { margin: 0; }
 .handoff-source { margin: 12px 0; color: var(--text-dim); font-size: 0.928571rem; }
 .handoff-filters { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-.handoff-modal select { width: 100%; min-width: 0; }
+.handoff-modal select, .handoff-modal .handoff-project-name { display: block; width: 100%; min-width: 0; margin-top: 5px; padding: 7px 9px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-input); color: var(--text); font: inherit; }
 .handoff-modal label { display: block; margin-top: 12px; font-size: 0.928571rem; }
 .handoff-modal label small { float: right; color: var(--text-faint); font-size: 0.785714rem; }
 .handoff-modal textarea { display: block; width: 100%; box-sizing: border-box; resize: vertical; min-height: 64px; max-height: 240px; margin-top: 6px; padding: 10px; border: 1px solid var(--border); border-radius: 9px; background: var(--bg-input); color: var(--text); font: inherit; }

@@ -36,6 +36,20 @@ async function loadOverview() {
       row("Enki", device.appVersion || "—"),
       row("Статус", device.revoked ? "отозван" : device.admin ? "администратор" : "устройство"),
       row("Активность", device.seen ? new Date(device.seen).toLocaleString("ru-RU") : "—"));
+    if (device.technicalName) card.append(row('Техническое имя', device.technicalName), row('ID', device.id));
+    if (!device.revoked || device.alias) {
+      const form = document.createElement('form');
+      const label = document.createElement('label'); label.textContent = 'Псевдоним для передачи задач ';
+      const input = document.createElement('input'); input.maxLength = 80; input.value = device.alias || ''; input.disabled = !!device.revoked;
+      const save = document.createElement('button'); save.type = 'submit'; save.textContent = device.revoked ? 'Очистить псевдоним' : 'Сохранить';
+      const status = document.createElement('span'); status.setAttribute('role','status');
+      label.append(input); form.append(label,save,status); card.append(form);
+      form.addEventListener('submit', async event => {
+        event.preventDefault(); save.disabled = true;
+        try { await api('/api/devices/alias',{method:'POST',body:JSON.stringify({id:device.id,alias:device.revoked ? '' : input.value})}); await loadOverview(); }
+        catch (error) { status.textContent = error.message; save.disabled = false; }
+      });
+    }
     devices.append(card);
   }
   const services = el("services"); services.replaceChildren();
