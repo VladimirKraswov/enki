@@ -78,6 +78,21 @@ class QualityPassTests(unittest.TestCase):
                 self.assertIsNone(engine.transcribe(raw, 1, 'текст'))
             run.assert_called_once()
 
+    def test_refinement_is_bounded_and_never_queues_behind_primary(self):
+        audio = io.BytesIO()
+        with wave.open(audio, 'wb') as wav:
+            wav.setparams((1, 2, 16000, 0, 'NONE', 'not compressed'))
+            wav.writeframes(struct.pack('<h', 8192) * 16000)
+        engine = server.ENGINE
+        engine.model.samples.clear()
+        with engine.primary_slot():
+            self.assertEqual(engine.refine(audio.getvalue()), '')
+        self.assertEqual(engine.refine(audio.getvalue()[:-1]), '')
+        self.assertEqual(engine.refine(b'x' * 193000), '')
+        self.assertEqual(engine.model.samples, [])
+        self.assertEqual(engine.refine(audio.getvalue()), 'слово')
+        self.assertEqual(engine.model.samples, [struct.pack('<f', 0.25) * 16000])
+
     def test_production_transport_accepts_legacy_multipart_and_chunked_audio(self):
         body = b'--unit\r\nContent-Disposition: form-data; name="file"; filename="fixture.m4a"\r\n\r\naudio\r\n--unit--\r\n'
         self.assertEqual(server.parse_audio_request('multipart/form-data; boundary=unit', body), (b'audio', 'fixture.m4a'))

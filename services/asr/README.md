@@ -10,6 +10,13 @@ Enki keeps the same URL and request model field. The optional Whisper pass is
 **off**. Roll back by backing up and removing only this drop-in, reloading
 systemd and restarting `gigaam-asr`; verify v3 in health and an API response.
 
+The default Enki client can send a second, best-effort seam check named
+`enki-refine.wav` to the same endpoint. It accepts only 16 kHz mono PCM16 WAV,
+1–6 seconds, and returns empty text instead of queuing behind a primary request.
+It does not persist the WAV or use Whisper. A seam already running cannot be
+preempted in GigaAM; it is bounded by the small input. Other filenames keep the
+standard transcription path.
+
 `server.py` tracks the deployed CPU-only service used by Enki dictation. It
 requires the separately installed `transcribe_cpp`, its GigaAM model and ffmpeg;
 these dependencies and model weights are not included in client updates.

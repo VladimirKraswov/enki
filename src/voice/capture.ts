@@ -150,10 +150,14 @@ export class SegmentedCapture {
             try {
                 // Begin the next encoder BEFORE stopping the previous one. A short
                 // overlap at forced cuts protects phonemes; pause boundaries need none.
-                this.current = this.create(state.overlap);
+                const next = this.current = this.create(state.overlap);
                 this.timing.rotated(now);
-                const stop = () => { this.overlapTimer = undefined; if (old.recorder.state === 'recording')
-                    old.recorder.stop(); };
+                const stop = () => {
+                    this.overlapTimer = undefined;
+                    if (old.recorder.state !== 'recording') return;
+                    if (state.overlap) next.segment.overlapMs = Date.now() - next.started;
+                    old.recorder.stop();
+                };
                 if (state.overlap)
                     this.overlapTimer = setTimeout(stop, OVERLAP_MS);
                 else

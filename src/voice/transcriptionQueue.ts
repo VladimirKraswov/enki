@@ -1,5 +1,6 @@
 import { transcribeAudio } from './asr';
 import type { DictationSegment, DictationStorage } from './journal';
+import { canRefine, refineSeam, transcribeSeam } from './refinement';
 /** Only remove a multiword seam from deliberately overlapping audio. Never
  * deduplicate natural pauses or normal repetitions within a spoken fragment. */
 export function withoutOverlap(previous: string, next: string, overlap: boolean): string {
@@ -18,7 +19,9 @@ export function withoutOverlap(previous: string, next: string, overlap: boolean)
 export interface DictationDelivery {
     append(segment: DictationSegment, text: string): void | Promise<void>;
     tail(segment: DictationSegment): string;
+    refine?(segment: DictationSegment, expected: string, replacement: string): void;
 }
+type Delivered = { segment: DictationSegment; before: string; after: string; text: string };
 export class TranscriptionQueue {
     private running?: Promise<void>;
     private blocked = false;
@@ -26,7 +29,48 @@ export class TranscriptionQueue {
     private disposed = false;
     private retrying?: Promise<void>;
     private cancel = new AbortController();
-    constructor(private storage: DictationStorage, private scope: string, private delivery: DictationDelivery, private changed: (error?: string) => void, private transcribe = transcribeAudio) { }
+    private previous?: Delivered;
+    private proposed?: { left: Delivered; right: Delivered };
+    private refining?: AbortController;
+    private live = false;
+    constructor(private storage: DictationStorage, private scope: string, private delivery: DictationDelivery, private changed: (error?: string) => void, private transcribe = transcribeAudio, private seam = transcribeSeam) { }
+    beginCapture() {
+        this.previous = this.proposed = undefined;
+        this.refining?.abort();
+        this.live = true;
+    }
+    endCapture() {
+        this.live = false;
+        this.previous = undefined;
+    }
+    private record(delivered: Delivered) {
+        const left = this.previous, right = delivered;
+        this.previous = delivered.text && canRefine(delivered.segment) ? delivered : undefined;
+        this.proposed = undefined;
+        if (!left || !this.previous || left.after !== right.before || !right.segment.overlap
+            || right.segment.overlapMs === undefined || left.segment.group !== right.segment.group
+            || left.segment.sequence + 1 !== right.segment.sequence) return;
+        this.proposed = { left, right };
+    }
+    private launchRefinement() {
+        const proposal = this.proposed;
+        this.proposed = undefined;
+        if (!proposal || this.refining || this.disposed || this.blocked || !this.delivery.refine) return;
+        const { left, right } = proposal;
+        if (this.delivery.tail(right.segment) !== right.after) return;
+        const controller = new AbortController();
+        this.refining = controller;
+        const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(3500)]);
+        void this.seam(left.segment, right.segment, signal).then(text => {
+            if (signal.aborted || this.disposed || this.delivery.tail(right.segment) !== right.after) return;
+            const revised = refineSeam(left.text, right.text, text);
+            if (revised !== undefined) {
+                this.delivery.refine?.(right.segment, right.after, [left.before, revised].filter(Boolean).join(' '));
+                // The right-hand text now belongs to a revised pair; do not use its stale offsets again.
+                if (this.previous === right) this.previous = undefined;
+            }
+        }).catch(() => {}).finally(() => { this.refining = undefined; });
+    }
     drain(): Promise<void> {
         if (this.running) {
             this.requested = true;
@@ -49,12 +93,18 @@ export class TranscriptionQueue {
                 const segments = await this.storage.list(this.scope);
                 // Never pass an earlier recording still waiting for its stop event.
                 const segment = segments[0];
-                if (!segment || !segment.complete)
+                if (!segment || !segment.complete) {
+                    this.launchRefinement();
                     return;
+                }
+                // A fresh completed clip always takes precedence over an optional seam.
+                this.refining?.abort();
+                this.proposed = undefined;
                 if (!segment.parts.some(p => p.size)) {
                     await this.storage.remove(segment.id);
                     continue;
                 }
+                const fresh = segment.text === undefined;
                 if (segment.text === undefined) {
                     await this.storage.put(segment); // durable before any network upload
                     const text = await this.transcribe(new Blob(segment.parts, { type: segment.mime }), segment.settings, this.cancel.signal, { allowEmpty: true });
@@ -66,7 +116,12 @@ export class TranscriptionQueue {
                 if (this.disposed)
                     return;
                 // append persists a receipt with the draft before audio can be removed.
+                const before = this.delivery.tail(segment);
                 await this.delivery.append(segment, segment.text);
+                const after = [before, segment.text].filter(Boolean).join(' ');
+                if (this.live && fresh && this.delivery.refine && this.delivery.tail(segment) === after)
+                    this.record({ segment, before, after, text: segment.text });
+                else this.previous = undefined;
                 await this.storage.remove(segment.id);
                 this.changed();
             }
@@ -103,5 +158,10 @@ export class TranscriptionQueue {
         this.blocked = false;
         return this.drain();
     }
-    dispose() { this.disposed = true; this.cancel.abort(); }
+    dispose() {
+        this.disposed = true;
+        this.previous = this.proposed = undefined;
+        this.refining?.abort();
+        this.cancel.abort();
+    }
 }

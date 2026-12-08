@@ -3379,6 +3379,14 @@ class Store {
     this.mutate((s) => ({ prefs: { ...s.prefs, helperEndpoint: endpoint } }));
     this.persistPrefs();
   }
+  /** Optional ASR corrections must never replace edits or a sent/other chat's draft. */
+  refineDictation(workspace: string, key: string, expected: string, replacement: string): boolean {
+    const { prefs, activeSessionId, directory, ui } = this.state;
+    if (ui.sending || (prefs.workspaceKey ?? prefs.endpoint) !== workspace || draftKey(activeSessionId, directory) !== key
+        || (prefs.drafts[key] ?? "") !== expected || expected === replacement) return false;
+    this.setDraft(replacement);
+    return true;
+  }
   /** Dictation is bound to its original draft even if navigation occurs meanwhile. */
   appendDictation(workspace: string, key: string, text: string, receipt?: string) {
     if (receipt && this.state.prefs.dictationReceipts?.includes(receipt)) {

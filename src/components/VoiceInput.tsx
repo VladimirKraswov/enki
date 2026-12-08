@@ -50,6 +50,10 @@ export function VoiceInput({ disabled, onActiveChange, draftTarget, holdForRecov
             return queue.current;
         queue.current = new TranscriptionQueue(dictationJournal, scope, {
             append: (segment, text) => store.appendDictation(segment.workspace, segment.draft, text, segment.id),
+            refine: draftTarget === undefined ? (segment, expected, replacement) => {
+                if (alive.current && currentScope.current === scope)
+                    store.refineDictation(segment.workspace, segment.draft, expected, replacement);
+            } : undefined,
             tail: segment => {
                 const prefs = store.state.prefs;
                 return ((prefs.workspaceKey ?? prefs.endpoint) === segment.workspace ? prefs.drafts : prefs.endpointState?.[segment.workspace]?.drafts)?.[segment.draft] ?? '';
@@ -195,14 +199,18 @@ export function VoiceInput({ disabled, onActiveChange, draftTarget, holdForRecov
                         audio.current = null;
                         setPhase('transcribing');
                     }
-                    void work.drain().finally(() => { if (active()) {
-                        setPhase('idle');
-                        void refresh().catch(e => setError(String(e)));
-                    } });
+                    void work.drain().finally(() => {
+                        work.endCapture();
+                        if (active()) {
+                            setPhase('idle');
+                            void refresh().catch(e => setError(String(e)));
+                        }
+                    });
                 },
             });
             capture.current = recording;
             recording.start();
+            work.beginCapture();
         }
         catch (e) {
             if (stream) stream.getTracks().forEach(t => t.stop());

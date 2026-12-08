@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import io
 import json
 import os
 import subprocess
@@ -14,6 +15,7 @@ import threading
 import time
 import wave
 from array import array
+from contextlib import contextmanager
 from pathlib import Path
 from email import policy
 from email.parser import BytesParser
@@ -171,6 +173,8 @@ class ASREngine:
         started = time.perf_counter()
         self.model = transcribe_cpp.Model(MODEL_PATH, backend="cpu")
         self.lock = threading.Lock()
+        self.admission = threading.Lock()
+        self.foreground = 0
         self.loaded_seconds = time.perf_counter() - started
         self.arch = self.model.arch
         self.variant = self.model.variant
@@ -184,6 +188,49 @@ class ASREngine:
             f"GigaAM startup warmup completed in {self.warmup_seconds:.3f}s",
             flush=True,
         )
+
+    @contextmanager
+    def primary_slot(self):
+        with self.admission:
+            self.foreground += 1
+        try:
+            with self.lock:
+                yield
+        finally:
+            with self.admission:
+                self.foreground -= 1
+
+    def refine(self, encoded_audio: bytes) -> str:
+        # This private mode only accepts Enki's small, already-normalized PCM.
+        # No decoder, temporary file, optional Whisper pass or queued ASR work.
+        if len(encoded_audio) > 44 + SAMPLE_RATE * 6 * 2:
+            return ""
+        try:
+            with wave.open(io.BytesIO(encoded_audio), "rb") as wav:
+                if (wav.getnchannels(), wav.getsampwidth(), wav.getframerate()) != (1, 2, SAMPLE_RATE):
+                    return ""
+                count = wav.getnframes()
+                if not SAMPLE_RATE <= count <= 6 * SAMPLE_RATE:
+                    return ""
+                raw = wav.readframes(count)
+        except (EOFError, ValueError, wave.Error):
+            return ""
+        if len(raw) != count * 2:
+            return ""
+        with self.admission:
+            if self.foreground or not self.lock.acquire(blocking=False):
+                return ""
+        try:
+            samples = array("h", raw)
+            if sys.byteorder != "little":
+                samples.byteswap()
+            pcm = array("f", (sample / 32768 for sample in samples))
+            if sys.byteorder != "little":
+                pcm.byteswap()
+            with self.model.session(n_threads=THREADS) as session:
+                return session.run(pcm.tobytes(), language="ru", timestamps="none").text.strip()
+        finally:
+            self.lock.release()
 
     def transcribe(self, encoded_audio: bytes, filename: str = "recording.wav") -> dict[str, object]:
         started = time.perf_counter()
@@ -269,7 +316,7 @@ class ASREngine:
             raw_chunks[-2] += raw_chunks.pop()
         chunks = [leading_silence + chunk + trailing_silence for chunk in raw_chunks]
         results = []
-        with self.lock:
+        with self.primary_slot():
             with self.model.session(n_threads=THREADS) as session:
                 for chunk in chunks:
                     results.append(
@@ -394,6 +441,9 @@ class Handler(BaseHTTPRequestHandler):
                 self.headers.get("Content-Type", ""),
                 body,
             )
+            if filename == "enki-refine.wav":
+                self._json(HTTPStatus.OK, {"text": ENGINE.refine(audio)})
+                return
             result = ENGINE.transcribe(audio, filename)
             result["filename"] = filename
             self._json(HTTPStatus.OK, result)

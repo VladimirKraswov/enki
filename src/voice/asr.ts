@@ -53,7 +53,7 @@ export async function transcribeAudio(
   blob: Blob,
   settings: AsrSettings,
   signal: AbortSignal,
-  options: {allowEmpty?:boolean} = {},
+  options: {allowEmpty?:boolean; refinement?:boolean} = {},
 ): Promise<string> {
   const error = validateAsr(settings);
   if (error) throw new Error(error);
@@ -61,7 +61,7 @@ export async function transcribeAudio(
     throw new Error("Запись пуста или превышает 25 МБ.");
   if (signal.aborted) throw new DOMException("Отменено", "AbortError");
   const mime = blob.type.split(";")[0] || "audio/webm";
-  const filename = `dictation.${mime.includes("mp4") ? "m4a" : mime.includes("ogg") ? "ogg" : mime.includes("wav") ? "wav" : "webm"}`;
+  const filename = options.refinement ? 'enki-refine.wav' : `dictation.${mime.includes("mp4") ? "m4a" : mime.includes("ogg") ? "ogg" : mime.includes("wav") ? "wav" : "webm"}`;
   let text: unknown;
   if ("__TAURI_INTERNALS__" in window) {
     const { invoke } = await import("@tauri-apps/api/core");
