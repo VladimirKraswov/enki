@@ -71,6 +71,13 @@ function message(value: Json | undefined, version: number, line: number): void {
   if (!object(value) || !text(value.role) || !number(value.timestamp)) fail("invalid_message", line);
   switch (value.role) {
     case "user": userContent(value.content, line); return;
+    case "system":
+      if (version !== 3) fail("unsupported_role", line);
+      if (!text(value.content)) blocks(value.content, ["text"], line);
+      if (value.sections !== undefined && (!object(value.sections) || !Object.values(value.sections).every(v => v === null || text(v)))) fail("invalid_system_sections", line);
+      if (value.toolsAdded !== undefined && (!Array.isArray(value.toolsAdded) || !value.toolsAdded.every(v => object(v) && nonempty(v.name) && text(v.description) && object(v.parameters)))) fail("invalid_system_tools", line);
+      if (value.toolsRemoved !== undefined && (!Array.isArray(value.toolsRemoved) || !value.toolsRemoved.every(v => object(v) && nonempty(v.name)))) fail("invalid_system_tools", line);
+      return;
     case "assistant":
       blocks(value.content, ["text", "thinking", "toolCall"], line);
       if (!nonempty(value.api) || !nonempty(value.provider) || !nonempty(value.model)

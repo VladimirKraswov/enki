@@ -648,7 +648,12 @@ export class SessionWorker {
       // as refused, so a stall here is treated as accepted, not as "not sent".
       const timer = setTimeout(() => { run.preflight ??= true; resolveAccepted(true); }, PREFLIGHT_MS);
       const submit = (preflightResult: (ok: boolean) => void) => this.session.prompt(input.text, {
-        ...(input.images.length ? { images: input.images } : {}), source: "rpc", preflightResult,
+        ...(input.images.length ? { images: input.images } : {}), source: "rpc", preflightResult: disposition => {
+          // Enki owns the durable queue. With no streamingBehavior the SDK
+          // rejects a concurrent prompt instead of silently queueing it.
+          if (disposition === "queued") throw new Error("Pi неожиданно поставил запрос во внутреннюю очередь.");
+          preflightResult(disposition === "started" || disposition === "handled");
+        },
       });
       this.run = (async () => {
         try {

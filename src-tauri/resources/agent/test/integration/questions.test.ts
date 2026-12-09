@@ -107,12 +107,12 @@ it("rejects malformed questions, expires at the deadline and cancels with the tu
   const { db, broker: b } = broker(50);
   await expect(b.askQuestion({ sessionID: "s", directory: "/p", questions: [] })).rejects.toThrow(/от 1 до 8/);
   await expect(b.askQuestion({ sessionID: "s", directory: "/p", questions: [{ question: "x", options: [{ label: "a" }, { label: "a" }] }] })).rejects.toThrow(/вариант/);
-  expect(await b.askQuestion({ sessionID: "s", directory: "/p", questions: QUESTIONS })).toEqual({ rejected: true });
+  expect(await b.askQuestion({ sessionID: "s", directory: "/p", questions: QUESTIONS.map(q => ({ question: q.question, header: q.header, ...(q.options ? { options: q.options } : {}), ...(q.custom === undefined ? {} : { custom: q.custom }) })) })).toEqual({ rejected: true });
   const abort = new AbortController();
   const cancelled = b.askQuestion({ sessionID: "s", directory: "/p", questions: QUESTIONS, signal: abort.signal });
   abort.abort();
   expect(await cancelled).toEqual({ rejected: true });
-  const rejected = b.askQuestion({ sessionID: "s", directory: "/p", questions: QUESTIONS });
+  const rejected = b.askQuestion({ sessionID: "s", directory: "/p", questions: QUESTIONS.map(q => ({ question: q.question, header: q.header, ...(q.options ? { options: q.options } : {}), ...(q.custom === undefined ? {} : { custom: q.custom }) })) });
   expect(b.rejectQuestion(b.pendingQuestions()[0].id)).toBe(true);
   expect(await rejected).toEqual({ rejected: true });
   db.close();
@@ -126,7 +126,7 @@ it("the agent asks through the question tool without a permission prompt; idle w
   const client = stream(h, `directory=${encodeURIComponent(dir)}`);
   await client.hello;
   h.scripted.setResponses([
-    fauxAssistantMessage([fauxToolCall("question", { questions: QUESTIONS })], { stopReason: "toolUse" }),
+    fauxAssistantMessage([fauxToolCall("question", { questions: QUESTIONS.map(q => ({ question: q.question, header: q.header, ...(q.options ? { options: q.options } : {}), ...(q.custom === undefined ? {} : { custom: q.custom }) })) })], { stopReason: "toolUse" }),
     fauxAssistantMessage("thanks"),
   ]);
   await h.command(promptCommand(h, "q-1", sid, dir, "ask me"));
@@ -162,7 +162,7 @@ it("an explicit deny rule still forbids asking", async () => {
   const client = stream(h, `directory=${encodeURIComponent(dir)}`);
   await client.hello;
   h.scripted.setResponses([
-    fauxAssistantMessage([fauxToolCall("question", { questions: QUESTIONS })], { stopReason: "toolUse" }),
+    fauxAssistantMessage([fauxToolCall("question", { questions: QUESTIONS.map(q => ({ question: q.question, header: q.header, ...(q.options ? { options: q.options } : {}), ...(q.custom === undefined ? {} : { custom: q.custom }) })) })], { stopReason: "toolUse" }),
     fauxAssistantMessage("ok"),
   ]);
   await h.command(promptCommand(h, "q-2", sid, dir, "ask me"));

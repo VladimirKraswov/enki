@@ -3,7 +3,7 @@
 // the owner-configured `local-` prefix; no GPU or network is involved.
 import { afterEach, expect, it } from "vitest";
 import { fauxProvider } from "@earendil-works/pi-ai";
-import { fauxAssistantMessage, fauxToolCall, type FauxResponseStep } from "../../src/sdk/testing.ts";
+import { fauxAssistantMessage, fauxToolCall, withTranscript, type FauxResponseStep } from "../../src/sdk/testing.ts";
 import { WORK_QUALITY_CONTEXT } from "../../src/policy/workQuality.ts";
 import { harness, newSession, promptCommand, type Harness } from "../helpers.ts";
 
@@ -32,7 +32,7 @@ it("a local model receives the compact policy, a cloud model keeps the full text
   };
   const dir = h.project("local-policy");
   const sid = await newSession(h, dir, { model: MODEL, permission: [{ permission: "*", pattern: "*", action: "allow" }] });
-  faux.setResponses([capture]);
+  faux.setResponses(withTranscript([capture]));
   const id = `local-policy-${sid}`;
   await h.command(promptCommand(h, id, sid, dir, "hello", MODEL));
   expect((await h.waitReceipt(id, ["completed", "failed"])).state).toBe("completed");
@@ -62,10 +62,10 @@ it("a local model sees head+tail of a long bash result instead of the whole log"
     }
     return fauxAssistantMessage("done");
   };
-  faux.setResponses([
+  faux.setResponses(withTranscript([
     fauxAssistantMessage([fauxToolCall("bash", { command: "python3 -c \"print('A'*4000); print('B'*20000); print('C'*2000)\"" })], { stopReason: "toolUse" }),
     capture,
-  ]);
+  ]));
   const id = `local-output-${sid}`;
   await h.command(promptCommand(h, id, sid, dir, "run", MODEL));
   expect((await h.waitReceipt(id, ["completed", "failed"])).state).toBe("completed");

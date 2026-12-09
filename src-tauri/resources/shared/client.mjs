@@ -5,6 +5,7 @@ import { ListRootsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { pathToFileURL } from "node:url";
 import path from "node:path";
 import { remoteUrl, stdioEnvironment, toolName } from "./registry.mjs";
+import { preserveProgressOrder } from "./progress-order.mjs";
 import { nodeScriptArgs } from "./stdio-command.mjs";
 export async function connectServer(spec, cwd, token, signal) {
   if (!path.isAbsolute(cwd)) throw new Error("Absolute workspace required");
@@ -39,7 +40,7 @@ export async function connectServer(spec, cwd, token, signal) {
     });
   }
   try {
-    await client.connect(transport, { signal, timeout: 10000 });
+    await client.connect(preserveProgressOrder(transport), { signal, timeout: 10000 });
     let tools = [],
       cursor;
     for (let i = 0; i < 4; i++) {

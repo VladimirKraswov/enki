@@ -10,7 +10,7 @@ export const CONTRACT_VERSION = 1;
 /** Runtime SQLite schema; migrations are forward-only and journaled. */
 export const SCHEMA_VERSION = 3;
 /** The exact SDK version the adapter was written against. */
-export const SDK_VERSION = "0.85.1";
+export const SDK_VERSION = "1.8.0";
 export const API_PREFIX = "/v1";
 
 // ---------------------------------------------------------------- DTOs

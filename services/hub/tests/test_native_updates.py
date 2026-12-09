@@ -28,6 +28,15 @@ class NativeQualification(unittest.TestCase):
         for key,value in [('digest','sha256:'+'c'*64),('size',4096),('browser_download_url','https://evil.example/file'),('state','new')]:
             changed=copy.deepcopy(responses);changed[n.API+'/releases/tags/v2.0.6']['assets'][0][key]=value
             with self.subTest(key=key),self.assertRaises(ValueError):n.qualify(h,changed.__getitem__)
+    def test_macos_linux_pair_qualifies_but_single_or_unknown_platform_does_not(self):
+        h, manifest, responses = fixtures()
+        extra = manifest['packages'].pop('windows-x64')
+        self.assertEqual(n.qualify(h, responses.__getitem__), manifest)
+        manifest['packages']['unknown-x64'] = extra
+        with self.assertRaises(ValueError): n.qualify(h, responses.__getitem__)
+        del manifest['packages']['unknown-x64'], manifest['packages']['linux-x64']
+        with self.assertRaises(ValueError): n.qualify(h, responses.__getitem__)
+
     def test_missing_provenance_never_signs_or_fetches(self):
         h,_,_=fixtures();h.pop('publication')
         self.assertIsNone(n.qualify(h,lambda _:self.fail('unexpected network')))

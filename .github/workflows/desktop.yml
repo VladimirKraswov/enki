@@ -13,10 +13,7 @@ permissions:
   contents: read
 concurrency:
   group: desktop-${{ github.workflow }}-${{ github.ref }}
-  # main — путь релиза: его прогоны не отменяем. Отмена по push убивала проверку
-  # Windows ровно в тот момент, когда до неё только что добрались (clippy больше
-  # не блокировал cargo test), и верификация переезжала на следующий коммит.
-  # Ветки и pull request по-прежнему отменяют устаревшие прогоны.
+  # Keep release runs on main; cancel superseded branch runs.
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 jobs:
   desktop:
@@ -29,8 +26,6 @@ jobs:
             runner: ubuntu-24.04
           - platform: macos
             runner: macos-15
-          - platform: windows
-            runner: windows-2022
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 50
     env:
@@ -97,21 +92,11 @@ jobs:
           python scripts/test-skill-catalog.py
           python scripts/test-download-transfer.py
           python scripts/test-model-tunnel-supervisor.py
-      - name: Windows installation selection (pure fixtures, no registry)
-        if: matrix.platform == 'windows'
-        shell: pwsh
-        run: ./scripts/test-windows-install-selection.ps1
       - run: cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
       - run: cargo check --locked --manifest-path src-tauri/Cargo.toml --all-targets
-      # Сначала поведение, потом стиль. Проверено на собственном примере:
-      # `clippy -D warnings` падал раньше, чем успевал запуститься `cargo test`, и
-      # семь настоящих отказов Windows (занятая блокировка, /bin/sh, свободное
-      # место) оставались невидимыми, пока линтер не был починен.
       - run: cargo test --locked --manifest-path src-tauri/Cargo.toml
       - run: cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
-      # Standalone bootstrap runner (same audited process.rs/build_job.rs):
-      # fmt/clippy/tests incl. the Windows Job, suspended-resume, descendant,
-      # unread-stderr pipe and NTFS directory-flush cases on the windows job.
+      # Standalone bootstrap runner (same audited process.rs/build_job.rs).
       - run: cargo fmt --manifest-path src-tauri/build-runner/Cargo.toml -- --check
       - run: cargo test --locked --manifest-path src-tauri/build-runner/Cargo.toml
       - run: cargo clippy --locked --manifest-path src-tauri/build-runner/Cargo.toml --all-targets -- -D warnings
@@ -128,37 +113,11 @@ jobs:
         if: matrix.platform == 'linux'
         run: python3 scripts/test-package-migration.py
       - name: Build platform package
-        if: matrix.platform != 'windows'
         run: npm run build:${{ matrix.platform }}
-      # Windows builds through the exact public command an OLD 0.2 installed
-      # builder runs for the first source update (no runtime:prepare stage, no
-      # runtime config): the source-owned `npm run tauri` entry must prepare,
-      # verify and bundle the agent runtime itself. bash keeps both `--` intact.
-      - name: Build Windows package through the old first-update entry
-        if: matrix.platform == 'windows'
-        shell: bash
-        run: npm run tauri -- build --bundles nsis --ci -- --locked
-      - name: Old-entry build carries the exact verified prepared runtime
-        if: matrix.platform == 'windows'
-        shell: bash
-        run: >-
-          node -e "const p=require('node:path');import(require('node:url').pathToFileURL(p.resolve('scripts/runtime/artifact.mjs')).href).then(a=>{const m=a.sha256File(p.resolve(process.argv[1],'runtime-manifest.json'));const e=a.verifyArtifact(p.resolve(process.argv[2]),{manifestSha256:m});if(e.length){console.error(e.slice(0,20).join('\n'));process.exit(1)}console.log('target agent-runtime resource equals the verified prepared runtime')})"
-          src-tauri/target/enki-agent/current src-tauri/target/release/agent-runtime
       - run: npm run check:bundle
       - name: Verify signed Mac permissions
         if: matrix.platform == 'macos'
         run: python3 scripts/verify-macos.py "src-tauri/target/release/bundle/macos/$(node -p 'require("./src-tauri/tauri.conf.json").productName').app"
-      - name: Verify Windows installer
-        if: matrix.platform == 'windows'
-        shell: pwsh
-        run: ./scripts/verify-windows.ps1 -ArtifactOnly
-      - name: Measure Windows runtime verification on the packaged artifact
-        if: matrix.platform == 'windows'
-        shell: pwsh
-        run: |
-          $artifact = (Resolve-Path 'src-tauri/target/enki-agent/current').Path
-          cargo run --locked --manifest-path src-tauri/Cargo.toml --example runtime_verify_probe -- $artifact
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Artifact receipt
         id: receipt
         run: node scripts/ci-artifacts.mjs ${{ matrix.platform }}

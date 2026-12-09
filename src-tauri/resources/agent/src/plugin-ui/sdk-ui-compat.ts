@@ -9,13 +9,13 @@ import type { KeybindingsConfig } from "@earendil-works/pi-tui";
 import { record, UiProtocolError } from "./protocol.ts";
 
 /** One reviewed PRIVATE compatibility boundary. Never patches an installed package. */
-export const SDK_UI_COMPAT_0851 = Object.freeze({
-  name: "@earendil-works/pi-coding-agent", version: "0.85.1",
-  packageJsonSha256: "f1738e4b42203e5f22bcb513f13fb2fb224f1e98d1f129ff042f87048665a94c",
-  keybindingsSha256: "588794892300bacf84ddbea13e44882a63d9f03ddfeab5bdbe22cdb9d1816a73",
-  themeSha256: "5ced0adb09ca8ce0f9b4eefcf89825755e9873cd53388825694025a4b046d1d5",
+export const SDK_UI_COMPAT = Object.freeze({
+  name: "@earendil-works/pi-coding-agent", version: "1.8.0",
+  packageJsonSha256: "c6cea1d1b7290cd596285ca4037deccb9c9a1e68ed801daa80ba6faea12874e8",
+  keybindingsSha256: "e73196086094e3124ed2f90be02ed1fc9d88ef09a5b1bd6a4b7644b5790b22bb",
+  themeSha256: "7bd38c95978644387b95cb864e7d4826a3f7e8e7ba0f7c3dc6917a54c5f55497",
   /** dist/core/extensions/loader.js, used by resource-compat.ts. */
-  resourceLoaderSha256: "a1393de916487a2c47107ac7239f3139dcdb938705f88ba1ea5a954b3c8bb483",
+  resourceLoaderSha256: "5683c2a96a8eb6e311a10cf9dd11b82aaa5ddbffbf404bfca59906de7338e4e9",
 });
 export interface SdkUiCompat {
   createKeybindings(bindings: KeybindingsConfig, configPath: string): KeybindingsManager;
@@ -53,9 +53,9 @@ export async function loadSdkUiCompat(entryUrl: URL, options: { agentDir: string
   const entry = await realpath(fileURLToPath(entryUrl));
   const root = path.resolve(path.dirname(entry), "..");
   if (entry !== path.join(root, "dist", "index.js")) throw new UiProtocolError("sdk-entry", "Выбран неподдерживаемый входной модуль SDK.");
-  const packageFile = await checkedFile(path.join(root, "package.json"), SDK_UI_COMPAT_0851.packageJsonSha256, 65536);
+  const packageFile = await checkedFile(path.join(root, "package.json"), SDK_UI_COMPAT.packageJsonSha256, 65536);
   const pkg: unknown = JSON.parse(await readFile(packageFile, "utf8"));
-  if (!record(pkg) || pkg.name !== SDK_UI_COMPAT_0851.name || pkg.version !== SDK_UI_COMPAT_0851.version)
+  if (!record(pkg) || pkg.name !== SDK_UI_COMPAT.name || pkg.version !== SDK_UI_COMPAT.version)
     throw new UiProtocolError("sdk-version", "Эта версия SDK не прошла проверку совместимости интерфейса.");
   // Theme helpers consult SDK getAgentDir(). The worker must set its private
   // environment before importing SDK; never silently discover the owner's ~/.pi.
@@ -65,8 +65,8 @@ export async function loadSdkUiCompat(entryUrl: URL, options: { agentDir: string
   if (await realpath(process.env.PI_CODING_AGENT_DIR) !== await realpath(sdkProfileDirectory() ?? agentDir)
     || !(await lstat(agentDir)).isDirectory())
     throw new UiProtocolError("sdk-agent-dir", "Папка ресурсов SDK не совпадает с выбранным профилем Enki.");
-  const keyPath = await checkedFile(path.join(root, "dist/core/keybindings.js"), SDK_UI_COMPAT_0851.keybindingsSha256, 65536);
-  const themePath = await checkedFile(path.join(root, "dist/modes/interactive/theme/theme.js"), SDK_UI_COMPAT_0851.themeSha256, 131072);
+  const keyPath = await checkedFile(path.join(root, "dist/core/keybindings.js"), SDK_UI_COMPAT.keybindingsSha256, 65536);
+  const themePath = await checkedFile(path.join(root, "dist/modes/interactive/theme/theme.js"), SDK_UI_COMPAT.themeSha256, 131072);
   if (!keyPath.startsWith(root + path.sep) || !themePath.startsWith(root + path.sep)) throw new UiProtocolError("sdk-path", "Модуль SDK выходит за границы выбранного runtime.");
   const keysValue: unknown = await import(pathToFileURL(keyPath).href);
   const themeValue: unknown = await import(pathToFileURL(themePath).href);

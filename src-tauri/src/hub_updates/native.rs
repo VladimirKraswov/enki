@@ -64,7 +64,8 @@ fn validate(m: &Manifest, version: &str, fingerprint: &str) -> Result<(), String
             .bytes()
             .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
         || m.run_id == 0
-        || m.packages.len() != 3
+        || !(2..=3).contains(&m.packages.len())
+        || (m.packages.len() == 3 && !m.packages.contains_key("windows-x64"))
     {
         return Err("Готовый пакет не соответствует выбранному выпуску".into());
     }
@@ -73,7 +74,11 @@ fn validate(m: &Manifest, version: &str, fingerprint: &str) -> Result<(), String
         ("windows-x64", "-setup.exe"),
         ("linux-x64", ".deb"),
     ] {
-        let p = m.packages.get(key).ok_or("Не указан пакет платформы")?;
+        let p = match m.packages.get(key) {
+            None if key == "windows-x64" => continue, // legacy signed manifests still verify
+            Some(package) => package,
+            None => return Err("Не указан пакет платформы".into()),
+        };
         if !p.name.starts_with(&format!("Enki_{version}_"))
             || !p.name.ends_with(suffix)
             || !p
@@ -390,6 +395,18 @@ mod tests {
             .unwrap()
             .url
             .push_str("?token=bad");
+        assert!(validate(&m, "2.0.6", &"a".repeat(64)).is_err());
+    }
+    #[test]
+    fn supported_pair_verifies_and_incomplete_or_unknown_sets_do_not() {
+        let mut m = fixture();
+        m.packages.remove("windows-x64");
+        assert!(validate(&m, "2.0.6", &"a".repeat(64)).is_ok());
+        let linux = m.packages.remove("linux-x64").unwrap();
+        assert!(validate(&m, "2.0.6", &"a".repeat(64)).is_err());
+        m.packages.insert("unknown-x64".into(), linux.clone());
+        assert!(validate(&m, "2.0.6", &"a".repeat(64)).is_err());
+        m.packages.insert("linux-x64".into(), linux);
         assert!(validate(&m, "2.0.6", &"a".repeat(64)).is_err());
     }
     #[test]

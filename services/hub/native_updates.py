@@ -16,6 +16,7 @@ REPO = 'VladimirKraswov/enki'
 API = 'https://api.github.com/repos/' + REPO
 DOWNLOAD = 'https://github.com/' + REPO + '/releases/download/'
 PLATFORMS = {'macos-arm64': '.dmg', 'windows-x64': '-setup.exe', 'linux-x64': '.deb'}
+SUPPORTED = {'macos-arm64', 'linux-x64'}
 MAX_PACKAGE = 512 * 1024 * 1024
 
 def validate_manifest(m, version, fingerprint, commit=None):
@@ -23,7 +24,9 @@ def validate_manifest(m, version, fingerprint, commit=None):
             or m['schemaVersion'] != 1 or m['kind'] != 'native' or m['version'] != version
             or m['nativeFingerprint'] != fingerprint or not re.fullmatch(r'[0-9a-f]{64}', fingerprint)
             or not re.fullmatch(r'[0-9a-f]{40}', m['commit']) or (commit and m['commit'] != commit)
-            or type(m['runId']) is not int or m['runId'] <= 0 or set(m['packages']) != set(PLATFORMS)):
+            or type(m['runId']) is not int or m['runId'] <= 0
+            or not isinstance(m['packages'], dict)
+            or set(m['packages']) not in (SUPPORTED, set(PLATFORMS))):
         raise ValueError('Native package identity mismatch')
     for platform, p in m['packages'].items():
         if (not isinstance(p, dict) or set(p) != {'name','sha256','bytes','url'}

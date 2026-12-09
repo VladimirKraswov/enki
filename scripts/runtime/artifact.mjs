@@ -39,7 +39,7 @@ export function validateLock(lock, platform) {
   const node = lock.node;
   if (!record(node) || !/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(node.version ?? '')) throw new Error('runtime-lock.json: invalid Node.js version');
   const [major, minor, patch] = node.version.split('.').map(Number);
-  if (![major, minor, patch].every(Number.isSafeInteger) || major < 22 || (major === 22 && minor < 19)) throw new Error('Pi SDK 0.85.1 requires Node.js >= 22.19.0');
+  if (![major, minor, patch].every(Number.isSafeInteger) || major < 22 || (major === 22 && minor < 19)) throw new Error('Pi SDK requires Node.js >= 22.19.0');
   const source = `https://nodejs.org/dist/v${node.version}/`;
   // Exact URL, not startsWith: no userinfo, port, extra path, query or fragment.
   if (node.source !== source || new URL(node.source).href !== source) throw new Error('runtime-lock.json: Node.js must come from the exact official release URL');

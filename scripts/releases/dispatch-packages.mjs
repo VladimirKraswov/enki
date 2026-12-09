@@ -13,4 +13,4 @@ if(run('git',['status','--porcelain']).trim())throw Error('Commit reviewed chang
 const remote=JSON.parse(run('gh',['api',`repos/${REPO}/git/ref/heads/main`]));
 if(remote.object.sha!==commit)throw Error('Push the verified commit to main before dispatching packages');
 run('gh',['workflow','run','desktop.yml','--repo',REPO,'--ref','main','-f',`published_commit=${commit}`]);
-console.log(`Package workflow dispatched for verified Enki ${version}, ${commit}. Hub clients will wait for all three packages.`);
+console.log(`Package workflow dispatched for verified Enki ${version}, ${commit}. Hub clients will wait for both macOS and Linux packages.`);

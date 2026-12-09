@@ -78,7 +78,7 @@ export class WorkerEditorHost implements Component {
     if (isFocusable(this.active.component)) this.active.component.focused = value;
   }
   get wantsKeyRelease(): boolean | undefined { return this.active.component.wantsKeyRelease; }
-  render(width: number): string[] { return this.active.component.render(width); }
+  render(width: number): string[] { return [...this.active.component.render(width)]; }
   invalidate(): void { this.active.component.invalidate(); }
   handleInput(data: string): void { this.mutate("user", () => this.active.component.handleInput(data)); }
   handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {

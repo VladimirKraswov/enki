@@ -1,4 +1,4 @@
-// Runs only after the three platform jobs, following an explicit post-Hub dispatch.
+// Runs only after the macOS and Linux jobs, following an explicit post-Hub dispatch.
 // CI receives the repository token, never the Enki signing key or Hub credentials.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -6,7 +6,7 @@ import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {hash,nativeFingerprint} from './packet.mjs';
 export const REPO='VladimirKraswov/enki';
-const PLATFORMS={'macos-arm64':'.dmg','windows-x64':'-setup.exe','linux-x64':'.deb'};
+const PLATFORMS={'macos-arm64':'.dmg','linux-x64':'.deb'};
 export function packageManifest(receipts,{version,commit,fingerprint,runId}){
   if(!/^[0-9a-f]{40}$/.test(commit)||!/^[0-9a-f]{64}$/.test(fingerprint)||!Number.isSafeInteger(runId)||runId<=0)throw Error('Invalid workflow identity');
   const packages={};
@@ -16,7 +16,7 @@ export function packageManifest(receipts,{version,commit,fingerprint,runId}){
     if(!/^Enki_[A-Za-z0-9_.+-]+$/.test(r.artifact)||!r.artifact.startsWith(`Enki_${version}_`)||!r.artifact.endsWith(PLATFORMS[key])||r.bytes!==bytes.length||r.bytes<1024||r.bytes>512*1024*1024||r.sha256!==hash(bytes))throw Error('Package receipt checksum mismatch');
     packages[key]={name:r.artifact,bytes:r.bytes,sha256:r.sha256,url:`https://github.com/${REPO}/releases/download/v${version}/${r.artifact}`};
   }
-  if(Object.keys(packages).length!==3)throw Error('All three qualified packages are required');
+  if(Object.keys(packages).length!==Object.keys(PLATFORMS).length)throw Error('Both macOS and Linux packages are required');
   return {schemaVersion:1,kind:'native',version,nativeFingerprint:fingerprint,commit,runId,packages};
 }
 function walk(root,depth=0){
@@ -56,7 +56,7 @@ export function publishPackages(root,env=process.env,run=execFileSync){
   const previous=existing.find(r=>r.tag_name===`v${version}`);
   if(previous&&!previous.draft){missingAssets(previous,expected,env.GITHUB_SHA,true);return manifest;}
   if(previous){const missing=missingAssets(previous,expected,env.GITHUB_SHA);if(missing.length)gh(['release','upload',`v${version}`,...missing.map(name=>paths.get(name)),'--repo',REPO]);}
-  else gh(['release','create',`v${version}`,...paths.values(),'--repo',REPO,'--target',env.GITHUB_SHA,'--title',`Enki ${version}`,'--notes','Готовые пакеты Enki. Контракты и сборка проверены CI на macOS, Windows и Linux. Живая приёмка на устройствах выполняется отдельно.','--draft']);
+  else gh(['release','create',`v${version}`,...paths.values(),'--repo',REPO,'--target',env.GITHUB_SHA,'--title',`Enki ${version}`,'--notes','Готовые пакеты Enki. Контракты и сборка проверены CI на macOS и Linux. Живая приёмка на устройствах выполняется отдельно.','--draft']);
   // GitHub's tag endpoint can return 404 for a draft. The authenticated list
   // includes drafts; re-read it after upload and identify the exact tag.
   const uploaded=JSON.parse(gh(['api',`repos/${REPO}/releases?per_page=100`])).find(r=>r.tag_name===`v${version}`);

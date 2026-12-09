@@ -3,7 +3,7 @@
 // Every other runtime module depends on the narrow types re-exported here, so an
 // SDK upgrade is reviewed in one file plus `translate.ts`/`history.ts`, which
 // read SDK entry/event shapes through these aliases. Verified against the
-// published declarations of @earendil-works/pi-coding-agent 0.85.1.
+// published declarations of @earendil-works/pi-coding-agent 1.8.0.
 
 import { syncOwnedFile } from "../platform/owned-sync.ts";
 import { DEFAULT_SHELL_TIMEOUT_SECONDS, withShellTimeout } from "./shell-timeout.ts";
@@ -241,7 +241,7 @@ function settingsFor(options: OpenSessionOptions): SettingsManager {
     ...(options.settings.imported ?? {}) as NonNullable<Parameters<typeof SettingsManager.inMemory>[0]>,
     ...(options.settings.compaction ? { compaction: options.settings.compaction } : {}),
     ...(options.settings.retry ? { retry: options.settings.retry } : {}),
-    enableAnalytics: false, enableInstallTelemetry: false,
+    enableAnalytics: false,
     packages: [], extensions: [], skills: [], prompts: [], themes: [],
   });
 }
@@ -479,8 +479,8 @@ function readEntries(file: string): { entries: FileEntry[]; header: { version?: 
     if (!supported.has(entry.type)) throw new Error("История содержит неподдерживаемый тип записи.");
     if (entry.type === "message") {
       const message = entry.message;
-      if (!message || typeof message !== "object" || !["user", "assistant", "toolResult", "custom", "bashExecution"].includes(message.role)) throw new Error("В истории Pi неизвестная роль сообщения.");
-      if (message.role === "user" || message.role === "assistant" || message.role === "toolResult" || message.role === "custom") {
+      if (!message || typeof message !== "object" || !["user", "assistant", "toolResult", "custom", "bashExecution", "system"].includes(message.role)) throw new Error("В истории Pi неизвестная роль сообщения.");
+      if (message.role === "user" || message.role === "assistant" || message.role === "toolResult" || message.role === "custom" || message.role === "system") {
         if (typeof message.content !== "string" && !Array.isArray(message.content)) throw new Error("Содержимое сообщения Pi повреждено.");
       }
     }
@@ -788,7 +788,9 @@ export function estimateSessionContext(session: SdkSession): SessionContextEstim
   const active = new Set(session.getActiveToolNames());
   const tools = session.getAllTools().filter(tool => active.has(tool.name))
     .reduce((sum, tool) => sum + Math.ceil(JSON.stringify({ name: tool.name, description: tool.description, parameters: tool.parameters }).length / 4), 0);
-  const messages = session.messages.reduce((sum, message) => sum + estimateMessageTokens(message), 0);
+  // SDK 1.8 persists the system transcript, but its current prompt and
+  // active tools were already counted above. Do not count them twice.
+  const messages = session.messages.reduce((sum, message) => sum + (message.role === "system" ? 0 : estimateMessageTokens(message)), 0);
   const estimate = system + tools + messages;
   if (!Number.isFinite(estimate) || estimate < 0) throw new Error("Не удалось оценить размер контекста по данным SDK.");
   return { usage, estimate, system, tools, messages, tokens: Math.max(usage ?? 0, estimate) };
