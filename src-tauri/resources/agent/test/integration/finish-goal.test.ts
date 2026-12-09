@@ -69,6 +69,15 @@ it('bounds repetition, budget, and does not recognise quotes or unsupported succ
   expect(narrowed.next(unfinished, 1)).toBe(1);
   expect(narrowed.next(fauxAssistantMessage(done.replace('Проверка — тест прошёл', 'Отчёт — записан')), 2)).toBe(2);
   const delayed = new FinishGoal(0);
-  expect(delayed.next(unfinished, GOAL_BUDGET_MS)).toBeNull();
-  expect(delayed.error).toContain('бюджет');
+  expect(GOAL_BUDGET_MS).toBe(3_600_000);
+  expect(delayed.next(unfinished, 15 * 60_000)).toBe(1);
+  expect(delayed.next(unfinished, 59 * 60_000)).toBe(2);
+  expect(delayed.next(fauxAssistantMessage(partial.replace('Проверка\n', 'Проверка — образец получен\n')), 60 * 60_000)).toBeNull();
+  expect(delayed.error).toContain('лимит времени (60 мин.)');
+  const capped = new FinishGoal(0);
+  for (let i = 1; i <= 6; i++) {
+    expect(capped.next(fauxAssistantMessage(partial.replace('Проверка\n', `Проверка — проверено ${i} образцов\n`)), i)).toBe(i);
+  }
+  expect(capped.next(unfinished, 7)).toBeNull();
+  expect(capped.error).toContain('лимит автопродолжений (6)');
 });

@@ -1,7 +1,8 @@
 import type { SdkAssistantMessage, SdkExtension } from '../sdk/adapter.ts';
 
 export const GOAL_STEPS = 6;
-export const GOAL_BUDGET_MS = 15 * 60_000;
+const GOAL_BUDGET_MINUTES = 60;
+export const GOAL_BUDGET_MS = GOAL_BUDGET_MINUTES * 60_000;
 const PREFIX = /^(?:\/finish[ \t]+|(?:доведи(?: задачу)? до конца|включи режим «?до конца»?)[ \t]*[:\n][ \t]*)/iu;
 export const goalRequested = (text: string) => PREFIX.test(text.trimStart()) && !!text.trimStart().replace(PREFIX, '').trim();
 
@@ -41,7 +42,10 @@ export class FinishGoal {
     this.repeats = this.lastPlan === plan ? this.repeats + 1 : 0;
     this.lastPlan = plan;
     if (this.count >= GOAL_STEPS || now - this.started >= GOAL_BUDGET_MS || this.repeats >= 2) {
-      this.error = this.repeats >= 2 ? 'Цель не закрыта: план не продвинулся за две попытки. См. последний ответ.' : 'Цель не закрыта: достигнут бюджет автопродолжения. См. оставшиеся этапы в последнем ответе.';
+      const reason = this.repeats >= 2 ? 'план не продвинулся за две попытки'
+        : now - this.started >= GOAL_BUDGET_MS ? `достигнут лимит времени (${GOAL_BUDGET_MINUTES} мин.)`
+        : `достигнут лимит автопродолжений (${GOAL_STEPS})`;
+      this.error = `Цель не закрыта: ${reason}. См. последний ответ.`;
       return null;
     }
     return ++this.count;
