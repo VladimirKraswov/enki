@@ -487,6 +487,7 @@ export class Runtime {
         ...(record.workshop ? [hubRemoteExtension(this.config.broker)] : []),
         ...(this.config.extraExtensions?.({ sessionID: record.id, directory: record.directory }) ?? []),
       ],
+      enableCatalogSkills: true,
       // Owner-chosen files only; a path that no longer exists is skipped (and
       // reported by GET /settings/resources), never searched for elsewhere.
       extensionPaths: [...fromPackages("extensions"), ...settings.extensionPaths.filter((p) => fs.existsSync(p))],

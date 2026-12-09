@@ -73,13 +73,15 @@ export interface AccessQuery {
   input: Record<string, unknown>;
   /** True only when `tool` is Enki's own effective project-tool registration. */
   projectTool?: boolean;
+  /** Only the owner-scoped catalogue loader; plugins with the same name stay gated. */
+  catalogSkill?: boolean;
 }
 
 export interface AccessVerdict { decision: Decision; permission: string; pattern: string; identity: string; reason?: string }
 
 export function decide(query: AccessQuery): AccessVerdict {
   const project = query.projectTool === true ? PROJECT_TOOLS.get(query.tool) : undefined;
-  const permission = project ? project.permission : permissionFor(query.tool);
+  const permission = query.catalogSkill ? 'read' : project ? project.permission : permissionFor(query.tool);
   let target: string | null;
   if (project) {
     // Outside/aliased targets are refused before any rule or prompt: the tool
@@ -90,7 +92,7 @@ export function decide(query: AccessQuery): AccessVerdict {
       return { decision: "deny", permission, pattern: patternFor(query.input), identity: exactIdentity(permission, { tool: query.tool, input: query.input }), reason: error.message };
     }
   } else target = resolvedToolPath(query.cwd, query.tool, query.input);
-  const pattern = target ?? patternFor(query.input);
+  const pattern = target ?? (query.catalogSkill && typeof query.input.name === 'string' ? query.input.name : patternFor(query.input));
   // Built-in file grants cover this exact tool/target. Unknown tools hash ALL
   // arguments; a matching path alone must not authorize another MCP operation.
   const identity = exactIdentity(permission, target ? { tool: query.tool, target } : { tool: query.tool, input: query.input });
@@ -104,7 +106,7 @@ export function decide(query: AccessQuery): AccessVerdict {
     return result;
   };
   const explicit = target ? fileRules(permission, target) : evaluate(query.rules, permission, pattern);
-  const readOnly = project ? project.readOnly : isReadOnlyTool(query.tool);
+  const readOnly = query.catalogSkill || (project ? project.readOnly : isReadOnlyTool(query.tool));
   const toolDecision = explicit ?? (query.fallback === "full" || readOnly ? "allow" : query.fallback === "read" ? "deny" : "ask");
   // Every prohibition wins BEFORE asking about another independent constraint.
   if (toolDecision === "deny") return { decision: "deny", permission, pattern, identity, reason: "Действие запрещено правилами доступа этого чата." };

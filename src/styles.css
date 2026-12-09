@@ -2836,6 +2836,9 @@ kbd {
 
 /* A request reads as one response, with a compact, reversible work history. */
 .assistant-turn { min-width:0; }
+.turn-skill-badges { display:flex; flex-wrap:wrap; gap:6px; list-style:none; margin:0 0 6px; padding:0; }
+.turn-skill-badge { display:inline-flex; align-items:center; gap:6px; max-width:100%; padding:4px 9px; border:1px solid var(--border); border-radius:8px; background:var(--bg-raised); color:var(--text); font-size:.86rem; overflow-wrap:anywhere; }
+.turn-skill-badge svg { flex:none; color:var(--accent); }
 .turn-progress-toggle { display:flex; align-items:center; gap:9px; flex-wrap:wrap; width:100%; text-align:left; padding:6px 0; background:none; border:0; color:var(--text-dim); font-size: 0.857143rem; cursor:pointer; }
 .turn-progress-toggle:hover { color:var(--text); }
 .tool-activity-list { display:flex; flex-direction:column; gap:2px; padding-left:10px; border-left:1px solid var(--border); }

@@ -1,6 +1,7 @@
 ---
 name: enki-computer
-description: Work with native apps, windows, monitors and the desktop (macOS or Windows) using Enki's owner-authorized computer-control tools. Use when the user asks to see or operate an app, click controls, type into a window, or verify a GUI task.
+title: Управление компьютером
+description: Осмотри или используй нативное приложение, системный диалог, окно, экран или рабочий стол macOS/Windows; нажми элемент или введи текст в нужном окне, если пользователь попросил об этом. Не для вкладок встроенного браузера и не для задач, решаемых через файлы или API без GUI.
 ---
 
 # Управление компьютером через Enki

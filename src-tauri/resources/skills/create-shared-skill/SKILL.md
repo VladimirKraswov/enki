@@ -1,6 +1,7 @@
 ---
 name: create-shared-skill
-description: Create or improve a reusable shared skill from a chat, repeated task, or observed failures. Use when the user asks to create, edit, fix or improve a skill (including «исправь свой навык»), capture session experience, or turn a workflow into reusable guidance for Enki (and, from common locations, external agent CLIs).
+title: Skill Creator
+description: Создай, обнови, проверь или почисти навык либо каталог навыков Enki; извлеки повторяемый процесс из проверенного опыта, сравни версии или разбери, почему агент не подхватывает нужный навык. Не для обычного выполнения задачи, которую уже покрывает существующий навык.
 ---
 
 # Create a shared skill
@@ -31,6 +32,16 @@ Use a directory named with short lowercase hyphenated words. Put `SKILL.md` at i
 For global user-authored skills use `~/.agents/skills/<name>/`; for project-only skills use `<project>/.agents/skills/<name>/`. Enki loads such a package only when its parent directory is connected and enabled as a shared source in Settings → shared skills/tools; until then Enki lists it as not loaded. Check that with the catalogue helper and report it; never claim a skill is active in Enki just because the file exists, and never edit the registry to connect it yourself. With an isolated Enki profile (`ENKI_PROFILE_DIR`) the helper inspects only that profile's registry and the project, not the owner's home. Do not default to `.opencode/skills`, `~/.config/opencode/skills`, `.pi/skills` or `~/.pi/agent/skills`. Do not edit Enki’s versioned bundled skills or downloaded Hub caches: create an editable user skill instead.
 
 When migrating an engine-only skill, back it up outside active skill search paths, compare its content and move the reviewed package to one common source. Remove the old active duplicate only after validating the shared copy. Preserve unrelated skills and agent configuration.
+
+## Test whether the right requests trigger it
+
+1. Write a description with the user’s goal and the expected result. Add a short «не использовать для…» for a realistic nearby task when there is overlap. Do not copy an entire list of trigger words into the description. Prefer the language and phrases users actually speak or dictate.
+2. Prepare at least three short cases: a clear match without the skill name, a paraphrase (for example, voice-dictation wording), and a close non-match using similar words. Add a competing skill when descriptions overlap. Evaluate whether the right skill loaded **before** the first substantive action, whether unrelated skills stayed unloaded, and whether the result followed the workflow. The badge or tool result proves loading, not successful execution.
+3. For a changed editable skill, use Enki → «Качество навыков» to compare the baseline and candidate on the same cases/model. Explicit trial prompts measure execution, not automatic discovery; separately test ordinary prompts in an isolated chat. Do not replay owner workloads or spend model tokens for bulk linting. If you ran only static or scripted checks, report that distinction. Promote a candidate only when the checks justify it and the source revision is still current.
+
+## Catalogue cleanup
+
+For a request to review all skills, inventory every connected source and record scope and omissions. Group by intent, compare overlapping descriptions and body instructions, flag stale tools and links, and classify each entry: keep, clarify, propose consolidation, or needs its owner. Do not mechanically merge distinct workflows, delete source files, change source precedence or edit managed caches. Separate reviewed changes from unverified suggestions and report coverage.
 
 ## Verify and deliver
 

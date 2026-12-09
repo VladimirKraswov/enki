@@ -5,6 +5,7 @@
 // owner's ~/.pi resources.
 
 import { saveLearnedSkill } from "../skills/learned.ts";
+import { isCatalogSkillTool, USE_SKILL } from '../skills/use.ts';
 import path from "node:path";
 import { Type, type Static } from "typebox";
 import { attachBrowser } from "../../../browser/pi-extension.ts";
@@ -224,7 +225,7 @@ export function enkiExtensions(scope: SessionScope, deps: ExtensionDeps): SdkExt
           return evaluate(scope.rules(), SCHEDULE_TOOL, "*") === "deny" ? { decision: "deny", reason: "Таймеры запрещены правилами чата." } : { decision: "allow" };
         // Project-tool classification only for Enki's own effective registration.
         const verdict = decide({ rules: scope.rules(), grants: [...deps.broker.grants(scope.sessionID), ...temporary], fallback: deps.defaultPolicy(), cwd, tool: toolName, input,
-          projectTool: isEnkiProjectTool(pi, toolName) });
+          projectTool: isEnkiProjectTool(pi, toolName), catalogSkill: isCatalogSkillTool(pi, toolName) });
         return verdict.decision === "allow" ? { decision: "allow" }
           : verdict.decision === "deny" ? { decision: "deny", reason: verdict.reason ?? "Действие запрещено правилами чата." }
           : { decision: "ask", permission: verdict.permission, pattern: verdict.pattern, identity: verdict.identity };
@@ -255,6 +256,8 @@ export function enkiExtensions(scope: SessionScope, deps: ExtensionDeps): SdkExt
         // Only when the session really has them: a rule about missing tools would
         // push the model to invent a shell substitute.
         const toolNames = (pi.getAllTools?.() ?? []).map(tool => tool.name);
+        if (isCatalogSkillTool(pi, USE_SKILL)) blocks.push(
+          'Навыки: здесь для загрузки навыка из <available_skills> используй use_skill вместо read или bash. Перед первым содержательным ответом или действием сопоставь цель последнего запроса и ожидаемый результат с описаниями <available_skills>. Если один навык явно покрывает задачу и даёт полезную процедуру, вызови use_skill с его точным именем, дождись инструкций, затем работай. Учитывай смысл, синонимы и контекст диалога, а не только слова или имя. Например, «из голосовой заметки сделай публикацию для канала» — редакционный навык, если он есть; «где настройки канала?» — не повод его подключать. Если ни один не подходит или вопрос простой, отвечай без навыка. При нескольких похожих выбери наиболее конкретный; второй нужен только для отдельной части задачи. Не подгружай повторно уже полученные для текущей задачи инструкции и не объявляй подключение текстом вместо вызова. Навык не даёт разрешений на инструменты или внешние действия.');
         // Code Mode takes priority: one deterministic call for the weak model.
         if (codemodePresent(toolNames)) blocks.push(codemodeReminder(scope.sessionID));
         else if (imageToolsPresent(toolNames)) blocks.push(imageToolsReminder(scope.sessionID));
@@ -304,10 +307,10 @@ export function enkiExtensions(scope: SessionScope, deps: ExtensionDeps): SdkExt
       pi.registerTool({
         name: "create_skill",
         label: "Создать навык",
-        description: "После успешно решённой задачи сохрани переиспользуемый навык: краткую инструкцию, как делать такие задачи в будущем (что проверять, какие команды, какие ошибки обходить). Это текстовая подсказка (SKILL.md), не исполняемый код. Не сохраняй секреты и чужие данные.",
+        description: "Сохрани новый переиспользуемый навык после проверенного результата. Сначала проверь каталог на дубли; для правки существующего навыка используй Skill Creator. Не сохраняй секреты, чужие данные и непроверенные способы.",
         parameters: Type.Object({
           name: Type.String({ minLength: 3, maxLength: 50, description: "slug навыка, например release-check" }),
-          description: Type.String({ minLength: 8, maxLength: 300, description: "Когда этот навык полезен" }),
+          description: Type.String({ minLength: 8, maxLength: 300, description: "Какую цель и результат покрывает навык; при пересечении — когда он не подходит" }),
           content: Type.String({ minLength: 20, maxLength: 8000, description: "Содержимое SKILL.md без frontmatter" }),
         }),
         async execute(_id: string, params: { name: string; description: string; content: string }) {

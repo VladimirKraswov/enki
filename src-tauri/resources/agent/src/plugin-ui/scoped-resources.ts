@@ -4,6 +4,7 @@ import { createEventBus, createExtensionRuntime, createSyntheticSourceInfo, load
   parseFrontmatter, type Extension, type ResourceLoader, type LoadExtensionsResult,
   type PromptTemplate, type ResourceDiagnostic } from "@earendil-works/pi-coding-agent";
 import type { ResourceSpec, SdkExtension } from "../sdk/adapter.ts";
+import { catalogSkillExtension } from '../skills/use.ts';
 import { resourceCompat } from "./resource-compat.ts";
 import { loadSdkUiCompat, type SdkUiCompat } from "./sdk-ui-compat.ts";
 
@@ -71,7 +72,9 @@ export class ScopedResources implements ResourceLoader {
     this.extensions = await compat.load([...new Set(paths)], this.cwd, bus, runtime);
     this.extensions.extensions.unshift(...prelude);
     // Inline security/policy extensions use the SAME real SDK runtime/event bus.
-    for (const [index, input] of this.spec.extensions.entries()) {
+    const skillTool = catalogSkillExtension(() => this.skills.skills);
+    const inline = this.spec.enableCatalogSkills ? [...this.spec.extensions, skillTool] : this.spec.extensions;
+    for (const [index, input] of inline.entries()) {
       const name = typeof input === "function" ? `<enki:${index}>` : input.name ?? `<enki:${index}>`;
       try { this.extensions.extensions.push(await compat.inline(typeof input === "function" ? input : input.factory, this.cwd, bus, runtime, name)); }
       catch (error) {

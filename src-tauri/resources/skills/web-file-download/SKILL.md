@@ -1,6 +1,7 @@
 ---
 name: web-file-download
-description: Find and download public or user-authorised documents, books and articles, then verify their identity, edition, integrity and completeness. Use when downloads involve broken links, browser-only navigation, archive metadata or ambiguous full-text versus sample files.
+title: Проверенная загрузка документов
+description: Найди и скачай публичный или разрешённый пользователем документ, книгу или статью; проверь, что это нужная версия и полный файл, а не фрагмент, HTML или битая ссылка. Не используй, когда нужны только источники и ссылки или когда файл уже приложен.
 ---
 
 # Verified document downloads

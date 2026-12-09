@@ -1,6 +1,7 @@
 ---
 name: desktop-browser
-description: Work in the visible, persistent Enki browser using official Playwright MCP tools.
+title: Браузер Enki
+description: Открой или используй видимый браузер Enki, если нужно осмотреть конкретную страницу, перейти по сайту, заполнить форму, нажать кнопку, загрузить файл или проверить поведение сайта. Для поиска источников без навигации используй навык веб-поиска; для нативных окон, не вкладок, — управление компьютером.
 ---
 Use the desktop_browser MCP tools to navigate, inspect accessibility snapshots,
 fill forms (including password fields), click, upload approved workspace files,

@@ -152,6 +152,7 @@ export interface ResourceSpec {
   /** User/plugin extension files explicitly configured in Enki settings. */
   extensionPaths: string[];
   skillPaths: string[];
+  enableCatalogSkills?: boolean;
   promptPaths: string[];
   themePaths?: string[];
   /** Explicit inherited context files supplied by the project boundary. */

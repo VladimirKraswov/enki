@@ -27,6 +27,18 @@ function mount(messages:AssistantMessage[],active=false) {
  act(()=>root!.render(createElement(AssistantTurnView,{sessionId:'s',messages,active})));
 }
 const toggle=()=>document.querySelector<HTMLButtonElement>('.turn-progress-toggle')!;
+it('shows one skill badge outside collapsed progress only for actual completed loads',()=>{
+ const metadata={enkiSkill:{name:'channel-posts',title:'Посты в канал'}};
+ const completed={type:'tool' as const,tool:'use_skill',state:{status:'completed' as const,metadata}};
+ parts('a',[completed,completed,{type:'tool',tool:'use_skill',state:{status:'error',metadata:{enkiSkill:{name:'failed',title:'Ошибка'}}}},{type:'tool',tool:'read',state:{status:'completed',metadata:{enkiSkill:{name:'manual',title:'Не бейдж'}}}}]);
+ parts('b',[{text:'Готов черновик'}]);
+ mount([message('a'),message('b','stop')]);
+ expect(toggle().getAttribute('aria-expanded')).toBe('false');
+ const badges=document.querySelectorAll('.turn-skill-badge');
+ expect(badges).toHaveLength(1);
+ expect(badges[0].textContent).toBe('Навык: Посты в канал');
+ expect(badges[0].closest('[hidden]')).toBeNull();
+});
 it('keeps a substantive answer visible when the model calls a tool afterwards',async()=>{
  // Сценарий владельца: развёрнутый разбор написан до последнего вызова bash,
  // а на экране осталась только короткая финальная фраза.

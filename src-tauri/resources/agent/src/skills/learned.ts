@@ -9,7 +9,7 @@ export interface LearnedSkillInput { name: string; description: string; content:
 
 export function saveLearnedSkill(root: string, input: LearnedSkillInput): { path: string; name: string } {
   const name = input.name.trim().toLowerCase().replace(/[\s_]+/g, "-");
-  if (!/^[a-z0-9][a-z0-9-]{1,48}$/.test(name))
+  if (name.length < 3 || name.length > 50 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name))
     throw new Error("Имя навыка: строчные латинские буквы, цифры и дефисы (например, release-check).");
   const description = input.description.trim().replace(/\s+/g, " ").slice(0, 300);
   const content = input.content.trim();
