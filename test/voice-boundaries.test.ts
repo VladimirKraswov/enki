@@ -74,7 +74,7 @@ it('keeps recording briefly on manual stop and keeps the track live until the la
   expect(f.ready).toHaveBeenCalledOnce();
   const done = f.capture.finish({ preserveTail: true });
   expect(f.capture.finish()).toBe(done);
-  await vi.advanceTimersByTimeAsync(249);
+  await vi.advanceTimersByTimeAsync(499);
   expect(f.recorder.state).toBe('recording');
   expect(f.track.stop).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(1);

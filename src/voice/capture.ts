@@ -2,7 +2,7 @@ import type { AsrSettings } from './asr';
 import { dictationJournal, dictationScope, type DictationSegment, type DictationStorage } from './journal';
 import { OVERLAP_MS, VoiceTiming } from './segmenter';
 const MIN_FINAL_CLIP_MS = 400;
-const MANUAL_TAIL_MS = 250;
+const MANUAL_TAIL_MS = 500;
 interface RecorderClip {
     started: number;
     recorder: MediaRecorder;
@@ -230,7 +230,14 @@ export class SegmentedCapture {
         const stop = () => {
             for (const clip of clips) {
                 if (clip.recorder.state !== 'recording') continue;
-                try { clip.recorder.stop(); }
+                try {
+                    // Manual stop can land during a rotated clip's overlap.
+                    // Keep the actual shared audio length for seam refinement.
+                    const next = this.current;
+                    if (next && next !== clip && next.segment.overlap && next.segment.overlapMs === undefined && next.started >= clip.started)
+                        next.segment.overlapMs = Date.now() - next.started;
+                    clip.recorder.stop();
+                }
                 catch {
                     this.failing = true;
                     this.callbacks.error('Не удалось завершить запись. Сохранённые фрагменты оставлены для восстановления.');

@@ -1,4 +1,5 @@
 import { transcribeAudio } from './asr';
+import { isDigitalSilence } from './silence';
 import type { DictationSegment, DictationStorage } from './journal';
 import { canRefine, refineSeam, transcribeSeam } from './refinement';
 /** Only remove a multiword seam from deliberately overlapping audio. Never
@@ -107,7 +108,10 @@ export class TranscriptionQueue {
                 const fresh = segment.text === undefined;
                 if (segment.text === undefined) {
                     await this.storage.put(segment); // durable before any network upload
-                    const text = await this.transcribe(new Blob(segment.parts, { type: segment.mime }), segment.settings, this.cancel.signal, { allowEmpty: true });
+                    const audio = new Blob(segment.parts, { type: segment.mime });
+                    const silent = this.live && !this.retrying && await isDigitalSilence(audio);
+                    if (this.disposed) return;
+                    const text = silent ? '' : await this.transcribe(audio, segment.settings, this.cancel.signal, { allowEmpty: true });
                     if (this.disposed)
                         return;
                     segment.text = withoutOverlap(this.delivery.tail(segment), text, segment.overlap);
