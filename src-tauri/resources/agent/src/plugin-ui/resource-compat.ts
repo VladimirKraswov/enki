@@ -6,7 +6,7 @@ import { readFile, realpath } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { EventBus, ExtensionFactory, ExtensionRuntime, Extension, LoadExtensionsResult } from "@earendil-works/pi-coding-agent";
-import { SDK_UI_COMPAT_0851 } from "./sdk-ui-compat.ts";
+import { SDK_UI_COMPAT } from "./sdk-ui-compat.ts";
 
 export interface ResourceCompat {
   load(paths: string[], cwd: string, bus: EventBus, runtime: ExtensionRuntime): Promise<LoadExtensionsResult>;
@@ -23,8 +23,8 @@ async function load(entryUrl: URL): Promise<ResourceCompat> {
     const hash = async (file: string) => createHash("sha256").update(await readFile(file)).digest("hex");
     const loader = path.join(root, "dist/core/extensions/loader.js");
     if (entry !== path.join(root, "dist/index.js")
-      || await hash(path.join(root, "package.json")) !== SDK_UI_COMPAT_0851.packageJsonSha256
-      || await hash(loader) !== SDK_UI_COMPAT_0851.resourceLoaderSha256)
+      || await hash(path.join(root, "package.json")) !== SDK_UI_COMPAT.packageJsonSha256
+      || await hash(loader) !== SDK_UI_COMPAT.resourceLoaderSha256)
       throw new Error("Resource loader SDK изменился: требуется проверка совместимости.");
     const value: unknown = await import(pathToFileURL(loader).href);
     if (!value || typeof value !== "object" || !("loadExtensions" in value) || !("loadExtensionFromFactory" in value)

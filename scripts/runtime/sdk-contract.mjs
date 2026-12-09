@@ -9,21 +9,21 @@ import path from 'node:path';
 export const SDK_CONTRACT = Object.freeze({
   scope: '@earendil-works',
   packages: Object.freeze(['pi-agent-core', 'pi-ai', 'pi-coding-agent', 'pi-tui', 'chord', 'pi-telemetry']),
-  sdk: '0.85.1',
+  sdk: '1.8.0',
   node: '24.22.1',
   // PRIVATE compatibility boundary (plugin-ui/sdk-ui-compat.ts). Hashes are
   // copied here only by a human reviewer after the API review; the upgrade
   // tool computes candidates but never writes or blesses them.
   descriptors: Object.freeze({
-    packageJsonSha256: 'f1738e4b42203e5f22bcb513f13fb2fb224f1e98d1f129ff042f87048665a94c',
-    keybindingsSha256: '588794892300bacf84ddbea13e44882a63d9f03ddfeab5bdbe22cdb9d1816a73',
-    themeSha256: '5ced0adb09ca8ce0f9b4eefcf89825755e9873cd53388825694025a4b046d1d5',
-    resourceLoaderSha256: 'a1393de916487a2c47107ac7239f3139dcdb938705f88ba1ea5a954b3c8bb483',
+    packageJsonSha256: 'c6cea1d1b7290cd596285ca4037deccb9c9a1e68ed801daa80ba6faea12874e8',
+    keybindingsSha256: 'e73196086094e3124ed2f90be02ed1fc9d88ef09a5b1bd6a4b7644b5790b22bb',
+    themeSha256: '7bd38c95978644387b95cb864e7d4826a3f7e8e7ba0f7c3dc6917a54c5f55497',
+    resourceLoaderSha256: '5683c2a96a8eb6e311a10cf9dd11b82aaa5ddbffbf404bfca59906de7338e4e9',
   }),
   // Runtimes the trusted remote updater may install or roll back to. A newly
   // reviewed SDK is ADDED; the previous entry stays while exact paired rollback
   // to it must remain possible.
-  qualified: Object.freeze([Object.freeze({ sdk: '0.85.1', node: '24.22.1' })]),
+  qualified: Object.freeze([Object.freeze({ sdk: '0.85.1', node: '24.22.1' }), Object.freeze({ sdk: '1.8.0', node: '24.22.1' })]),
 });
 // Files hashed by the private descriptor, relative to the pi-coding-agent package.
 export const DESCRIPTOR_FILES = Object.freeze({ packageJsonSha256: 'package.json', keybindingsSha256: 'dist/core/keybindings.js',
@@ -71,8 +71,8 @@ export function auditSdkContract(repo, contract = SDK_CONTRACT) {
   const compat = text('src-tauri/resources/agent/src/plugin-ui/sdk-ui-compat.ts');
   check('src-tauri/resources/agent/src/plugin-ui/sdk-ui-compat.ts', 'version', contract.sdk, /name: "@earendil-works\/pi-coding-agent", version: "([^"]+)"/.exec(compat)?.[1]);
   for (const [field, value] of Object.entries(contract.descriptors)) check('src-tauri/resources/agent/src/plugin-ui/sdk-ui-compat.ts', field, value, new RegExp(`${field}: "([a-f0-9]{64})"`).exec(compat)?.[1]);
-  check('src-tauri/resources/agent/src/plugin-ui/resource-compat.ts', 'loader hash source', 'SDK_UI_COMPAT_0851.resourceLoaderSha256',
-    /SDK_UI_COMPAT_0851\.resourceLoaderSha256/.exec(text('src-tauri/resources/agent/src/plugin-ui/resource-compat.ts'))?.[0]);
+  check('src-tauri/resources/agent/src/plugin-ui/resource-compat.ts', 'loader hash source', 'SDK_UI_COMPAT.resourceLoaderSha256',
+    /SDK_UI_COMPAT\.resourceLoaderSha256/.exec(text('src-tauri/resources/agent/src/plugin-ui/resource-compat.ts'))?.[0]);
   check('scripts/runtime/sdk-contract.mjs', 'qualified includes current', true, qualifiedRuntime(contract.sdk, contract.node));
   // CI interpreter pin (repository checkouts only; device source packets may omit CI files).
   for (const [file, pattern] of [['.github/workflows/desktop.yml', /node-version:\s*["']?([0-9.]+)["']?/g], ['.github/workflows/evaluations.yml', /node-version:\s*["']?([0-9.]+)["']?/g]]) {

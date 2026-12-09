@@ -20,7 +20,7 @@ export function cell(value: SQLOutputValue): ArchiveCell {
   if (value instanceof Uint8Array) return { encoding: "base64", value: Buffer.from(value).toString("base64") };
   return value;
 }
-function json(value: unknown): value is JsonValue {
+export function isArchiveJson(value: unknown): value is JsonValue {
   const pending: unknown[] = [value];
   while (pending.length) {
     const next = pending.pop();
@@ -54,7 +54,7 @@ export function record(table: string, row: Row, fields: readonly string[], issue
     }
     try {
       const parsed: unknown = JSON.parse(row[key]);
-      if (!json(parsed)) throw new Error("Nonfinite JSON");
+      if (!isArchiveJson(parsed)) throw new Error("Nonfinite JSON");
       value.json[key] = { raw, valid: true, value: parsed };
     } catch {
       value.json[key] = { raw, valid: false, value: null };

@@ -171,6 +171,8 @@ export class EnkiVirtualTerminal implements Terminal {
     this.ports.metadata(this.scope, { title });
     this.write(`\x1b]0;${title}\x07`);
   }
+  // The embedded terminal has no OSC 7501 program-status negotiation.
+  setProgramStatus(): void {}
   setProgress(active: boolean): void {
     if (typeof active !== "boolean") throw new UiProtocolError("progress", "Некорректный статус интерфейса.");
     this.ports.metadata(this.scope, { progress: active });

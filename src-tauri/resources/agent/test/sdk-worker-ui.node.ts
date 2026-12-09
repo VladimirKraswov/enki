@@ -7,6 +7,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
 import { ModelRuntime, type InlineExtension } from "@earendil-works/pi-coding-agent";
+import { withTranscript } from "../src/sdk/testing.ts";
 import { InMemoryCredentialStore, fauxProvider, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { Editor, Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
@@ -139,7 +140,7 @@ test('delayed browser inventory is included in the FIRST system prompt and does 
   f.deps.resources = async record => ({ ...await resources(record), preparePrompt: () => prepareBrowser() });
   const prompts: string[] = [];
   const capture = async (context: { systemPrompt?: string }) => { prompts.push(context.systemPrompt ?? ''); return fauxAssistantMessage('acknowledged'); };
-  f.faux.setResponses([capture, capture]);
+  f.faux.setResponses(withTranscript([capture, capture]));
   const worker = await f.open();
   for (let i = 0; i < 2; i++) {
     const command = f.command(); f.ledger.begin(command); await worker.startPrompt(command);

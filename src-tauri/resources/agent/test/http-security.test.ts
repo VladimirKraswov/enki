@@ -81,5 +81,5 @@ it("a malformed escape in a path parameter is a 400, never an internal 500", asy
 it("health reports versions and the pinned SDK contract", async () => {
   h = await harness();
   const health = await h.request<{ contract: number; sdk: string; node: string; instance: string }>("GET", "/health");
-  expect(health.body).toMatchObject({ contract: 1, sdk: "0.85.1", instance: h.runtime.instance });
+  expect(health.body).toMatchObject({ contract: 1, sdk: "1.8.0", instance: h.runtime.instance });
 });

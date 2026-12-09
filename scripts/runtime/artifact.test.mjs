@@ -55,9 +55,9 @@ test('the committed lock fails closed until a reviewer pins every checksum', () 
   } else {
     assert.throws(() => validateLock(committed, 'linux-x64'), /not reviewed|sha256/);
   }
-  assert.equal(committed.sdk.version, '0.85.1');
+  assert.equal(committed.sdk.version, '1.8.0');
   const agent = JSON.parse(fs.readFileSync(path.join(repo, 'src-tauri/resources/agent/package.json'), 'utf8'));
-  assert.equal(agent.dependencies['@earendil-works/pi-coding-agent'], '0.85.1', 'SDK must be an exact pin');
+  assert.equal(agent.dependencies['@earendil-works/pi-coding-agent'], '1.8.0', 'SDK must be an exact pin');
 });
 
 test('lock validation refuses unofficial sources, old Node and malformed hashes', () => {

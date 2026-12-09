@@ -4,10 +4,19 @@
 // network or GPU, while every other part of the SDK (session tree, tools,
 // extensions, compaction, events) is the real pinned implementation.
 
-import { fauxAssistantMessage, fauxProvider, fauxText, fauxThinking, fauxToolCall, type FauxResponseStep } from "@earendil-works/pi-ai";
+import { fauxAssistantMessage, fauxProvider, fauxText, fauxThinking, fauxToolCall, getCurrentSystemPrompt, getCurrentTools, type TranscriptContext, type Tool, type FauxResponseStep as NativeFauxResponseStep } from "@earendil-works/pi-ai";
 import { createModelRuntime, type SdkModelRuntime } from "./adapter.ts";
 
-export { fauxAssistantMessage, fauxText, fauxThinking, fauxToolCall, type FauxResponseStep };
+type Response = Extract<NativeFauxResponseStep, (...args: never[]) => unknown>;
+interface TestModelContext extends TranscriptContext { systemPrompt: string; tools: Tool[] }
+export type FauxResponseStep = Exclude<NativeFauxResponseStep, Response> | ((context: TestModelContext, ...tail: Parameters<Response> extends [unknown, ...infer Rest] ? Rest : never) => ReturnType<Response>);
+export function withTranscript(steps: FauxResponseStep[]): NativeFauxResponseStep[] {
+  return steps.map(step => typeof step !== "function" ? step : (context, ...rest) => {
+    return step({ ...context, systemPrompt: getCurrentSystemPrompt(context.messages), tools: getCurrentTools(context.messages) }, ...rest);
+  });
+}
+
+export { fauxAssistantMessage, fauxText, fauxThinking, fauxToolCall };
 
 export interface ScriptedRuntime {
   modelRuntime: SdkModelRuntime;
@@ -68,10 +77,10 @@ export async function scriptedRuntime(agentDir: string, options: { altProvider?:
     modelRuntime,
     provider: "enki-scripted",
     models: { large: "scripted-large", small: "scripted-small", medium: "scripted-medium", vision: "scripted-vision", huge: "scripted-alt-huge" },
-    setResponses: (steps) => faux.setResponses(steps),
-    appendResponses: (steps) => faux.appendResponses(steps),
+    setResponses: (steps) => faux.setResponses(withTranscript(steps)),
+    appendResponses: (steps) => faux.appendResponses(withTranscript(steps)),
     altProvider: alt ? "enki-scripted-alt" : null,
-    setAltResponses: (steps) => { if (!alt) throw new Error("alt provider is not registered"); alt.setResponses(steps); },
+    setAltResponses: (steps) => { if (!alt) throw new Error("alt provider is not registered"); alt.setResponses(withTranscript(steps)); },
     altCalls: () => alt?.state.callCount ?? 0,
     pending: () => faux.getPendingResponseCount(),
     calls: () => faux.state.callCount,

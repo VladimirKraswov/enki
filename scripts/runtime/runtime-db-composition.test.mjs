@@ -18,7 +18,7 @@ import { CURRENT_SCHEMA, REPO, artifact, hasJournal, setup } from './remote-fixt
 const { runtimePaths, DATA_LAYOUT } = await import(pathToFileURL(path.join(REPO, 'src-tauri/resources/agent/src/platform/paths.ts')).href);
 const { Database } = await import(pathToFileURL(path.join(REPO, 'src-tauri/resources/agent/src/store/db.ts')).href);
 const KEY = '0123456789abcdef', FILE = '2026-10-25T00-00-00-000Z_session.jsonl';
-const NEXT = [{ sdk: '0.85.1', node: '24.22.1' }, { sdk: '0.86.0', node: '24.22.1' }];
+const NEXT = [{ sdk: '0.85.1', node: '24.22.1' }, { sdk: '1.8.0', node: '24.22.1' }];
 const live = s => { fs.mkdirSync(s.base.data, { recursive: true, mode: 0o700 }); return runtimePaths(fs.realpathSync(s.base.data)); };
 const transcript = (s, name = FILE) => path.join(live(s).sessions, KEY, name);
 function seed(file, id) {
@@ -88,7 +88,7 @@ test('candidate crash after an update restores the exact paired runtime.sqlite r
 });
 
 test('cross-SDK update and explicit rollback go through the exact paired DB + JSONL snapshot', remoteUpdate, async t => {
-  const s = setup(t), next = { ...s.base, ...artifact(s.root, '3333333333333333', { sdk: '0.86.0' }), qualifiedRuntimes: NEXT };
+  const s = setup(t), next = { ...s.base, ...artifact(s.root, '3333333333333333', { sdk: '1.8.0' }), qualifiedRuntimes: NEXT };
   await installRemote({ ...s.v1, qualifiedRuntimes: NEXT });
   seed(live(s).db, 'old'); fs.mkdirSync(path.dirname(transcript(s)), { recursive: true }); fs.writeFileSync(transcript(s), '{"v":"old-sdk"}\n');
   const original = fs.readFileSync(transcript(s));
@@ -96,7 +96,7 @@ test('cross-SDK update and explicit rollback go through the exact paired DB + JS
   seed(live(s).db, 'new'); fs.appendFileSync(transcript(s), '{"v":"new-sdk"}\n');
   const rollback = { ...s.base, rollback: true, qualifiedRuntimes: NEXT };
   await assert.rejects(installRemote(rollback), /--restore-paired-data/);
-  assert.equal(s.daemon.running.sdk, '0.86.0', 'refusal changed nothing');
+  assert.equal(s.daemon.running.sdk, '1.8.0', 'refusal changed nothing');
   assert.deepEqual(await installRemote({ ...rollback, restoreDataBackup: true }), { version: '0.85.1-1111111111111111', changed: true });
   assert.equal(s.daemon.running.sdk, '0.85.1');
   assert.deepEqual(rows(live(s).db).commands, ['command-old']); assert.deepEqual(fs.readFileSync(transcript(s)), original);
@@ -121,7 +121,7 @@ test('artifact metadata must advertise the actual store schema: a stale dataSche
 });
 
 test('a DB-only receipt can never authorize an SDK change, and a tampered snapshot is never restored', remoteUpdate, async t => {
-  const s = setup(t), next = { ...s.base, ...artifact(s.root, '3333333333333333', { sdk: '0.86.0' }), qualifiedRuntimes: NEXT };
+  const s = setup(t), next = { ...s.base, ...artifact(s.root, '3333333333333333', { sdk: '1.8.0' }), qualifiedRuntimes: NEXT };
   await installRemote({ ...s.v1, qualifiedRuntimes: NEXT }); s.daemon.dbOnlyBackup = true;
   await assert.rejects(installRemote(next), error => error.code === 'ENKI_UPDATE_REFUSED' && /paired session snapshot/.test(error.message));
   assert.equal(hasJournal(s), false); assert.equal(s.daemon.running.sdk, '0.85.1'); assert.equal(s.daemon.held, null, 'its fence was released');

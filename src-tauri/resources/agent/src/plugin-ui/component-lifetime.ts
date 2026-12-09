@@ -50,7 +50,7 @@ export class GuardedComponent implements Component {
   get wantsKeyRelease(): boolean | undefined { return this.component.wantsKeyRelease; }
   render(width: number): string[] {
     if (this.failed) return ["[Компонент расширения завершился с ошибкой.]"];
-    try { return this.component.render(width); }
+    try { return [...this.component.render(width)]; }
     catch (error) { this.failure(error); return ["[Не удалось отобразить компонент расширения.]"]; }
   }
   handleInput(data: string): void {

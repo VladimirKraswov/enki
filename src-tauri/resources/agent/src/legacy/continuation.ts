@@ -1,5 +1,6 @@
 // Historical data -> a bounded seed. No SDK execution, prompt dispatch, URL
 // fetch, shell command or original-file write happens in this module.
+import { isArchiveJson } from "./records.ts";
 import { createHash } from "node:crypto";
 import { setImmediate } from "node:timers/promises";
 import type { SeedMessage, SdkAssistantMessage } from "../sdk/adapter.ts";
@@ -98,7 +99,8 @@ function convert(message: MessageDTO, options: { includeImages: boolean; maxImag
     else if (part.type === "tool" && part.callID && part.tool) {
       const id = `call_legacy_${hash(`${message.info.id}\0${part.id}\0${part.callID}`).slice(0, 48)}`;
       const completed = part.state?.status === "completed" || part.state?.status === "error";
-      const input = object(part.state?.input) ? part.state.input : {};
+      const candidate = part.state?.input;
+      const input = isArchiveJson(candidate) && object(candidate) ? candidate : {};
       // Keeping a complete historical call/result pair never schedules it. An
       // unfinished call is explicitly terminal and has an unknown outcome.
       content.push({ type: "toolCall", id, name: part.tool, arguments: input });

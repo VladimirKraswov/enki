@@ -278,7 +278,7 @@ it("a Hub scope change after source compaction cannot lease/select the alias on 
   const summarize: FauxResponseStep = async (context, _options, _state, model) => {
     const text = JSON.stringify(context.messages);
     summaries.push({ provider: model.provider, model: model.id, system: /context summarization assistant/i.test(context.systemPrompt ?? ""),
-      history: text.includes("The messages above are a conversation to summarize"), prefix: text.includes("This is the PREFIX of a turn") });
+      history: text.includes("The messages above are a conversation to summarize"), prefix: text.includes("The messages above are earlier context from an ongoing conversation. Later messages are stored separately") });
     expect(model.id).toBe(h!.scripted.models.large); entered = true; await hold.wait; return fauxAssistantMessage("Short task summary.");
   };
   // The real SDK split-turn path summarizes history AND the retained turn's

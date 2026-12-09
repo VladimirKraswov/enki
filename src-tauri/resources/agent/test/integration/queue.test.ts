@@ -170,9 +170,10 @@ it("queued items and their prepared attachments survive a runtime restart", asyn
   h = await harness({ data, scripted });
   const dir = h.project("restart");
   const sid = await newSession(h, dir);
+  const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
   await h.request("POST", `/sessions/${sid}/queue/pause`, {});
   await h.request("POST", `/sessions/${sid}/queue`, { id: "persisted", text: "see image", model: h.model("vision"),
-    parts: [{ type: "file", mime: "image/png", filename: "pixel.png", url: "data:image/png;base64,iVBORw0KGgo=" }] });
+    parts: [{ type: "file", mime: "image/png", filename: "pixel.png", url: `data:image/png;base64,${png}` }] });
   await h.request("POST", `/sessions/${sid}/queue/pause`, {});
   await h.stop();
   h = await harness({ data, scripted });
@@ -180,7 +181,7 @@ it("queued items and their prepared attachments survive a runtime restart", asyn
   expect(state.body.items).toEqual([expect.objectContaining({ id: "persisted", attachments: [expect.objectContaining({ name: "pixel.png", mime: "image/png" })] })]);
   let sawImage = false;
   h.scripted.setResponses([async (context) => {
-    sawImage = JSON.stringify(context.messages).includes("iVBORw0KGgo=");
+    sawImage = JSON.stringify(context.messages).includes(png);
     return fauxAssistantMessage("seen");
   }]);
   await h.request("POST", `/sessions/${sid}/queue/resume`, {});

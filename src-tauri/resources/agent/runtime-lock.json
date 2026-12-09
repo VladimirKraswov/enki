@@ -3,7 +3,7 @@
   "contract": 1,
   "sdk": {
     "package": "@earendil-works/pi-coding-agent",
-    "version": "0.85.1",
+    "version": "1.8.0",
     "engines": ">=22.19.0"
   },
   "node": {
