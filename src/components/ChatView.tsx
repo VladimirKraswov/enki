@@ -11,7 +11,7 @@ import { dayKey, dayLabel } from '../chat/time';
 import { Icon } from './Icon';
 import { platform } from '../native/platform';
 import { sessionBannerError } from '../chat/errors';
-import { InferenceStatus } from './InferenceStatus';
+import { ExecutionCard, executionPhase } from './ExecutionCard';
 
 const positions = new Map<string, { position: ReadingPosition; first?: string; progress?: Record<string, boolean> }>();
 const emptyOrder: readonly string[] = [];
@@ -73,13 +73,16 @@ function Conversation({ cacheKey }: { cacheKey: string }) {
   }
   const {start, end} = conversationWindow(order, first.current, following.current);
   first.current = order[start]; tail.current = end === order.length;
-  const messages = useMemo(() => order.slice(start, end).map(id => slot!.messages[id]).filter(Boolean), [slot, order, start, end, metadata]);
+  const headers = slot?.messages;
+  // Streamed parts have their own subscriptions in the message views. They
+  // don't change headers or grouping, unless the reducer bumps messageRevision.
+  const messages = useMemo(() => order.slice(start, end).flatMap(id => headers?.[id] ? [headers[id]] : []), [headers, order, start, end, metadata]);
   // A live busy/retry status is newer than any terminal banner from an earlier
   // step. Showing both "Ответ остановлен" and "Выполняется команда" is a
   // contradiction; the active status wins until it settles or a new error arrives.
-  const bannerError = status?.type === "busy" || status?.type === "retry"
-    ? null
-    : sessionBannerError(lastError, order.slice(-60).map(id => slot!.messages[id]).filter(Boolean));
+  const ongoing = status?.type === 'busy' || status?.type === 'retry';
+  const bannerError = useMemo(() => ongoing ? null : sessionBannerError(lastError,
+    order.slice(-60).flatMap(id => headers?.[id] ? [headers[id]] : [])), [ongoing, lastError, headers, order, metadata]);
   const visibleRows = useMemo(() => groupConversation(messages), [messages]);
 
   useLayoutEffect(() => {
@@ -196,6 +199,8 @@ function Conversation({ cacheKey }: { cacheKey: string }) {
   const stalled = useStreamStalled(streamState, streamDownSince);
   const broken = live && stalled;
   const unconfirmed = broken || (live && !!statusError);
+  const outcome = live ? slot?.lastOutcome : null;
+  const phase = executionPhase({ status, activeTool, permission: !!permission, question: !!question, unconfirmed, outcome: outcome?.state });
   // Provenance must be visible: a handed-over chat never pretends the earlier
   // turns were its own.
   const origin = store.handoffOrigin(sessionId);
@@ -244,20 +249,15 @@ function Conversation({ cacheKey }: { cacheKey: string }) {
           </div>
         ))}
         {bannerError && <div className="msg-error" role="alert">{bannerError}</div>}
-        {/* Without a live stream the alert below replaces the spinner: running is unconfirmed. */}
-        {!unconfirmed && (question || permission) && <div className="status-line waiting-for-user" role="status">{permission ? 'Ожидает вашего разрешения' : 'Ожидает вашего ответа'}</div>}
-        {!unconfirmed && !question && !permission && slot?.status.type === 'busy' && !activeTool && slot.status.inference && <InferenceStatus progress={slot.status.inference} />}
-        {!unconfirmed && !question && !permission && slot?.status.type === 'busy' && (activeTool || !slot.status.inference) && <div className="status-line" role="status"><span className="tool-spinner" aria-hidden />{activeTool === 'bash'
-          ? 'Выполняется команда. Агент ждёт её результат.' : activeTool ? `Выполняется инструмент: ${activeTool}` : 'Агент работает…'}</div>}
-        {!unconfirmed && !question && !permission && slot?.status.type === 'retry' && <div className="status-line" role="status"><span className="tool-spinner" aria-hidden />{slot.status.message ?? 'Повтор подключения…'}</div>}
-        {!unconfirmed && !question && !permission && slot?.status.type === 'waiting' && <div className="status-line" role="status">{slot.status.message ?? 'Ожидание следующего шага'}</div>}
+        {phase && <ExecutionCard phase={phase} detail={unconfirmed && statusError ? `Не удалось проверить состояние чата: ${statusError}` : undefined}>
+          {phase.kind === 'settled' && outcome?.commandID && <p>Квитанция: <code>{outcome.commandID}</code></p>}
+          {unconfirmed && <>
+            <button className="btn" onClick={() => void (statusError ? store.retryProjectAccess() : store.retryConnection())}>{statusError ? "Проверить доступ к проекту" : "Проверить соединение"}</button>
+            {statusError && platform() === "macos" && <a className="btn" href="https://support.apple.com/guide/mac-help/control-access-to-files-and-folders-on-mac-mchld5a35146/mac" target="_blank" rel="noreferrer">Восстановление доступа</a>}
+          </>}
+        </ExecutionCard>}
         {permission && <PermissionCard key={permission.id} req={permission} onReply={r => store.replyPermission(permission, r)} />}
         {question && <QuestionCard key={question.id} req={question} onReply={(a, files) => store.replyQuestion(question, a, files)} onReject={() => void store.rejectQuestion(question)} />}
-        {unconfirmed && <div className="status-line" role="alert">
-          {statusError ? `Не удалось проверить состояние чата: ${statusError}` : "Нет свежих событий. Выполнение не подтверждено; история сохранена."}
-          <button className="btn" onClick={() => void (statusError ? store.retryProjectAccess() : store.retryConnection())}>{statusError ? "Проверить доступ к проекту" : "Проверить соединение"}</button>
-          {statusError && platform() === "macos" && <a className="btn" href="https://support.apple.com/guide/mac-help/control-access-to-files-and-folders-on-mac-mchld5a35146/mac" target="_blank" rel="noreferrer">Восстановление доступа</a>}
-        </div>}
       </div>
     </div>
     {away && sessionId && <button className="jump-latest" title="Перейти к последнему сообщению" aria-label="К последнему сообщению" onClick={latest}><Icon name="arrowDown" size={18} /><span>Вниз</span></button>}

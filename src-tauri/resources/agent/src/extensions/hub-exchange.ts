@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import type { FinishGoal } from '../policy/finish-goal.ts';
 import { handoffModel, remoteTransferModel, transferModelPolicy } from "../remote/transfer-model.ts";
 import { Type, type Static } from "typebox";
 import type { Broker } from "../control/broker.ts";
@@ -68,7 +70,7 @@ export function boundedHubToolResult(action: string, received: unknown): { resul
 
 /** Bound to the actual session, not to model-supplied sender coordinates.
  * Normal Enki tool_call permission hooks authorize every invocation. */
-export function hubExchangeTool(broker: Broker, session: string) {
+export function hubExchangeTool(broker: Broker, session: string, activeGoal?: () => FinishGoal | undefined) {
   return {
     name: "hub_exchange", label: "Обмен через Hub", parameters,
     description: "For a requested NEW project and NEW chat, use create-project, never send/prompt/workshop or an existing session. Resolve the requested device alias with action=resolve, then use the returned exact ID. If not found or ambiguous, stop. Discover owner devices/agents, exchange messages and source review references, and record session diagnostics through Hub. "
@@ -194,17 +196,32 @@ export function hubExchangeTool(broker: Broker, session: string) {
           path = "workshop/lock"; body = { ...sender, mode: input.mode, ...(input.detail ? { reason: input.detail } : {}) }; break;
         default: throw new Error("Неизвестная операция Hub.");
       }
-      const {result,text: rawText} = boundedHubToolResult(input.action,await request(path, body));
+      const goal = activeGoal?.();
+      if (goal && path === 'remote/command' && typeof body?.id === 'string') {
+        const { id, payload, ...target } = body;
+        // An inferred model selection can change after a delivery. It doesn't
+        // turn the same prompt for the same target into a different operation.
+        const { model: _model, ...command } = payload as Record<string, unknown>;
+        const key = createHash('sha256').update(JSON.stringify([scope, target, command])).digest('hex');
+        const previous = goal.reserveHubOperation(key, scope, id);
+        if (previous) {
+          throw new Error(`Повтор команды Hub не отправлен. Проверьте исходную квитанцию: ${JSON.stringify({ action: 'command', id: previous })}.`);
+        }
+      }
+      const response = await request(path, body);
+      const operationId = path === 'remote/command' ? body?.id : input.action === 'command' ? input.id : undefined;
+      if (typeof operationId === 'string') goal?.observeHubOperation(scope, operationId, response);
+      const {result,text: rawText} = boundedHubToolResult(input.action, response);
       const text = presenceWarning ? `Presence warning (delivery still attempted): ${presenceWarning}\n${rawText}` : rawText;
       return { content: [{ type: "text" as const, text }], details: { action: input.action, session, result } };
     },
   };
 }
 
-export function hubExchangeExtension(broker: Broker, session: string): SdkExtension {
+export function hubExchangeExtension(broker: Broker, session: string, activeGoal?: () => FinishGoal | undefined): SdkExtension {
   return { name: "enki-hub-exchange", factory: pi => {
     const lifetime = new AbortController();
-    pi.registerTool(hubExchangeTool(broker, session));
+    pi.registerTool(hubExchangeTool(broker, session, activeGoal));
     pi.on("session_start", async () => {
       try {
         const { scope } = await broker.call<{ scope: string | null }>("hub.identity", {}, lifetime.signal, 5_000);

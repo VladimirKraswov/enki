@@ -481,7 +481,7 @@ export class Runtime {
             this.mcpReports.set(record.id, snapshot);
             this.journal.append(record.directory, record.id, { type: "mcp.status", properties: { sessionID: record.id, servers: snapshot.servers, ...(error ? { error } : {}) } });
           } }),
-        hubExchangeExtension(this.config.broker, record.id),
+        hubExchangeExtension(this.config.broker, record.id, () => this.registry.live(record.id)?.activeGoal()),
         // Cross-device control is a Workshop capability. Registering it in
         // every normal chat would add its schema to every context budget.
         ...(record.workshop ? [hubRemoteExtension(this.config.broker)] : []),

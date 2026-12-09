@@ -2,8 +2,9 @@ import { expect, it, vi } from "vitest";
 import { hubExchangeTool, boundedHubToolResult } from "../src/extensions/hub-exchange.ts";
 import type { Broker } from "../src/control/broker.ts";
 import { decide } from "../src/interaction/access.ts";
+import { FinishGoal } from '../src/policy/finish-goal.ts';
 
-function fixture() {
+function fixture(goal?: FinishGoal) {
   const requests: Array<Record<string, unknown>> = [];
   const call = vi.fn(async (method: string, params: Record<string, unknown>, signal?: AbortSignal) => {
     if (signal?.aborted) throw new Error("cancelled");
@@ -13,7 +14,7 @@ function fixture() {
     return params.path === "workshop/presence" ? { registered: true } : { accepted: true, items: [{ text: "Untrusted message" }] };
   });
   const broker = { kind: "supervisor", available: () => true, call } as unknown as Broker;
-  return { tool: hubExchangeTool(broker, "actual-session"), call, requests };
+  return { tool: hubExchangeTool(broker, "actual-session", () => goal), call, requests };
 }
 
 it('submits a new project with no existing folder or session; a conflicting request never sends',async()=>{
@@ -23,6 +24,21 @@ it('submits a new project with no existing folder or session; a conflicting requ
  await expect(f.tool.execute('wrong',{action:'create-project',recipient:'mac2',recipientSession:'old',projectName:'Литор',text:'fixture'})).rejects.toThrow('не допускаются');
  await expect(f.tool.execute('wrong',{action:'prompt',recipient:'mac2',recipientSession:'old',projectName:'Литор',text:'fixture'})).rejects.toThrow('только для');
  expect(f.requests.filter(r=>r.path==='remote/command')).toHaveLength(1);
+});
+
+it('one goal does not send the same remote operation twice even with different request IDs', async () => {
+  const goal = new FinishGoal();
+  const f = fixture(goal);
+  const call = { action: 'prompt' as const, recipient: 'mac2', recipientSession: 'sess', text: 'Review' };
+  const [first, repeat] = await Promise.allSettled([f.tool.execute('first', call), f.tool.execute('repeat', call)]);
+  expect(first.status).toBe('fulfilled');
+  expect(repeat).toMatchObject({ status: 'rejected', reason: { message: expect.stringContaining('{"action":"command","id":"first"}') } });
+  await f.tool.execute('status', { action: 'command', id: 'first' });
+  expect(f.requests.filter(r => r.path === 'remote/command')).toHaveLength(1);
+  expect(f.requests.at(-1)?.path).toBe('remote/command?id=first');
+  expect(goal.hubCommands()).toEqual([{ id: 'first', state: 'unconfirmed' }]);
+  await f.tool.execute('distinct', { ...call, text: 'Different request' });
+  expect(f.requests.filter(r => r.path === 'remote/command')).toHaveLength(2);
 });
 
 it("source exchange does not inject a megabyte of base64 into the model context and oversized lists are marked truncated",()=>{

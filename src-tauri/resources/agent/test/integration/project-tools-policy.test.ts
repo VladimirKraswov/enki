@@ -61,6 +61,29 @@ it("an ordinary Enki session offers both project tools to the provider with thei
   expect(Object.keys(tools.find((tool) => tool.name === "repo_inspect")!.parameters.properties ?? {}).sort()).toEqual(["path", "query", "symbol"]);
 });
 
+it("rejects repeated mixed modes without preventing the next corrected search", async () => {
+  h = await harness();
+  const dir = project(h, "project-tools-mode", { "README.md": "needle\n" });
+  const sid = await newSession(h, dir, { permission: FULL });
+  let seen: ToolResult[] = [];
+  const call = (id: string, args: Record<string, string>) => fauxAssistantMessage(
+    [fauxToolCall("repo_inspect", args, { id })], { stopReason: "toolUse" });
+  h.scripted.setResponses([
+    call("invalid", { symbol: "old", query: "needle", path: "README.md" }),
+    call("repeat", { symbol: "placeholder", query: "needle", path: "other.md" }),
+    call("correct", { query: "needle" }),
+    async context => { seen = results(context.messages); return fauxAssistantMessage("done"); },
+  ]);
+  await h.command(promptCommand(h, "mode-1", sid, dir, "find needle"));
+  await completed(h, "mode-1");
+  expect(seen.map(result => [result.toolCallId, result.isError])).toEqual([
+    ["invalid", true], ["repeat", true], ["correct", false],
+  ]);
+  expect(text(seen[0])).toContain('REPO_INSPECT_MODE_CONFLICT');
+  expect(text(seen[1])).toContain('повтор отклонён');
+  expect(text(seen[2])).toContain("README.md");
+});
+
 it("full access: the repo_inspect snapshot feeds safe_edit, the exact change lands and nothing prompts", async () => {
   h = await harness();
   const dir = project(h, "project-tools-full", {

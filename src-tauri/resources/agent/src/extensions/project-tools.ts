@@ -842,7 +842,11 @@ const RepoInspectSchema = Type.Object({
     description: "Exact case-sensitive code identifier. Returns compact definition/reference/test hints. Use alone, not with query or path." })),
   path: Type.Optional(Type.String({ minLength: 1, maxLength: 4_096,
     description: "Project file for a SHA-256 snapshot (needed by safe_edit), likely tests and applicable AGENTS/manifest files. Relative to the project folder; no symlinks." })),
-}, { additionalProperties: false });
+}, {
+  additionalProperties: false,
+  not: { required: ["symbol"], anyOf: [{ required: ["path"] }, { required: ["query"] }] },
+  examples: [{ query: "needle" }, { symbol: "resolveInput" }, { path: "README.md", query: "needle" }],
+});
 
 const SafeEditSchema = Type.Object({
   path: Type.String({ minLength: 1, maxLength: 4_096, description: "Project file, relative to the project folder; no symlinks." }),
@@ -852,17 +856,34 @@ const SafeEditSchema = Type.Object({
 }, { additionalProperties: false });
 
 export function repoInspectTool() {
+  let reportedConflict = false;
+  const validateMode = (input: unknown) => {
+    if (input === null || typeof input !== "object") return;
+    if ("symbol" in input && ("path" in input || "query" in input)) {
+      const repeat = reportedConflict;
+      reportedConflict = true;
+      throw new ProjectToolError(repeat
+        ? 'INVALID_ARGUMENTS/REPO_INSPECT_MODE_CONFLICT: повтор отклонён без поиска. Уберите поля: {"query":"needle"} или {"symbol":"resolveInput"}.'
+        : 'INVALID_ARGUMENTS/REPO_INSPECT_MODE_CONFLICT: symbol нельзя совмещать с path или query. Для текста передайте только {"query":"needle"}; для символа — только {"symbol":"resolveInput"}.');
+    }
+  };
   return {
     name: REPO_INSPECT_TOOL,
     label: "Обзор проекта",
     description: "Read-only map of the current project: manifests, instructions, top-level folders, npm script names and Git branch. "
       + "Use symbol alone for compact definition/reference/test candidates for an exact code identifier; query for literal text; path for SHA-256 (safe_edit), likely tests and applicable AGENTS/manifest files. "
+      + 'Omit unused fields entirely; never send placeholders. Examples: {"query":"needle"}, {"symbol":"resolveInput"}, {"path":"README.md","query":"needle"}. '
       + "Never returns file contents and skips ignored, generated and secret-like files. Confirm hints with read/LSP.",
     promptSnippet: "Project map, exact code-symbol hints, text search and SHA-256 snapshot",
     parameters: RepoInspectSchema,
+    prepareArguments(input: unknown) {
+      validateMode(input);
+      // Pi still validates this raw value against parameters before execution.
+      return input as Static<typeof RepoInspectSchema>;
+    },
     async execute(_toolCallId: string, params: Static<typeof RepoInspectSchema>, signal: AbortSignal | undefined, _onUpdate: unknown, ctx: { cwd: string }) {
-      if (params.symbol !== undefined && (params.path !== undefined || params.query !== undefined))
-        throw new ProjectToolError("symbol нельзя совмещать с path или query.");
+      validateMode(params);
+      reportedConflict = false;
       const report = params.symbol === undefined ? await inspectRepository(ctx.cwd, params, signal) : await inspectSymbol(ctx.cwd, params.symbol, signal);
       return { content: [{ type: "text" as const, text: JSON.stringify(report) }], details: report };
     },

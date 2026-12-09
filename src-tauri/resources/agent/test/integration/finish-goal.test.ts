@@ -50,6 +50,29 @@ it('Stop cancels the continuing run without a third model call', async () => {
   expect(owner.scripted.calls()).toBe(2);
 });
 
+it('keeps stable step IDs and does not accept a replacement step as progress', () => {
+  const goal = new FinishGoal(0);
+  expect(goal.next(fauxAssistantMessage(partial), 1)).toBe(1);
+  expect(goal.snapshot().map(step => [step.id, step.title, step.complete])).toEqual([
+    ['G1', 'Подготовка', true], ['G2', 'Проверка', false],
+  ]);
+  expect(goal.next(fauxAssistantMessage(done.replace('Проверка', '[G2] Иная задача')), 2)).toBe(2);
+  expect(goal.snapshot()[1].complete).toBe(false);
+  expect(goal.next(fauxAssistantMessage(done.replace('Проверка', '[G2] Проверка').replace('Подготовка', '[G1] Подготовка')), 3)).toBeNull();
+  expect(goal.snapshot().every(step => step.complete)).toBe(true);
+});
+
+it('does not close a reported goal on an unconfirmed Hub operation', () => {
+  const goal = new FinishGoal(0);
+  goal.reserveHubOperation('key', 'hub-a', 'command-1');
+  expect(goal.next(fauxAssistantMessage(done), 1)).toBe(1);
+  goal.observeHubOperation('hub-b', 'command-1', { id: 'command-1', state: 'done' });
+  expect(goal.next(fauxAssistantMessage(done), 2)).toBe(2);
+  goal.observeHubOperation('hub-a', 'command-1', { id: 'command-1', state: 'done' });
+  expect(goal.next(fauxAssistantMessage(done), 3)).toBeNull();
+  expect(goal.error).toBeNull();
+});
+
 it('bounds repetition, budget, and does not recognise quotes or unsupported success', () => {
   expect(goalRequested('Объясни, что значит /finish задача')).toBe(false);
   expect(goalRequested('/finish ')).toBe(false);

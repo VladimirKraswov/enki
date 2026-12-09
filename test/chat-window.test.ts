@@ -3,7 +3,13 @@ import {act,createElement,useMemo,useSyncExternalStore} from 'react';
 import {createRoot} from 'react-dom/client';
 import {afterEach,expect,it,vi} from 'vitest';
 import {selectedSnapshot,shallowEqual} from '../src/state/notifications';
-const fixture=vi.hoisted(()=>({state:null as any,listeners:new Set<()=>void>(),userRenders:0}));
+const fixture=vi.hoisted(()=>({state:null as any,listeners:new Set<()=>void>(),userRenders:0, groups:0}));
+vi.mock('../src/chat/turns', async importOriginal => {
+ const original = await importOriginal<typeof import('../src/chat/turns')>();
+ return { ...original, groupConversation: (messages: Parameters<typeof original.groupConversation>[0]) => {
+  fixture.groups++; return original.groupConversation(messages);
+ } };
+});
 vi.mock('../src/state/store',()=>({
  useAppState:()=>useSyncExternalStore(cb=>{fixture.listeners.add(cb);return()=>fixture.listeners.delete(cb);},()=>fixture.state),
  useAppSelector:(select:(state:any)=>object)=>{
@@ -40,6 +46,20 @@ it('does not render visible rows for an unrelated chat delta',()=>{
  act(()=>{append(other,'new');fixture.state={...fixture.state};for(const cb of fixture.listeners)cb();});
  expect(fixture.userRenders).toBe(before);
  expect(el.querySelectorAll('.history-message')).toHaveLength(60);
+});
+it('does not regroup a 20,000-message chat for streaming part updates', () => {
+ vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);vi.stubGlobal('ResizeObserver',class{observe(){}disconnect(){}});
+ const a=chat('a',20000);
+ fixture.state={prefs:{endpoint:'test'},directory:'fixture',activeSessionId:'a',chat:{sessions:{a}},ui:{},connection:{streamState:'open'},historyCursors:{},olderExhausted:{}};
+ const el=document.createElement('div');document.body.append(el);const root=createRoot(el);cleanup=()=>act(()=>root.unmount());
+ act(()=>root.render(createElement(ChatView)));
+ const before = fixture.groups;
+ const publish = () => act(()=>{fixture.state={...fixture.state,chat:{sessions:{a:{...a}}}};for(const cb of fixture.listeners)cb();});
+ for(let i=0;i<100;i++){a.parts['a19999:t']={...a.parts['a19999:t'],text:String(i)};publish();}
+ expect(fixture.groups).toBe(before);
+ append(a,'new-header');a.messageRevision=(a.messageRevision??0)+1;publish();
+ expect(fixture.groups).toBe(before+1);
+ expect(el.textContent).toContain('new-header');
 });
 it('replaces the working spinner with an attention status while a user answer is pending',()=>{
  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);vi.stubGlobal('ResizeObserver',class{observe(){}disconnect(){}});

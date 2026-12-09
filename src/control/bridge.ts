@@ -676,6 +676,8 @@ function updatesSnapshot(): Record<string, unknown> {
     busy: s.busy || null,
     waiting: s.waiting,
     downloaded: s.downloaded,
+    hotActivationPending: s.status?.hot.pending ?? null,
+    confirmedUiVersion: s.status?.hot.pending === false ? s.status.hot.uiVersion : null,
     compiling: updates.compiling(),
     prepared: updates.prepared(),
     error: s.error || null,
@@ -710,13 +712,18 @@ async function updatesCommand(params: Params): Promise<unknown> {
   // for authoritative idle; a running agent self-report is resolved by that gate.
   const release = snap().release;
   if (!release?.available || !release.kind) return { ...updatesSnapshot(), applied: false, reason: "up-to-date" };
+  if (snap().busy) return { ...updatesSnapshot(), applied: false, accepted: false, reason: "busy" };
   if (release.kind === "hot" && !snap().downloaded) return { ...updatesSnapshot(), applied: false, reason: "not-prepared" };
   if (release.kind === "source" && !updates.prepared()) return { ...updatesSnapshot(), applied: false, reason: "not-prepared" };
   const running = agentsRunning();
   await updates.install(running);
   const after = snap();
   const waiting = after.waiting && release.kind === "source";
-  return { ...updatesSnapshot(), applied: !running && !waiting, waiting, reason: waiting ? "agents-running" : null };
+  const accepted = !waiting && !after.error && (release.kind === 'hot' || !running);
+  // A successful request may only have handed off to a reload/installer.
+  // Confirmation belongs to the next status from the new UI/native process.
+  return { ...updatesSnapshot(), accepted, applied: false, waiting,
+    reason: waiting ? 'agents-running' : after.error ? 'apply-failed' : accepted ? 'confirmation-pending' : 'not-accepted' };
 }
 
 async function execute(method: string, raw: unknown): Promise<unknown> {

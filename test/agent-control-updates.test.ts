@@ -14,7 +14,7 @@ const h = vi.hoisted(() => ({
     s: {
       channel: "stable" as const, busy: "", waiting: false, downloaded: false, error: "", notice: "",
       release: null as null | { available: boolean; version?: string; kind?: string; digest?: string; binary?: { state: string } },
-      status: null as null | { nativeVersion: string; hot: { uiVersion: string }; build: { stage: string | null } },
+      status: null as null | { nativeVersion: string; hot: { uiVersion: string; pending?: boolean }; build: { stage: string | null } },
     },
     snapshot() { return this.s; },
     async refresh() { return this.s.status; },
@@ -97,13 +97,19 @@ describe("desktop updates control", () => {
     expect(deferred.reason).toBe("agents-running");
     expect(h.installCalls).toEqual([true]);
   });
-  it("apply installs once the desktop is idle", async () => {
+  it("apply hands off once idle without claiming installation before the next launch", async () => {
     h.running = false;
     h.controller.prepared = true;
     h.controller.s.release = { available: true, version: "2.0.99", kind: "source", binary: { state: "unavailable" } };
     const applied = await run("apply");
-    expect(applied.applied).toBe(true);
+    expect(applied).toMatchObject({ applied: false, accepted: true, reason: 'confirmation-pending' });
     expect(h.installCalls.at(-1)).toBe(false);
+  });
+  it('distinguishes a hot version still pending from confirmation after reload', async () => {
+    h.controller.s.status = { nativeVersion: '2.0.21', hot: { uiVersion: '2.0.99', pending: true }, build: { stage: null } };
+    expect(await run('status')).toMatchObject({ uiVersion: '2.0.99', hotActivationPending: true, confirmedUiVersion: null });
+    h.controller.s.status.hot.pending = false;
+    expect(await run('status')).toMatchObject({ nativeVersion: '2.0.21', hotActivationPending: false, confirmedUiVersion: '2.0.99' });
   });
   it("prepare re-checks the Hub after a previous up-to-date answer", async () => {
     h.controller.s.release = { available: false };

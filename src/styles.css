@@ -668,6 +668,15 @@ body[data-session-dragging] .session-item { cursor: grabbing; }
 .tool-activity { display: inline-flex; flex-direction: column; align-items: flex-end; line-height: 1.4; max-width: 100%; }
 .tool-activity > span { white-space: nowrap; }
 .tool-silence { color: var(--text-dim); }
+.execution-card {
+  margin: 12px 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 12px;
+}
+.execution-card > summary { cursor: pointer; }
+.execution-card > summary > .status-line { display: inline-flex; vertical-align: middle; padding-block: 0; }
+.execution-detail > p { margin: 8px 0; color: var(--text-dim); }
 .status-line.waiting-for-user {
   width: fit-content;
   max-width: 100%;

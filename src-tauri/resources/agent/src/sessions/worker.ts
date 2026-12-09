@@ -304,6 +304,9 @@ export class SessionWorker {
   private readonly correlations: Array<{ command: string; text: string; dictated?: true; entry?: string }> = [];
   private dictatedMessage?: { text: string; timestamp: number };
   private finishGoal?: FinishGoal;
+  activeGoal(): FinishGoal | undefined {
+    return this.stopRequested || this.closed || this.invalidating ? undefined : this.finishGoal;
+  }
   private readonly steeringCommands = new Set<string>();
   private invalidating = false;
   private closed = false;
