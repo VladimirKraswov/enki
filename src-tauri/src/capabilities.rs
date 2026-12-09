@@ -53,6 +53,10 @@ const FILES: &[(&str, &str)] = &[
     ),
     ("client.mjs", include_str!("../resources/shared/client.mjs")),
     (
+        "progress-order.mjs",
+        include_str!("../resources/shared/progress-order.mjs"),
+    ),
+    (
         "stdio-command.mjs",
         include_str!("../resources/shared/stdio-command.mjs"),
     ),

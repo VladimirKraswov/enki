@@ -10,6 +10,7 @@
 import path from "node:path";
 import { canonicalJson } from "../protocol.ts";
 import { profileEnvironment, signature, type SharedServerSpec } from "../../../shared/registry.mjs";
+import { preserveProgressOrder } from "../../../shared/progress-order.mjs";
 import type { McpProgress, McpResult, McpTool, SharedConnection, SharedPool, SharedScope } from "../../../shared/pi-extension.ts";
 
 export interface McpClientLike {
@@ -44,7 +45,7 @@ export const officialClient: McpClientFactory = async (command, argv, cwd) => {
   let closed: (() => void) | undefined;
   client.onclose = () => closed?.();
   return {
-    connect: (signal) => client.connect(transport, { signal, timeout: 10_000 }),
+    connect: (signal) => client.connect(preserveProgressOrder(transport), { signal, timeout: 10_000 }),
     listTools: async (signal, cursor) => {
       const listed = await client.listTools(cursor !== undefined ? { cursor } : {}, { signal, timeout: 10_000 });
       return {
