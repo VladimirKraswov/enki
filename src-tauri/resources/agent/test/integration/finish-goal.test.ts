@@ -1,6 +1,7 @@
 import { afterEach, expect, it } from 'vitest';
 import { FinishGoal, GOAL_BUDGET_MS, goalRequested } from '../../src/policy/finish-goal.ts';
-import { fauxAssistantMessage } from '../../src/sdk/testing.ts';
+import { fauxAssistantMessage, fauxToolCall } from '../../src/sdk/testing.ts';
+import type { Broker } from '../../src/control/broker.ts';
 import { harness, newSession, promptCommand, type Harness } from '../helpers.ts';
 
 let h: Harness | undefined;
@@ -71,6 +72,50 @@ it('does not close a reported goal on an unconfirmed Hub operation', () => {
   goal.observeHubOperation('hub-a', 'command-1', { id: 'command-1', state: 'done' });
   expect(goal.next(fauxAssistantMessage(done), 3)).toBeNull();
   expect(goal.error).toBeNull();
+});
+
+it('keeps one Hub command after a lost ACK across real Pi continuation', async () => {
+  const mutations: string[] = [], checks: string[] = [];
+  const broker: Broker = { kind: 'supervisor', available: () => true,
+    async call<T>(method: string, args: Record<string, unknown>): Promise<T> {
+      if (method === 'hub.identity') return { scope: 'fixture-hub' } as T;
+      const path = args.path;
+      if (path === 'model-services/catalog') return { schema: 1, routes: [] } as T;
+      if (path === 'remote/overview') return { devices: [{ id: 'test-device', overview: { sessions: [{ id: 'test-chat' }] } }] } as T;
+      if (path === 'remote/command') {
+        mutations.push((args.body as { id: string }).id);
+        throw new Error('fixture: lost response after acceptance');
+      }
+      if (path === 'remote/command?id=original') {
+        checks.push(path);
+        return { id: 'original', state: 'done' } as T;
+      }
+      return {} as T;
+    },
+  };
+  const owner = h = await harness({ broker }), dir = owner.project('goal-delivery'), id = await newSession(owner, dir, {
+    permission: [{ permission: '*', pattern: '*', action: 'allow' }],
+  });
+  const send = { action: 'prompt', recipient: 'test-device', recipientSession: 'test-chat', text: 'Review fixture' };
+  const tool = (toolId: string, args: Record<string, string>) => fauxAssistantMessage([
+    fauxToolCall('hub_exchange', args, { id: toolId }),
+  ], { stopReason: 'toolUse' });
+  const started = '- [x] Подготовка — готова\n- [ ] Проверка — команда ждёт подтверждения\nИтог: продолжить';
+  owner.scripted.setResponses([
+    tool('original', send),
+    async context => { expect(JSON.stringify(context.messages)).toContain('lost response after acceptance'); return fauxAssistantMessage(started); },
+    tool('duplicate', send),
+    async context => {
+      expect(JSON.stringify(context.messages)).toContain('Повтор команды Hub не отправлен');
+      return tool('receipt', { action: 'command', id: 'original' });
+    },
+    async context => { expect((context.messages as Array<{ role: string; content: unknown; toolCallId?: string }>).find(message => message.toolCallId === 'receipt')?.content).toEqual(expect.arrayContaining([expect.objectContaining({ text: expect.stringContaining('"state":"done"') })])); return fauxAssistantMessage(done); },
+  ]);
+  await owner.command(promptCommand(owner, 'goal-delivery', id, dir, '/finish Передай и проверь результат'));
+  const receipt = await owner.waitReceipt('goal-delivery', ['completed', 'failed', 'rejected', 'cancelled']);
+  expect(receipt.state, receipt.error ?? undefined).toBe('completed');
+  expect(mutations).toEqual(['original']);
+  expect(checks).toEqual(['remote/command?id=original']);
 });
 
 it('bounds repetition, budget, and does not recognise quotes or unsupported success', () => {
