@@ -282,6 +282,7 @@ const castEpochs = new WeakMap();
     }
   }
   const lastFrames = new WeakMap();
+  const framePaints = new WeakMap();
   const pixels = new WeakMap();
   function keyFor(page, image, size) {
     const old = pixels.get(page);
@@ -337,13 +338,15 @@ const castEpochs = new WeakMap();
       if (capturedGeometry !== geometryRevision || (!source && capturedRevision !== revision) || capturedUrl !== current.url() || active !== agentPage || current.isClosed())
         throw Object.assign(new Error('Frame changed during capture'), { frameChanged: true });
       const paintedRevision = source?.revision ?? capturedRevision;
-      return { browserOpen: true, mode, tabs, url: capturedUrl, title,
+      const result = { browserOpen: true, mode, tabs, url: capturedUrl, title,
         pageId: pageId(current), revision: paintedRevision, geometryRevision: capturedGeometry,
         scrollRevision: source?.scrollRevision ?? capturedScroll,
         width: size.width, height: size.height, image, imageKey: keyFor(current, image, size), busy,
         ...(paintedRevision === revision ? {} : { stale: true, staleReason: 'paint' }),
         blocked: blockState(current),
         cursor: current === agentPage && cursor && Date.now() - cursor.at < 8000 ? cursor : null };
+      if (source || framePaints.has(verified)) framePaints.set(result, true);
+      return result;
     })();
     try {
       const fresh = await bounded(capture, FRAME_BUDGET_MS);
@@ -356,6 +359,27 @@ const castEpochs = new WeakMap();
       if (!lastFrame) throw error;
       return retained(error.deadline ? 'deadline' : 'capture');
     }
+  }
+  async function assertPointerPaint(expected, method) {
+    // Older frontends don't attach the pixel token. New ones bind manual
+    // coordinates to the image actually displayed, not just the page URL.
+    if (!['desktop/click', 'desktop/drag'].includes(method) || expected?.imageKey === undefined) return;
+    const current = active;
+    const seen = lastFrames.get(current);
+    const changed = () => new Error('Изображение страницы изменилось. Повторите клик по свежему кадру.');
+    if (!seen || seen.imageKey !== expected.imageKey) throw changed();
+    const latest = casts.get(current)?.paint;
+    const issued = framePaints.get(seen);
+    if (issued && latest?.revision === revision && latest.url === current.url()) {
+      if (latest.image !== seen.image) throw changed();
+    } else {
+      // A cold cast (or a browser without CDP screencast) has no comparable
+      // compositor image. Verify the CSS screenshot with identical options.
+      const { width, height } = seen;
+      const fresh = await current.screenshot({ type: 'jpeg', quality: 65, timeout: 1000, scale: 'css', clip: { x: 0, y: 0, width, height } });
+      if (fresh.toString('base64') !== seen.image) throw changed();
+    }
+    assertCurrent(expected, method);
   }
   function assertCurrent(expected, method) {
     const current = expected?.geometryRevision === undefined ? expected?.revision === revision
@@ -374,6 +398,7 @@ const castEpochs = new WeakMap();
       if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || y < 0 || x >= size.width || y >= size.height) throw new Error('Invalid pointer coordinates');
     };
     if (method === 'desktop/click' || method === 'desktop/drag') {
+      await assertPointerPaint(args.expected, method);
       point(args.x, args.y);
       if (method === 'desktop/drag') point(args.endX, args.endY);
       observationEpoch++;

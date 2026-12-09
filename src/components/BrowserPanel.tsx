@@ -3,7 +3,7 @@ import { Icon } from "./Icon";
 import { safeExternalUrl } from "../util/markdown";
 import { browserNative } from "../browser/integration";
 import { browserEnabled } from "../browser/preferences";
-import { browserPoint, parseFrame, frameForSession, olderBrowserFrame, browserChrome, browserInputTarget, type BrowserFrame } from "../browser/view";
+import { browserPoint, parseFrame, frameForSession, olderBrowserFrame, browserChrome, browserInputTarget, samePointerFrame, type BrowserFrame } from "../browser/view";
 import { BrowserPixels } from "../browser/pixels";
 import { InputQueue, TEXT_LIMIT_BYTES, WHEEL_LIMIT, textBytes } from "../browser/inputQueue";
 import { fileChooserOpen, subscribeFileChooser } from "../attachments/composerBridge";
@@ -206,13 +206,17 @@ export function BrowserPanel() {
     ? pixels.current?.frame : latestFrame.current) {
     if (!local || !seen?.scopeKey || frame?.busy || widthDrag.current || resizing || changingMode || detachPending.current
         || (scrollPending.current && !DURING_SCROLL.has(action))) return;
-    if (POINTER_ACTIONS.has(action) && (seen.pageId !== latestFrame.current?.pageId || seen.geometryRevision !== latestFrame.current?.geometryRevision)) return;
+    const pointer = action === "click" || action === "drag";
+    if (pointer && !samePointerFrame(seen, latestFrame.current)) {
+      refreshFrame.current?.();
+      return;
+    }
     if (PIXEL_ACTIONS.has(action) && action !== "dialog" && (!frame?.hasImage || frameError)) return;
     if (action === "text" && textBytes(String(args.text ?? "")) > TEXT_LIMIT_BYTES) {
       setError("Текст больше 16 КБ панель не вставляет. Поручите ввод агенту через инструменты браузера.");
       return;
     }
-    const expected = browserInputTarget(seen);
+    const expected = browserInputTarget(seen, pointer);
     if (!queue.current?.push({ action, args: { ...args, scopeKey: seen.scopeKey, ...(expected ? { expected } : {}) } })) {
       setError("Слишком много действий ждут выполнения. Дождитесь обновления страницы.");
       return;
@@ -378,8 +382,8 @@ export function BrowserPanel() {
           if (e.button !== 0 || !pixels.current?.image || frame?.busy || resizing || scrollPending.current || frameError) return;
           const seen = pixels.current?.frame;
           const p = seen && browserPoint(e.clientX, e.clientY, pixels.current.image.getBoundingClientRect(), seen);
-          if (!seen || !p) return;
-          e.preventDefault(); e.currentTarget.focus();
+          if (!seen || !p || !samePointerFrame(seen, latestFrame.current)) return;
+          e.preventDefault(); e.currentTarget.focus({ preventScroll: true });
           e.currentTarget.setPointerCapture?.(e.pointerId);
           e.currentTarget.dataset.pressed = "true";
           gesture.current = {...p, clientX:e.clientX, clientY:e.clientY, seen};
@@ -387,7 +391,7 @@ export function BrowserPanel() {
         onPointerUp={e => {
           delete e.currentTarget.dataset.pressed;
           const start = gesture.current; gesture.current = undefined;
-          if (!start || !pixels.current?.image) return;
+          if (!start || !pixels.current?.image || !samePointerFrame(start.seen, pixels.current.frame)) return;
           e.preventDefault();
           const p = browserPoint(e.clientX, e.clientY, pixels.current.image.getBoundingClientRect(), start.seen);
           if (!p) return;

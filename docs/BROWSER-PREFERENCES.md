@@ -15,6 +15,9 @@ temporary storage, optional automation-marker reduction, Service Workers, DNT an
 WebRTC UDP policy. Pacing is a bounded additional pause before agent actions;
 observations and manual input do not wait. Stale-frame/mode/permission checks stay
 in place after the pause. Emulation still restricts agents to mouse/keyboard tools.
+Manual clicks and drags in the embedded projection are tied to the displayed
+image. If the page repaints before input is dispatched, wait for the updated
+image and click again; the old event is not replayed.
 
 Native Desktop accepts only a bounded settings envelope from its main window.
 The daemon validates keys, enums, types, language/timezone and the 0–1000 ms delay.

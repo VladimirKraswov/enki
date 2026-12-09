@@ -235,8 +235,8 @@ it('unlocks usable controls after a rejected viewport resize without retrying it
     expect(fake.invoke.mock.calls.filter(([name,args])=>name==='browser_input'&&args.action==='resize')).toHaveLength(1);
   } finally { delete (document as { hidden?: boolean }).hidden; }
 });
-it("binds a click to decoded pixels rather than a newer frame still loading", async () => {
-  const original = { ...frame, pageId: "page", revision: 1 };
+it("waits for the changed frame to paint before accepting another click", async () => {
+  const original = { ...frame, pageId: "page", revision: 1, imageKey: 'a'.repeat(32) };
   fake.invoke.mockImplementation(async command => command === "browser_view" ? original : undefined);
   visible();
   try {
@@ -247,10 +247,16 @@ it("binds a click to decoded pixels rather than a newer frame still loading", as
     await act(async () => pointerClick(screen,100,50));
     expect(fake.invoke.mock.calls.some(([name]) => name === "browser_input")).toBe(false);
     await act(async () => img.dispatchEvent(new Event("load")));
-    fake.invoke.mockImplementation(async command => command === "browser_view" ? { ...original, revision: 2, width: 640, height: 480, image: "/9k/" } : undefined);
+    const next = { ...original, revision: 2, width: 640, height: 480, image: "/9k/", imageKey: 'b'.repeat(32) };
+    fake.invoke.mockImplementation(async command => command === "browser_view" ? next : undefined);
     await act(async () => vi.advanceTimersByTimeAsync(300));
     await act(async () => pointerClick(screen,100,50));
-    expect(fake.invoke).toHaveBeenCalledWith("browser_input", { action: "click", args: { x: 200, y: 100, scopeKey: "fixture-key", expected: { pageId: "page", revision: 1, url: original.url, width: 1280, height: 800 } } });
+    expect(fake.invoke.mock.calls.some(([name]) => name === "browser_input")).toBe(false);
+    const fresh = document.querySelector<HTMLImageElement>('img[hidden]')!;
+    vi.spyOn(fresh, 'getBoundingClientRect').mockReturnValue({ left: 0, top: 0, width: 640, height: 480 } as DOMRect);
+    await act(async () => fresh.dispatchEvent(new Event('load')));
+    await act(async () => pointerClick(screen,100,50));
+    expect(fake.invoke).toHaveBeenCalledWith("browser_input", { action: "click", args: { x: 100, y: 50, scopeKey: "fixture-key", expected: { pageId: "page", revision: 2, url: original.url, width: 640, height: 480, imageKey: next.imageKey } } });
   } finally { delete (document as { hidden?: boolean }).hidden; }
 });
 

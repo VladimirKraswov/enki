@@ -69,10 +69,19 @@ export function browserChrome(frame: BrowserFrame) {
   return { ...chrome, hasImage: !!image };
 }
 
-export function browserInputTarget(frame?: BrowserFrame) {
+export function samePointerFrame(frame: BrowserFrame, latest?: BrowserFrame): boolean {
+  return !!latest && !frame.stale && !latest.stale && frame.instanceId === latest.instanceId
+    && frame.scopeKey === latest.scopeKey && frame.pageId === latest.pageId && frame.url === latest.url
+    && frame.width === latest.width && frame.height === latest.height
+    && frame.geometryRevision === latest.geometryRevision && frame.scrollRevision === latest.scrollRevision
+    && (frame.imageKey === undefined ? frame.revision === latest.revision && frame.image === latest.image : frame.imageKey === latest.imageKey);
+}
+
+export function browserInputTarget(frame?: BrowserFrame, pointer = false) {
   if (!frame?.pageId) return undefined;
   const { pageId, revision, url, width, height, instanceId, geometryRevision, scrollRevision } = frame;
   return { pageId, revision, url, width, height, ...(instanceId !== undefined ? { instanceId } : {}),
+    ...(pointer && frame.imageKey ? { imageKey: frame.imageKey } : {}),
     ...(geometryRevision !== undefined ? { geometryRevision, scrollRevision } : {}) };
 }
 export function browserPoint(clientX: number, clientY: number, rect: { left: number; top: number; width: number; height: number }, frame: BrowserFrame) {

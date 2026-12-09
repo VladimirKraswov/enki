@@ -37,6 +37,22 @@ test('omits only identical pixel bytes; keeps metadata, sends pixels after chang
   assert.equal(projectFrame({browserOpen:false},first.imageKey).imageUnchanged,undefined);
 });
 
+test('a changed paint on the same page cannot retarget a click or a drag', async () => {
+  const {context,page,view} = fixture();
+  const a = page('https://fields.test/');
+  const calls = [];
+  a.mouse = {click: async (...point) => calls.push(point)};
+  await view.resize(320,240);
+  const seen = await view.frame(context);
+  a.setBytes('fields reflowed');
+  await assert.rejects(view.manual('desktop/click',{x:100,y:120, expected:seen}),/изменилось/);
+  await assert.rejects(view.manual('desktop/drag',{x:100,y:120,endX:101,endY:121,expected:seen}),/изменилось/);
+  assert.deepEqual(calls,[]);
+  const fresh=await view.frame(context);
+  await view.manual('desktop/click',{x:100,y:120,expected:fresh});
+  assert.deepEqual(calls,[[100,120]]);
+});
+
 test('polling one tab does not keep the other tab encoding', async () => {
   const {context,page} = fixture(); const a=page('https://a.test/'); const b=page('https://b.test/');
   const stopped=[];

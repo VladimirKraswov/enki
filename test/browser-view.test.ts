@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { browserPoint, parseFrame } from "../src/browser/view";
+import { browserInputTarget, browserPoint, parseFrame, samePointerFrame } from "../src/browser/view";
 const valid = () => ({ browserOpen: true, busy: false, tabs: [{ index: 0, title: "<script>untrusted</script>", url: "https://example.com", active: true }], image: "/9j/", width: 1280, height: 800 });
 it("accepts inert text and pixels, never HTML rendering instructions", () => {
   expect(parseFrame(valid()).tabs[0].title).toContain("<script>");
@@ -16,6 +16,16 @@ it("maps the scaled viewport without accepting letterbox or out-of-image clicks"
   expect(browserPoint(9, 100, rect, valid())).toBeNull();
   expect(browserPoint(650, 420, rect, valid())).toBeNull();
   expect(browserPoint(20, 30, { ...rect, width: 0 }, valid())).toBeNull();
+});
+
+it('binds clicks to the painted frame, not merely to an unchanged URL and viewport', () => {
+  const seen = { ...valid(), pageId: '1', revision: 5, imageKey: 'a'.repeat(32), geometryRevision: 2, scrollRevision: 1 };
+  expect(samePointerFrame(seen, { ...seen })).toBe(true);
+  expect(samePointerFrame(seen, { ...seen, imageKey: 'b'.repeat(32) })).toBe(false);
+  expect(samePointerFrame(seen, { ...seen, stale: true })).toBe(false);
+  expect(samePointerFrame(seen, { ...seen, scrollRevision: 2 })).toBe(false);
+  expect(browserInputTarget(seen, true)?.imageKey).toBe(seen.imageKey);
+  expect(browserInputTarget(seen)).not.toHaveProperty('imageKey');
 });
 
 it('validates stable page identifiers used only for passive grouped previews',()=>{
