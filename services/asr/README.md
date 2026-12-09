@@ -36,8 +36,22 @@ reports whether the pass is configured, and the response `model` identifies the
 engine actually used. Quality can be disabled by removing those two environment
 variables; no client configuration change is needed.
 
-Valid decoded clips use the existing leading/trailing inference padding even
-when shorter than 150 ms. No decoded sample is discarded. Zero decoded samples
+**GigaAM VAD** is enabled for CT201 via `95-enki-gigaam-vad.conf`, using an
+isolated CPU virtualenv (PyTorch/torchaudio 2.9.1 CPU) and official GigaAM source
+`e9bbf2e773eedd217c6f0d3b89b9728c41332b7d`. `ENKI_ASR_VAD_DIRECTORY` locates
+`vad_config.json` and `vad.safetensors` from model revision
+`9fe3ebf50c9e0cce5eed60d546938632238b6a96`; checkpoint SHA-256
+`fd8dfeba717992416d7f76689977c4ae9e9cc99737c1853ed625355b9f2bf692`.
+It analyzes primary clips of 1–24 s on one CPU thread. Only the final confidently
+non-speech interval is shortened, preserving 300 ms of original sound past
+possible speech. Internal pauses, seam refinement, uncertain clips and clips
+below the minimum size are not trimmed. Health reports the detector; responses
+report `vad_tail_removed_seconds`. To disable VAD without changing v4 or its
+weights, archive only the `95-…` drop-in, reload systemd and restart `gigaam-asr`
+in idle. Verify live recognition at the original URL.
+
+Valid decoded clips keep the existing leading/trailing inference padding even
+when shorter than 150 ms. Zero decoded samples
 returns empty text without inference; invalid containers and malformed PCM remain
 errors. Enki permits empty results only for progressive dictation, saves failed
 segments, and never interprets an arbitrary HTTP 400 as success.

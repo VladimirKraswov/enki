@@ -24,6 +24,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import transcribe_cpp
 
+VAD_DIRECTORY = os.environ.get("ENKI_ASR_VAD_DIRECTORY", "")
+VAD = None
+if VAD_DIRECTORY:
+    from speech_tail import SpeechTail
+
+    VAD = SpeechTail(VAD_DIRECTORY)
+
 
 MODEL_PATH = os.environ.get(
     "GIGAAM_MODEL",
@@ -308,9 +315,14 @@ class ASREngine:
         content_bytes = int(content_seconds * SAMPLE_RATE) * F32_BYTES
         leading_silence = b"\x00" * int(LEADING_PAD_SECONDS * SAMPLE_RATE) * F32_BYTES
         trailing_silence = b"\x00" * int(TRAILING_PAD_SECONDS * SAMPLE_RATE) * F32_BYTES
+        pcm = decoded.stdout
+        # Quality refinement uses its own explicit window; only the primary
+        # recognizer path should see VAD endpointing, not the archived input.
+        if VAD is not None:
+            pcm = VAD.trim(pcm)
         raw_chunks = [
-            decoded.stdout[offset : offset + content_bytes]
-            for offset in range(0, len(decoded.stdout), content_bytes)
+            pcm[offset : offset + content_bytes]
+            for offset in range(0, len(pcm), content_bytes)
         ]
         if len(raw_chunks) > 1 and len(raw_chunks[-1]) < int(0.3 * SAMPLE_RATE) * F32_BYTES:
             raw_chunks[-2] += raw_chunks.pop()
@@ -346,6 +358,7 @@ class ASREngine:
             "chunks": len(chunks),
             "leading_padding_seconds": LEADING_PAD_SECONDS,
             "trailing_padding_seconds": TRAILING_PAD_SECONDS,
+            "vad_tail_removed_seconds": round((len(decoded.stdout) - len(pcm)) / (SAMPLE_RATE * F32_BYTES), 3),
             "timings": {
                 "mel_ms": round(sum(result.timings.mel_ms for result in results), 2),
                 "encode_ms": round(
@@ -399,6 +412,7 @@ class Handler(BaseHTTPRequestHandler):
                 "threads": THREADS,
                 "max_audio_seconds": MAX_AUDIO_SECONDS,
                 "chunk_seconds": CHUNK_SECONDS,
+                "vad": "GigaAM VAD" if VAD is not None else None,
                 "leading_padding_seconds": LEADING_PAD_SECONDS,
                 "trailing_padding_seconds": TRAILING_PAD_SECONDS,
                 "loaded_seconds": round(ENGINE.loaded_seconds, 3),
