@@ -2,6 +2,7 @@ import type { AsrSettings } from './asr';
 import { dictationJournal, dictationScope, type DictationSegment, type DictationStorage } from './journal';
 import { OVERLAP_MS, VoiceTiming } from './segmenter';
 const MIN_FINAL_CLIP_MS = 400;
+const MANUAL_TAIL_MS = 250;
 interface RecorderClip {
     started: number;
     recorder: MediaRecorder;
@@ -16,6 +17,7 @@ export const activeDictationSegments = () => new Set([...captures].flatMap(c => 
 export async function flushDictationCapture() { await Promise.all([...captures].map(c => c.finish())); await dictationJournal.flush(); }
 export interface CaptureCallbacks {
     ready?(): void;
+    interrupted?(): void;
     progress(seconds: number, level: number, vadAvailable: boolean): void;
     segmentReady(): void;
     stopped(): void;
@@ -33,6 +35,17 @@ export class SegmentedCapture {
     private ended = false;
     private released = false;
     private checkpointReady = false;
+    private inputEpoch = 0;
+    private inputUnavailableSince?: number;
+    private tracks: MediaStreamTrack[] = [];
+    private invalidateInput = () => {
+        this.inputEpoch++;
+        this.checkpointReady = false;
+        if (this.ready && !this.ended) {
+            this.ready = false;
+            this.callbacks.interrupted?.();
+        }
+    };
     private ready = false;
     private failing = false;
     private finishing?: Promise<void>;
@@ -57,6 +70,11 @@ export class SegmentedCapture {
             this.analyser = undefined;
         }
         try {
+            this.tracks = this.input.getTracks();
+            for (const track of this.tracks) {
+                track.addEventListener?.('mute', this.invalidateInput);
+                track.addEventListener?.('ended', this.invalidateInput);
+            }
             this.current = this.create(false);
             this.timer = setInterval(() => this.tick(), 50);
         }
@@ -85,8 +103,13 @@ export class SegmentedCapture {
             persist();
             // A checkpoint produced while the microphone was muted must not
             // make "ready" light up just because the track subsequently unmutes.
+            const epoch = this.inputEpoch;
             if (this.inputLive()) void clip.writes.then(() => {
-                if (!this.ended && !this.failing) { this.checkpointReady = true; this.notifyReady(); }
+                if (!this.ended && !this.failing && clip === this.current && clip.recorder.state === 'recording'
+                    && this.inputEpoch === epoch && this.inputLive()) {
+                    this.checkpointReady = true;
+                    this.notifyReady();
+                }
             });
         } };
         recorder.onerror = () => this.fail(Error('Запись прервана. Сохранённые фрагменты можно восстановить. Проверьте микрофон.'));
@@ -113,8 +136,7 @@ export class SegmentedCapture {
         return clip;
     }
     private inputLive(): boolean {
-        const tracks = this.input.getTracks();
-        return tracks.length > 0 && tracks.every(track => track.readyState === 'live' && !track.muted);
+        return this.tracks.length > 0 && this.tracks.every(track => track.readyState === 'live' && track.enabled !== false && !track.muted);
     }
     private notifyReady() {
         if (this.ready || this.ended || this.failing || !this.checkpointReady) return;
@@ -126,8 +148,13 @@ export class SegmentedCapture {
         if (this.ended)
             return;
         const now = Date.now();
+        if (!this.inputLive()) {
+            if (this.inputUnavailableSince === undefined) this.invalidateInput();
+            this.inputUnavailableSince ??= now;
+        }
         this.notifyReady();
-        if (!this.ready && now - this.started >= 8000) {
+        if (this.ready) this.inputUnavailableSince = undefined;
+        if (!this.ready && now - (this.inputUnavailableSince ?? this.started) >= 8000) {
             this.fail(Error('Микрофон не начал передавать звук. Проверьте устройство и попробуйте снова.'));
             return;
         }
@@ -184,10 +211,14 @@ export class SegmentedCapture {
             clearTimeout(this.overlapTimer);
         this.timer = undefined;
         this.overlapTimer = undefined;
-        this.input.getTracks().forEach(t => t.stop());
+        for (const track of this.tracks) {
+            track.removeEventListener?.('mute', this.invalidateInput);
+            track.removeEventListener?.('ended', this.invalidateInput);
+            track.stop();
+        }
         void this.audio?.close().catch(() => { });
     }
-    finish(): Promise<void> {
+    finish({ preserveTail = false }: { preserveTail?: boolean } = {}): Promise<void> {
         if (this.finishing)
             return this.finishing;
         this.ended = true;
@@ -206,17 +237,19 @@ export class SegmentedCapture {
                     void clip.writes.finally(() => clip.resolve());
                 }
             }
-            this.release();
         };
         // A click just after rotation otherwise produces a header-only/tiny final
         // container. Keep the encoder alive briefly, preserving its actual samples.
-        const wait = this.failing ? 0 : Math.max(0, ...clips.filter(c=>c.recorder.state==='recording').map(c=>MIN_FINAL_CLIP_MS-(Date.now()-c.started)));
-        const padding = wait > 0 ? setTimeout(stop,wait) : undefined;
-        if (!padding) stop();
+        const recording = clips.filter(c => c.recorder.state === 'recording');
+        const wait = this.failing || !recording.length ? 0 : Math.max(preserveTail && this.ready ? MANUAL_TAIL_MS : 0,
+            ...recording.map(c => MIN_FINAL_CLIP_MS - (Date.now() - c.started)));
+        // Assign the shared finish promise before a stop callback can re-enter.
+        const padding = wait > 0 ? setTimeout(stop, wait) : undefined;
         let timeout: ReturnType<typeof setTimeout>;
         const deadline = new Promise<void>(resolve => {
             timeout = setTimeout(() => {
                 this.failing = true;
+                this.release();
                 this.callbacks.error('Микрофон не завершил запись. Сохранённые фрагменты оставлены для восстановления.');
                 void Promise.all(clips.map(c => c.writes)).then(() => resolve());
             }, 5000);
@@ -228,6 +261,7 @@ export class SegmentedCapture {
             captures.delete(this);
             this.callbacks.stopped();
         });
+        if (!padding) stop();
         return this.finishing;
     }
 }

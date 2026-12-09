@@ -98,7 +98,7 @@ export function VoiceInput({ disabled, onActiveChange, draftTarget, holdForRecov
     const finish = () => {
         if (capture.current) {
             setPhase('transcribing');
-            void capture.current.finish();
+            void capture.current.finish({ preserveTail: true });
         }
     };
     const cancel = () => {
@@ -184,6 +184,7 @@ export function VoiceInput({ disabled, onActiveChange, draftTarget, holdForRecov
             const work = processor();
             const recording = new SegmentedCapture(stream, context, dictationJournal, workspace, key, settings, {
                 ready: () => { if (active()) setPhase('recording'); },
+                interrupted: () => { if (active()) setPhase(previous => previous === 'recording' ? 'preparing' : previous); },
                 progress: (time, amplitude, vad) => { if (active()) {
                     setSeconds(time);
                     setNoVad(time >= 3 && !vad);
