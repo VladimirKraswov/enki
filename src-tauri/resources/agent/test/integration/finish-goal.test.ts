@@ -1,0 +1,68 @@
+import { afterEach, expect, it } from 'vitest';
+import { FinishGoal, GOAL_BUDGET_MS, goalRequested } from '../../src/policy/finish-goal.ts';
+import { fauxAssistantMessage } from '../../src/sdk/testing.ts';
+import { harness, newSession, promptCommand, type Harness } from '../helpers.ts';
+
+let h: Harness | undefined;
+afterEach(async () => { await h?.stop(); h = undefined; });
+const partial = '- [x] Подготовка — готова\n- [ ] Проверка\nИтог: продолжить';
+const done = '- [x] Подготовка — готова\n- [x] Проверка — тест прошёл\nИтог: готово';
+
+it('continues in the same Pi invocation and stops only once the plan is closed', async () => {
+  const owner = h = await harness(), dir = owner.project('goal'), id = await newSession(owner, dir);
+  const observed: string[] = [];
+  owner.scripted.setResponses([
+    async context => { expect(context.systemPrompt).toContain('2–8 проверяемых этапов'); observed.push('first'); return fauxAssistantMessage(partial); },
+    async context => { expect(JSON.stringify(context.messages)).toContain('Продолжение цели (1/6)'); observed.push('continued'); return fauxAssistantMessage(done); },
+    async context => { expect(context.systemPrompt).not.toContain('2–8 проверяемых этапов'); observed.push('normal'); return fauxAssistantMessage('Обычный ответ.'); },
+  ]);
+  await owner.command(promptCommand(owner, 'goal-1', id, dir, '/finish Сделай и проверь результат'));
+  expect((await owner.waitReceipt('goal-1', ['completed', 'failed'])).state).toBe('completed');
+  expect(observed).toEqual(['first', 'continued']);
+  await owner.command(promptCommand(owner, 'normal-1', id, dir, 'Что получилось?'));
+  expect((await owner.waitReceipt('normal-1', ['completed', 'failed'])).state).toBe('completed');
+  expect(observed).toEqual(['first', 'continued', 'normal']);
+});
+
+it('waits for the owner instead of retrying a blocked goal', async () => {
+  const owner = h = await harness(), dir = owner.project('goal-blocker'), id = await newSession(owner, dir);
+  owner.scripted.setResponses([async () => fauxAssistantMessage('Какой файл выбрать?\nИтог: нужен человек')]);
+  await owner.command(promptCommand(owner, 'goal-blocked', id, dir, 'Доведи до конца: собери отчёт'));
+  const receipt = await owner.waitReceipt('goal-blocked', ['completed', 'failed']);
+  expect(receipt.state).toBe('failed');
+  expect(receipt.error).toContain('нужно решение пользователя');
+});
+
+it('Stop cancels the continuing run without a third model call', async () => {
+  const owner = h = await harness(), dir = owner.project('goal-stop'), id = await newSession(owner, dir);
+  let second!: () => void;
+  const started = new Promise<void>(resolve => { second = resolve; });
+  owner.scripted.setResponses([fauxAssistantMessage(partial), async (_context, options) => {
+    second();
+    const signal = options?.signal;
+    if (signal && !signal.aborted) await new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }));
+    return fauxAssistantMessage('Остановлено', { stopReason: 'aborted' });
+  }]);
+  await owner.command(promptCommand(owner, 'goal-running', id, dir, '/finish Выполни проверку'));
+  await started;
+  await owner.command({ id: 'goal-stop', kind: 'abort', sessionID: id, directory: dir, payload: {} });
+  expect((await owner.waitReceipt('goal-running', ['cancelled', 'failed', 'completed'])).state).toBe('cancelled');
+  expect(owner.scripted.calls()).toBe(2);
+});
+
+it('bounds repetition, budget, and does not recognise quotes or unsupported success', () => {
+  expect(goalRequested('Объясни, что значит /finish задача')).toBe(false);
+  expect(goalRequested('/finish ')).toBe(false);
+  const goal = new FinishGoal(0);
+  const unfinished = fauxAssistantMessage(partial.replace('продолжить', 'готово'));
+  expect(goal.next(unfinished, 1)).toBe(1);
+  expect(goal.next(unfinished, 2)).toBe(2);
+  expect(goal.next(unfinished, 3)).toBeNull();
+  expect(goal.error).toContain('не продвинулся');
+  const narrowed = new FinishGoal(0);
+  expect(narrowed.next(unfinished, 1)).toBe(1);
+  expect(narrowed.next(fauxAssistantMessage(done.replace('Проверка — тест прошёл', 'Отчёт — записан')), 2)).toBe(2);
+  const delayed = new FinishGoal(0);
+  expect(delayed.next(unfinished, GOAL_BUDGET_MS)).toBeNull();
+  expect(delayed.error).toContain('бюджет');
+});

@@ -8,6 +8,7 @@ import { SessionUi, type WorkerUiPorts } from "../plugin-ui/runtime.ts";
 import type { CommandReceipt, MessageDTO, ModelRef, PromptCommand, PromptPart, SessionStatusDTO } from "../protocol.ts";
 import { steeringText } from "../policy/prompt.ts";
 import { dictationContext } from "../policy/dictation.ts";
+import { FinishGoal, finishGoalExtension, goalRequested, GOAL_STEPS } from '../policy/finish-goal.ts';
 import {
   ownedSessionFile, appendRecoveryToolResult, bindSessionUi, openReadableSessionReader, contextUsage, estimateSessionContext, findModel, isThinkingLevel, openAgentSession, sessionReaderOf,
   IMAGE_TOKEN_ALLOWANCE, type SessionContextEstimate,
@@ -54,7 +55,7 @@ export interface WorkerDeps {
 export interface RunOutcome {
   commandId: string | null; state: "completed" | "failed" | "cancelled"; error: string | null;
   /** Why: "answered" | "handled" (no model turn) | "length" | "no_answer" | "terminated" | "error" | "aborted" | "refused". */
-  reason?: "answered" | "handled" | "length" | "no_answer" | "terminated" | "error" | "aborted" | "refused" | "stopped";
+  reason?: "answered" | "handled" | "length" | "no_answer" | "terminated" | "error" | "aborted" | "refused" | "stopped" | "goal_incomplete";
 }
 
 export interface PromptInput { text: string; images: SdkImage[]; dictated?: true }
@@ -302,6 +303,7 @@ export class SessionWorker {
   private transcriptFailure: { command: string; error: string } | null = null;
   private readonly correlations: Array<{ command: string; text: string; dictated?: true; entry?: string }> = [];
   private dictatedMessage?: { text: string; timestamp: number };
+  private finishGoal?: FinishGoal;
   private readonly steeringCommands = new Set<string>();
   private invalidating = false;
   private closed = false;
@@ -327,7 +329,15 @@ export class SessionWorker {
       ...(record.sessionFile && fs.existsSync(record.sessionFile) ? { sessionFile: record.sessionFile } : { newSessionId: record.id }),
       modelRuntime: deps.modelRuntime,
       settings: deps.settings(),
-      resources: { ...resources, extensions: [...resources.extensions, dictationContext(() => instance?.dictatedMessage)] },
+      resources: { ...resources, extensions: [...resources.extensions, dictationContext(() => instance?.dictatedMessage),
+        finishGoalExtension(() => {
+          if (!instance?.finishGoal || instance.stopRequested || instance.closed || instance.transcriptFailure || instance.invalidating) return;
+          return { goal: instance.finishGoal, last: instance.runFacts?.last };
+        }, step => {
+          const status: SessionStatusDTO = { type: 'waiting', message: `До конца: автоматическое продолжение ${step}/${GOAL_STEPS}` };
+          if (instance) instance.status = status;
+          deps.journal.append(record.directory, record.id, { type: 'session.status', properties: { sessionID: record.id, status } }, true);
+        })] },
       inference: { supported: model => deps.promptProgress?.(model) === true, update: inference => {
         if (!instance || instance.closed || instance.invalidating || !instance.busy()) return;
         instance.status = { type: 'busy', inference: { ...inference, ...(instance.session.isCompacting ? { task: 'compaction' as const } : {}) } };
@@ -639,6 +649,7 @@ export class SessionWorker {
       this.correlations.push({ command: command.id, text: input.text, dictated: input.dictated });
       this.sdkStarted = false;
       this.runFacts = { produced: false, compaction: null, retryError: null };
+      this.finishGoal = command.payload.parts.some(part => part.type === 'text' && !part.synthetic && goalRequested(part.text)) ? new FinishGoal() : undefined;
       const settled = new Promise<void>(resolve => { this.settled = resolve; });
       const run = { preflight: null as boolean | null, failure: null as string | null };
       let resolveAccepted!: (ok: boolean) => void;
@@ -708,6 +719,8 @@ export class SessionWorker {
 
   private finishRun(commandId: string, accepted: boolean, failure: string | null): void {
     this.dictatedMessage = undefined;
+    const goalError = this.finishGoal?.error;
+    this.finishGoal = undefined;
     // The SDK may have answered while its persisted identity could not be
     // confirmed. Settle and release the turn, but never call it completed or
     // replay it. Steering without a confirmed entry retains its uncertain state.
@@ -737,6 +750,7 @@ export class SessionWorker {
       : stop && (failure || !assistant || assistant.stopReason !== "stop")
         ? { commandId, state: "cancelled", error: stop.text ?? (stop.cause === "close" ? CLOSED_RUN_TEXT : "Ответ остановлен."), reason: "stopped" }
       : failure ? { commandId, state: "failed", error: failure, reason: "error" }
+      : goalError ? { commandId, state: 'failed', error: goalError, reason: 'goal_incomplete' }
       : runOutcome(commandId, facts, this.sdkStarted);
     // Refused in preflight = provably not executed; anything after acceptance keeps its real outcome.
     this.deps.ledger.update(commandId, accepted ? outcome.state : "rejected", { error: outcome.error });

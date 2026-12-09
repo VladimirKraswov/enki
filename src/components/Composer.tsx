@@ -118,6 +118,9 @@ export function Composer() {
   const scope = attachmentScope(s.prefs.workspaceKey ?? s.prefs.endpoint, s.directory, s.activeSessionId);
   const attachments = useSyncExternalStore(attachmentDrafts.subscribe, () => attachmentDrafts.snapshot(scope));
   const draft = store.getDraft();
+  const finishPrefix = '/finish ';
+  const finishEnabled = draft.startsWith(finishPrefix);
+  const finishWithoutGoal = draft.trim() === '/finish';
   const queueEdit = store.getQueueEdit();
   // Original files of the edited queue item that are still kept (removal is applied atomically).
   const kept = queueEdit ? store.editKeptFiles() : [];
@@ -277,6 +280,7 @@ export function Composer() {
   const send = () => {
     if (archive) return;
     const text = store.getDraft();
+    if (text.trim() === '/finish') return;
     // s.ui.sending also blocks a second Enter while the first request awaits acknowledgement.
     if (queueEdit) {
       if ((!text.trim() && !attachments.length && !kept.length) || s.ui.sending) return;
@@ -396,6 +400,12 @@ export function Composer() {
               chooserScope.current = null; event.currentTarget.value = "";
             }}/>
             <button className="composer-plus" type="button" disabled={s.ui.sending} aria-label="Приложить файлы" title="Приложить файлы" onClick={openChooser}><Icon name="file" size={18}/></button>
+            <button className="btn small composer-finish-goal" type="button" aria-pressed={finishEnabled}
+              title="Агент составит план и продолжит по нему без таймера. Действует только для этого сообщения."
+              disabled={s.ui.sending || s.ui.workspacePreparing}
+              onClick={() => { store.setDraft(finishEnabled ? draft.slice(finishPrefix.length) : finishPrefix + draft); textareaRef.current?.focus(); }}>
+              До конца
+            </button>
             <SelectMenu
               label="Режим доступа"
               className={store.getAccessMode() === "full" ? "composer-access-full" : "composer-access"}
@@ -484,7 +494,7 @@ export function Composer() {
             disabled={
               archive ||
               (!queueEdit && !connected) ||
-              (!draft.trim() && !attachments.length && !kept.length) ||
+              finishWithoutGoal || (!draft.trim() && !attachments.length && !kept.length) ||
               s.ui.sending ||
               s.ui.workspacePreparing ||
               s.ui.runtimeLoading

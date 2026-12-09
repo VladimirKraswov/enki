@@ -2375,6 +2375,8 @@ kbd {
 .composer-controls-right .composer-agent-picker { max-width: 10rem; }
 .composer-plus { width: 32px; height: 32px; flex: none; border: 0; background: transparent; color: var(--text); border-radius: 50%; display: grid; place-items: center; }
 .composer-plus:hover { background: var(--accent-soft); }
+.composer-finish-goal { white-space: nowrap; }
+.composer-finish-goal[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); }
 .stop-btn { width: 34px; height: 34px; flex: none; display: grid; place-items: center; border: 0; border-radius: 50%; background: var(--text); color: var(--bg); }
 .stop-btn:hover { opacity: .82; }
 .composer-bar .send-btn { width: 34px; height: 34px; flex: none; }
