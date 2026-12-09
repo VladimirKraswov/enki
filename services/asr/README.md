@@ -50,6 +50,15 @@ report `vad_tail_removed_seconds`. To disable VAD without changing v4 or its
 weights, archive only the `95-…` drop-in, reload systemd and restart `gigaam-asr`
 in idle. Verify live recognition at the original URL.
 
+**Developer terms** are enabled on CT201 via `96-enki-developer-terms.conf`
+(`ENKI_ASR_DEVELOPER_TERMS=1`). `developer_terms.py` normalizes an allowlist of
+unambiguous spellings on both the primary and seam paths. It joins separately
+recognized single digits only after a singular Russian port cue with an explicit
+sentence boundary or clip end, within 1–65535; it preserves grouped numbers,
+IP addresses, versions and unknown terms. The health response reports whether
+this layer is enabled. To roll it back without disabling VAD, archive only the
+`96-…` drop-in, reload systemd and restart `gigaam-asr` in idle.
+
 Valid decoded clips keep the existing leading/trailing inference padding even
 when shorter than 150 ms. Zero decoded samples
 returns empty text without inference; invalid containers and malformed PCM remain

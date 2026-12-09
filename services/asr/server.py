@@ -24,6 +24,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import transcribe_cpp
 
+if os.environ.get("ENKI_ASR_DEVELOPER_TERMS") == "1":
+    from developer_terms import normalize_developer_dictation
+else:
+    def normalize_developer_dictation(text: str) -> str:
+        return text
+
 VAD_DIRECTORY = os.environ.get("ENKI_ASR_VAD_DIRECTORY", "")
 VAD = None
 if VAD_DIRECTORY:
@@ -235,7 +241,8 @@ class ASREngine:
             if sys.byteorder != "little":
                 pcm.byteswap()
             with self.model.session(n_threads=THREADS) as session:
-                return session.run(pcm.tobytes(), language="ru", timestamps="none").text.strip()
+                text = session.run(pcm.tobytes(), language="ru", timestamps="none").text.strip()
+                return normalize_developer_dictation(text)
         finally:
             self.lock.release()
 
@@ -343,7 +350,7 @@ class ASREngine:
         improved = QUALITY.transcribe(decoded.stdout, audio_seconds, baseline)
         total_seconds = time.perf_counter() - started
         return {
-            "text": improved or baseline,
+            "text": normalize_developer_dictation(improved or baseline),
             "language": next((result.language for result in results if result.language), "ru"),
             "duration_seconds": round(audio_seconds, 3),
             "processing_seconds": round(total_seconds, 3),
@@ -413,6 +420,7 @@ class Handler(BaseHTTPRequestHandler):
                 "max_audio_seconds": MAX_AUDIO_SECONDS,
                 "chunk_seconds": CHUNK_SECONDS,
                 "vad": "GigaAM VAD" if VAD is not None else None,
+                "developer_terms": os.environ.get("ENKI_ASR_DEVELOPER_TERMS") == "1",
                 "leading_padding_seconds": LEADING_PAD_SECONDS,
                 "trailing_padding_seconds": TRAILING_PAD_SECONDS,
                 "loaded_seconds": round(ENGINE.loaded_seconds, 3),
