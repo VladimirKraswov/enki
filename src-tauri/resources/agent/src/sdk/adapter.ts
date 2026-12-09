@@ -449,6 +449,13 @@ export function readerFromManager(manager: SessionManager): SessionReader {
   };
 }
 
+// Keep this exhaustive against the pinned SDK; new entry types need an explicit review.
+const HISTORY_ENTRY_TYPES = {
+  message: true, thinking_level_change: true, model_change: true, compaction: true,
+  branch_summary: true, custom: true, custom_message: true, label: true, session_info: true,
+  context_edit: true, usage: true,
+} satisfies Record<SessionEntry['type'], true>;
+
 function readEntries(file: string): { entries: FileEntry[]; header: { version?: number; cwd: string; id: string } } {
   const fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
   let content: string;
@@ -470,13 +477,23 @@ function readEntries(file: string): { entries: FileEntry[]; header: { version?: 
   if (entries.length !== lines.length || entries[0]?.type !== "session") throw new Error("Заголовок истории Pi повреждён.");
   const header = entries[0];
   if (![1,2,3].includes(header.version ?? 1) || typeof header.cwd !== "string" || typeof header.id !== "string") throw new Error("Формат истории Pi не поддерживается.");
-  const supported = new Set(["message", "thinking_level_change", "model_change", "compaction", "branch_summary", "custom", "custom_message", "label", "session_info"]);
   const sourceHeader = { ...header };
   migrateSessionEntries(entries);
-  const ids = new Set<string>();
+  const ids = new Map<string, SessionEntry>();
   for (const entry of entries.slice(1)) {
     if (entry.type === "session" || typeof entry.id !== "string" || ids.has(entry.id) || !(entry.parentId === null || ids.has(entry.parentId))) throw new Error("Дерево истории Pi повреждено.");
-    if (!supported.has(entry.type)) throw new Error("История содержит неподдерживаемый тип записи.");
+    if (!Object.hasOwn(HISTORY_ENTRY_TYPES, entry.type)) throw new Error("История содержит неподдерживаемый тип записи.");
+    if (entry.type === 'context_edit') {
+      const target = ids.get(entry.targetId);
+      const editable = target?.type === 'custom_message' || (target?.type === 'message' &&
+        ['user', 'assistant', 'toolResult'].includes(target.message.role));
+      const content = entry.replacement?.content;
+      if (!editable || (entry.replacement !== null && typeof content !== 'string' && !Array.isArray(content)))
+        throw new Error('В истории Pi повреждена запись изменения контекста.');
+    }
+    if (entry.type === 'usage' && (typeof entry.kind !== 'string' || typeof entry.provider !== 'string' ||
+      typeof entry.model !== 'string' || !entry.usage || typeof entry.usage !== 'object' || Array.isArray(entry.usage)))
+      throw new Error('В истории Pi повреждена запись расхода токенов.');
     if (entry.type === "message") {
       const message = entry.message;
       if (!message || typeof message !== "object" || !["user", "assistant", "toolResult", "custom", "bashExecution", "system"].includes(message.role)) throw new Error("В истории Pi неизвестная роль сообщения.");
@@ -485,7 +502,7 @@ function readEntries(file: string): { entries: FileEntry[]; header: { version?: 
       }
     }
     if ((entry.type === "compaction" || entry.type === "branch_summary") && typeof entry.summary !== "string") throw new Error("Выжимка истории Pi повреждена.");
-    ids.add(entry.id);
+    ids.set(entry.id, entry);
   }
   return { entries, header: sourceHeader };
 }

@@ -88,6 +88,29 @@ test("read-only history and branching preserve original bytes without repairing 
   assert.equal(fs.readFileSync(file, "utf8"), source); assert.equal(fs.statSync(file).mtimeMs, before.mtimeMs);
 });
 
+test('reads Pi 1.8 context edits and usage without rewriting or relaxing validation', async t => {
+  const f = await foundation(t), file = path.join(f.sessionDir, 'edited.jsonl');
+  const timestamp = new Date().toISOString();
+  const entry = { type: 'context_edit', id: 'edit1', parentId: 'u1', timestamp, targetId: 'u1', replacement: { content: 'for model only' } };
+  const values = [{ type: 'session', version: 3, id: 'edited', timestamp, cwd: f.cwd },
+    { type: 'message', id: 'u1', parentId: null, timestamp, message: { role: 'user', content: 'visible original', timestamp: 1 } },
+    entry, { type: 'usage', id: 'usage1', parentId: 'edit1', timestamp, provider: 'fixture', model: 'a', kind: 'cache_warm', usage: fauxAssistantMessage('fixture').usage },
+    { type: 'message', id: 'a1', parentId: 'usage1', timestamp, message: fauxAssistantMessage('visible response') }];
+  const serialize = (entries: unknown[]) => entries.map(line => JSON.stringify(line)).join('\n');
+  const source = serialize(values);
+  fs.writeFileSync(file, source);
+  const reader = openSessionReader(file, f.sessionDir);
+  assert.deepEqual(reader.branch().map(item => item.id), ['u1', 'edit1', 'usage1', 'a1']);
+  const fork = branchSessionFile(file, f.sessionDir, 'a1', f.cwd, 'from-edited');
+  assert.deepEqual(openSessionReader(fork, f.sessionDir).branch().map(item => item.id), ['u1', 'edit1', 'usage1', 'a1']);
+  assert.equal(fs.readFileSync(file, 'utf8'), source);
+  for (const [invalid, error] of [[{ ...entry, type: 'future_type' }, /неподдерживаемый тип/],
+    [{ ...entry, targetId: 'missing' }, /изменения контекста/], [{ ...entry, replacement: {} }, /изменения контекста/]]) {
+    fs.writeFileSync(file, serialize([values[0], values[1], invalid]));
+    assert.throws(() => openSessionReader(file, f.sessionDir), error as RegExp);
+  }
+});
+
 test("high-level factory uses explicit resources and preserves settings across actual SDK reload", async t => {
   const f = await foundation(t); fs.mkdirSync(path.join(f.cwd, ".pi/extensions"), { recursive: true });
   fs.writeFileSync(path.join(f.cwd, ".pi/extensions/forbidden.js"), "throw Error('AMBIENT_PROJECT_EXTENSION_RAN')");
