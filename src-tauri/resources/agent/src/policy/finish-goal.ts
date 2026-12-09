@@ -5,7 +5,7 @@ export const GOAL_BUDGET_MS = 15 * 60_000;
 const PREFIX = /^(?:\/finish[ \t]+|(?:доведи(?: задачу)? до конца|включи режим «?до конца»?)[ \t]*[:\n][ \t]*)/iu;
 export const goalRequested = (text: string) => PREFIX.test(text.trimStart()) && !!text.trimStart().replace(PREFIX, '').trim();
 
-export const GOAL_INSTRUCTIONS = `Режим «До конца» включён пользователем для текущего поручения. В начале наметь 2–8 проверяемых этапов и приступи сразу. Сохраняй формулировки этапов, отмечай только подтверждённое. В конце каждой попытки оставляй видимый актуальный чек-лист: строки «- [ ] этап» или «- [x] этап — проверка/результат», затем отдельную последнюю строку: «Итог: продолжить», «Итог: готово» или «Итог: нужен человек». «Готово» только когда все этапы закрыты и результат проверен; «нужен человек» только если без решения, доступа или подтверждения владельца нельзя двигаться дальше. При блокировке назови её и задай конкретный вопрос. Не повторяй выполненное, не обходи права и не расширяй задачу.`;
+export const GOAL_INSTRUCTIONS = `Режим «До конца» включён пользователем для текущего поручения. В начале наметь 2–8 проверяемых этапов и приступи сразу. Сохраняй формулировки этапов, отмечай только подтверждённое. В конце каждой попытки оставляй видимый актуальный чек-лист: строки «- [ ] этап — подтверждённый промежуточный результат» или «- [x] этап — проверка/результат», затем отдельную последнюю строку: «Итог: продолжить», «Итог: готово» или «Итог: нужен человек». «Готово» только когда все этапы закрыты и результат проверен; «нужен человек» только если без решения, доступа или подтверждения владельца нельзя двигаться дальше. При блокировке назови её и задай конкретный вопрос. Если внешняя операция уже запущена, проверяй именно её и, когда доступно, используй ограниченное ожидание её результата; не запускай дубликат. Не выдавай ожидание, время или проценты сами по себе за новый подтверждённый результат. Не повторяй выполненное, не обходи права и не расширяй задачу.`;
 
 interface GoalReport { state: 'continue' | 'done' | 'blocked'; plan: string; tasks: string[]; }
 export function readGoalReport(message: SdkAssistantMessage): GoalReport {
@@ -15,7 +15,12 @@ export function readGoalReport(message: SdkAssistantMessage): GoalReport {
   const rows = [...text.matchAll(/^[ \t]*- \[([ xX])\][ \t]+([^\n]+)$/gm)].slice(0, 9);
   const tasks = rows.map(([, , task]) => task.split(' — ', 1)[0].trim().toLowerCase().slice(0, 200));
   const validPlan = tasks.length >= 2 && tasks.length <= 8 && new Set(tasks).size === tasks.length;
-  const plan = validPlan ? tasks.map((task, i) => `${rows[i][1].toLowerCase()}:${task}`).sort().join('\n') : '';
+  // Identity stays stable for completion; intermediate evidence is separate.
+  const plan = validPlan ? tasks.map((task, i) => {
+    const [, mark, row] = rows[i];
+    const evidence = row.split(' — ').slice(1).join(' — ').trim().toLowerCase().replace(/\s+/g, ' ').slice(0, 220);
+    return `${mark.toLowerCase()}:${task}:${evidence}`;
+  }).sort().join('\n') : '';
   const checked = validPlan && rows.every(([, mark, task]) => mark.toLowerCase() === 'x' && / — \S/.test(task));
   return { state: tail === 'итог: готово' && checked ? 'done' : 'continue', plan, tasks: validPlan ? tasks : [] };
 }

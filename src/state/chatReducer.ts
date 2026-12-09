@@ -312,7 +312,7 @@ export function reduceEvent(root: ChatRootState, event: ServerEvent): boolean {
       if (state === "completed") slot.lastError = null;
       // A run that ended without any answer has no other visible sign; an
       // output-limit stop already shows its OutputLimitNotice on the message.
-      if (state === "failed" && (reason === "no_answer" || reason === "terminated") && error) slot.lastError = error;
+      if (state === "failed" && (reason === "no_answer" || reason === "terminated" || reason === "goal_incomplete") && error) slot.lastError = error;
       changed = true;
       break;
     }

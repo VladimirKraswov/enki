@@ -59,6 +59,12 @@ it('bounds repetition, budget, and does not recognise quotes or unsupported succ
   expect(goal.next(unfinished, 2)).toBe(2);
   expect(goal.next(unfinished, 3)).toBeNull();
   expect(goal.error).toContain('не продвинулся');
+  const external = new FinishGoal(0);
+  for (const [index, evidence] of ['encode запущен', 'encode завершён', 'sample запущен', 'sample завершён'].entries()) {
+    expect(external.next(fauxAssistantMessage(partial.replace('Проверка\n', `Проверка — ${evidence}\n`)), index + 1)).toBe(index + 1);
+  }
+  expect(external.next(fauxAssistantMessage(done), 5)).toBeNull();
+  expect(external.error).toBeNull();
   const narrowed = new FinishGoal(0);
   expect(narrowed.next(unfinished, 1)).toBe(1);
   expect(narrowed.next(fauxAssistantMessage(done.replace('Проверка — тест прошёл', 'Отчёт — записан')), 2)).toBe(2);

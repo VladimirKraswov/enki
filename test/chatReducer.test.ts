@@ -23,6 +23,14 @@ const MID = "msg_1";
 const PID = "prt_1";
 
 describe("chatReducer stream normalization", () => {
+  it('exposes an incomplete goal even when its final answer has no error', () => {
+    const root = emptyChatRoot();
+    const error = 'Цель не закрыта: достигнут бюджет автопродолжения.';
+    reduceEvent(root, evt('session.outcome', 'goal', { sessionID: SID, commandID: 'c1', state: 'failed', reason: 'goal_incomplete', error }));
+    reduceEvent(root, evt('session.idle', 'idle', { sessionID: SID }));
+    expect(root.sessions[SID].lastError).toBe(error);
+    expect(root.sessions[SID].lastOutcome?.state).toBe('failed');
+  });
   it("deduplicates replayed events with the same id", () => {
     const root = emptyChatRoot();
     const info = { id: MID, sessionID: SID, role: "assistant" };
