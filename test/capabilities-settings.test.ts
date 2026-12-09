@@ -8,6 +8,7 @@ const fixture = vi.hoisted(() => ({
   invoke: vi.fn(),
   request: vi.fn(),
   configure: vi.fn(),
+  committed: vi.fn(),
   close: vi.fn(),
   skills: vi.fn(),
 }));
@@ -21,6 +22,7 @@ vi.mock("../src/state/store", () => ({
     maybeBackend: () => ({ client: { extensions: fixture.request } }),
     mcpServerStatuses: () => [],
     configureSharedTools: fixture.configure,
+    capabilitiesCommitted: fixture.committed,
   },
 }));
 vi.mock("../src/capabilities/integration", () => ({
@@ -73,6 +75,7 @@ beforeEach(() => {
   fixture.request.mockImplementation(async () => ({ sessions: [], mcp: null }));
   fixture.skills.mockResolvedValue([]);
   fixture.configure.mockResolvedValue(undefined);
+  fixture.committed.mockResolvedValue({ reopened: 0, pending: 1 });
   const el = document.createElement("div");
   document.body.append(el);
   root = createRoot(el);
@@ -116,18 +119,37 @@ it("does not infer agent readiness from files existing", async () => {
   );
   expect(fixture.request).toHaveBeenCalledWith("/own-project");
 });
-it("preserves source scope and refuses changes during another busy agent", async () => {
+it("saves just the selected MCP override while another agent is busy", async () => {
   fixture.state.activityStatuses = { other: { type: "busy" } };
+  const freecad = { id: "freecad-inspector", name: "FreeCAD Inspector", kind: "stdio", command: "/fixture/python", enabled: false, args: [], envKeys: [] };
+  const other = { ...freecad, id: "other", name: "Other" };
+  catalog.inherited.servers = [freecad, other];
+  catalog.runtimeReady = true;
   await mount();
-  input("Идентификатор источника", "shared");
-  input("Каталог навыков", "/common");
-  const b = [...document.querySelectorAll<HTMLButtonElement>("button")].find(
-    (b) => b.textContent === "Подключить источник",
-  )!;
-  expect(b.disabled).toBe(true);
-  expect(fixture.invoke.mock.calls.some((c) => c[0] === "shared_save")).toBe(
-    false,
-  );
+  const row = [...document.querySelectorAll('article')].find(el => el.textContent?.includes('FreeCAD Inspector'))!;
+  const button = [...row.querySelectorAll('button')].find(b => b.textContent === 'Включить в этой области')!;
+  expect(button.disabled).toBe(false);
+  await act(async () => button.click());
+  expect(fixture.invoke).toHaveBeenCalledWith('shared_save', expect.objectContaining({
+    scope: 'global', directory: null, registry: expect.objectContaining({ servers: [{ ...freecad, enabled: true }] }),
+  }));
+  expect(fixture.committed).toHaveBeenCalledWith(null);
+  expect(document.body.textContent).toContain('Обновятся после завершения текущей работы: 1');
+  expect(fixture.invoke.mock.calls.some(([name]) => name === 'shared_probe')).toBe(false);
+  expect(catalog.inherited.servers).toEqual([freecad, other]);
+});
+it('allows moving from global to chat scope before a worker report returns', async () => {
+  fixture.request.mockImplementation(() => new Promise(() => {}));
+  await mount();
+  const select = document.querySelector<HTMLSelectElement>('[aria-label="Область общего каталога"]')!;
+  expect(select.disabled).toBe(false);
+  expect(select.options[1].disabled).toBe(false);
+  expect(select.options[2].disabled).toBe(false);
+  await act(async () => {
+    select.value = 'session';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  expect(fixture.invoke).toHaveBeenLastCalledWith('shared_catalog', {scope: 'session', directory: '/own-project', session: 'own'});
 });
 it("registers the source without rewriting its files and saves only its own registry", async () => {
   await mount();

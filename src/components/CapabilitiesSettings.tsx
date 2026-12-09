@@ -80,8 +80,10 @@ export function CapabilitiesSettings({
     [probes, setProbes] = useState<Record<string, string[]>>({});
   const generation = useRef(0),
     local = isLocalComputer(app.prefs.endpoint, !!store.currentHost()),
-    directory = scope === "global" ? null : directoryOverride ?? app.directory,
-    session = scope === "session" ? sessionOverride ?? app.activeSessionId : null;
+    projectDirectory = directoryOverride ?? app.directory,
+    selectedSession = sessionOverride ?? app.activeSessionId,
+    directory = scope === "global" ? null : projectDirectory,
+    session = scope === "session" ? selectedSession : null;
   const running =
     Object.values({ ...app.statuses, ...app.activityStatuses }).some(
       (s) => s.type === "busy" || s.type === "retry",
@@ -108,9 +110,10 @@ export function CapabilitiesSettings({
       const backend = store.maybeBackend(), sessionId = app.activeSessionId;
       if (backend && app.directory && sessionId) {
         // Live workers of this folder; the MCP state itself arrives as worker reports.
-        const report = await backend.client.extensions(app.directory).catch(() => null);
-        if (serial !== generation.current) return;
-        setPiRunning(!!report?.sessions.some((entry) => entry.sessionID === sessionId));
+        void backend.client.extensions(app.directory).then((report) => {
+          if (serial === generation.current)
+            setPiRunning(report.sessions.some((entry) => entry.sessionID === sessionId));
+        }).catch(() => {});
       }
     } catch {
       if (serial === generation.current)
@@ -130,11 +133,12 @@ export function CapabilitiesSettings({
     setToken("");
     setNotice("");
     setProbes({});
-    if (local && isNative() && (scope === "global" || directory))
+    if (local && isNative() && (scope === "global" || (directory && (scope !== "session" || session))))
       void refresh();
     else {
       generation.current++;
       setCatalog(null);
+      setBusy(false);
     }
     return () => {
       generation.current++;
@@ -151,7 +155,7 @@ export function CapabilitiesSettings({
     sessionOverride,
   ]);
   const save = async (registry: Registry) => {
-    if (!catalog || running || busy) return;
+    if (!catalog || busy) return;
     const serial = generation.current;
     setBusy(true);
     setError("");
@@ -254,7 +258,8 @@ export function CapabilitiesSettings({
       if (serial === generation.current) setBusy(false);
     }
   };
-  const editable = !!catalog && !busy && !running;
+  const editable = !!catalog && !busy;
+  const canRunMaintenance = editable && !running;
   return (
     <div className="capabilities-settings">
 
@@ -275,10 +280,10 @@ export function CapabilitiesSettings({
             onChange={(e) => setScope(e.target.value as Scope)}
           >
             <option value="global">Весь компьютер</option>
-            <option value="project" disabled={!directory}>
+            <option value="project" disabled={!projectDirectory}>
               Этот проект
             </option>
-            <option value="session" disabled={!directory || !session}>
+            <option value="session" disabled={!projectDirectory || !selectedSession}>
               Эта сессия
             </option>
           </select></SettingField>
@@ -292,7 +297,7 @@ export function CapabilitiesSettings({
       </div>
       {running && (
         <p className="settings-muted">
-          Сохранение подключений доступно после завершения работающих агентов.
+          Настройки можно сохранить сейчас. Работающие чаты подключат изменения после завершения ответа. Установка SDK и проверка MCP доступны после завершения работы агентов.
         </p>
       )}
       {catalog && (
@@ -311,7 +316,7 @@ export function CapabilitiesSettings({
                   </span>
                   <button
                     className="btn"
-                    disabled={!editable}
+                    disabled={!canRunMaintenance}
                     onClick={() =>
                       void act(async () => {
                         await capabilityNative("shared_install", {
@@ -508,7 +513,7 @@ export function CapabilitiesSettings({
                     <button
                       className="btn"
                       disabled={
-                        !editable || !s.enabled || !catalog.runtimeReady
+                        !canRunMaintenance || !s.enabled || !catalog.runtimeReady
                       }
                       onClick={() =>
                         void act(async () => {
