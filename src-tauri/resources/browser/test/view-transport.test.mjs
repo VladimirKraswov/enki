@@ -53,6 +53,29 @@ test('a changed paint on the same page cannot retarget a click or a drag', async
   assert.deepEqual(calls,[[100,120]]);
 });
 
+test('changes away from a focused checkbox do not block it; a changed target still does', async () => {
+  const { default: jpeg } = await import('jpeg-js');
+  const { context, page, view } = fixture();
+  const a = page('https://fields.test/');
+  const calls = [];
+  a.mouse = {click: async (...point) => calls.push(point)};
+  await view.resize(320,240);
+  const image = (x, y) => {
+    const data = Buffer.alloc(320 * 240 * 4, 255);
+    if (x !== undefined) for (let j=y; j<y+12; j++) for (let i=x; i<x+12; i++)
+      data.fill(0, (j*320+i)*4, (j*320+i)*4+3);
+    return jpeg.encode({data,width:320,height:240},65).data;
+  };
+  a.setBytes(image());
+  const seen = await view.frame(context);
+  a.setBytes(image(32,32)); // caret far from the checkbox
+  const elsewhere = await view.frame(context);
+  await view.manual('desktop/click',{x:180,y:120,expected:seen});
+  a.setBytes(image(176,116)); // now the actual target changed
+  await assert.rejects(view.manual('desktop/click',{x:180,y:120,expected:elsewhere}),/под указателем изменилось/);
+  assert.deepEqual(calls,[[180,120]]);
+});
+
 test('polling one tab does not keep the other tab encoding', async () => {
   const {context,page} = fixture(); const a=page('https://a.test/'); const b=page('https://b.test/');
   const stopped=[];

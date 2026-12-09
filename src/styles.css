@@ -151,10 +151,10 @@ select {
 .browser-address button { display: flex; align-items: center; justify-content: center; background: transparent; color: var(--text-dim); border: 0; border-radius: 50%; width: 30px; height: 30px; padding: 6px; flex-shrink: 0; cursor: pointer; }
 .browser-mode { max-width: 105px; min-width: 0; font-size: 11px; padding: 5px; border-radius: 12px; background: var(--bg-input); color: var(--text); border: 1px solid var(--border); }
 .browser-panel button:disabled { opacity: .45; cursor: wait; }
-.browser-scroll { flex: 1; min-height: 0; overflow: auto; background: var(--code-bg); }
+.browser-scroll { flex: 1; min-height: 0; position: relative; overflow: clip; background: var(--code-bg); }
 .browser-screen { touch-action: none; position: relative; width: 100%; background: var(--bg); color: var(--text-dim); overflow: hidden; outline-offset: -2px; }
-.browser-screen img { display: block; width: 100%; height: 100%; user-select: none; }
-.browser-pixels { aspect-ratio: 8/5; }
+.browser-pixels { position: relative; }
+.browser-pixels img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; user-select: none; }
 .browser-pixels:empty, .browser-pixels img[hidden] { display: none; }
 .browser-screen[data-pressed="true"] { outline: 2px solid var(--accent); }
 .browser-screen > p { padding: 28px; font-size: 13px; text-align: center; }
@@ -169,11 +169,12 @@ select {
 .browser-agent-cursor > span { display: block; transform: rotate(-30deg); font-size: 24px; line-height: 24px; transform-origin: top left; }
 .browser-agent-cursor small { display: block; background: #7c3aed; color: white; padding: 2px 5px; border-radius: 4px; }
 .browser-agent-cursor.user small { background: #0369a1; }
-.browser-panel footer { display: flex; align-items: center; gap: 7px; font-size: 11px; color: var(--text-dim); padding: 8px 12px; border-top: 1px solid var(--border); }
+.browser-panel footer { display: flex; align-items: center; gap: 7px; flex: none; font-size: 11px; line-height: 16px; color: var(--text-dim); padding: 8px 12px; border-top: 1px solid var(--border); }
+.browser-panel footer [role="status"] { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .browser-status-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--text-dim); flex-shrink: 0; }
 .browser-status-dot.busy { background: var(--accent); }
 .browser-viewport { margin-left: auto; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.browser-error { color: var(--text); background: var(--accent-soft); padding: 8px; margin: 0; font-size: 12px; }
+.browser-error { position: absolute; z-index: 4; inset: auto 8px 8px; pointer-events: none; color: var(--text); background: var(--accent-soft); border-radius: 6px; padding: 8px; margin: 0; font-size: 12px; overflow-wrap: anywhere; }
 .browser-dialog { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 8px; font-size: 12px; background: var(--bg-elevated, var(--bg)); border-top: 1px solid var(--border); }
 .browser-dialog p { flex: 1 1 100%; margin: 0; color: var(--text); }
 .browser-dialog input { flex: 1 1 140px; min-width: 0; font-size: 12px; }

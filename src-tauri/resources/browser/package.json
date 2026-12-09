@@ -4,7 +4,8 @@
   "private": true,
   "type": "module",
   "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.0",
     "@playwright/mcp": "0.0.83",
-    "@modelcontextprotocol/sdk": "1.32.0"
+    "jpeg-js": "0.4.4"
   }
 }

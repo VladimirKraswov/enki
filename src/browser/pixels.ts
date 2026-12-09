@@ -14,7 +14,8 @@ export class BrowserPixels {
     this.pending?.cancel();
     this.pending = this.queued = this.frame = this.image = this.back = undefined;
     this.host.replaceChildren();
-    this.host.style.removeProperty("aspect-ratio");
+    this.host.style.removeProperty("width");
+    this.host.style.removeProperty("height");
   }
 
   offer(frame: BrowserFrame) {
@@ -81,8 +82,12 @@ export class BrowserPixels {
     }
     const label = frame.title || "Страница Chromium";
     if (img.alt !== label) img.alt = label;
-    if (frame.width && frame.height && (frame.width !== this.frame?.width || frame.height !== this.frame?.height))
-      this.host.style.aspectRatio = `${frame.width}/${frame.height}`;
+    // One remote CSS pixel is one panel CSS pixel, independently of the
+    // JPEG's physical resolution and the container during a resize.
+    if (frame.width && frame.height && (frame.width !== this.frame?.width || frame.height !== this.frame?.height)) {
+      this.host.style.width = `${frame.width}px`;
+      this.host.style.height = `${frame.height}px`;
+    }
     this.frame = frame;
     this.painted(frame);
   }

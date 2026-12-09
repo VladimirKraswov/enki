@@ -3,7 +3,7 @@ import { Icon } from "./Icon";
 import { safeExternalUrl } from "../util/markdown";
 import { browserNative } from "../browser/integration";
 import { browserEnabled } from "../browser/preferences";
-import { browserPoint, parseFrame, frameForSession, olderBrowserFrame, browserChrome, browserInputTarget, samePointerFrame, type BrowserFrame } from "../browser/view";
+import { browserPoint, parseFrame, frameForSession, olderBrowserFrame, browserChrome, browserInputTarget, compatiblePointerFrame, type BrowserFrame } from "../browser/view";
 import { BrowserPixels } from "../browser/pixels";
 import { InputQueue, TEXT_LIMIT_BYTES, WHEEL_LIMIT, textBytes } from "../browser/inputQueue";
 import { fileChooserOpen, subscribeFileChooser } from "../attachments/composerBridge";
@@ -65,7 +65,7 @@ export function BrowserPanel() {
   const surface = useRef<HTMLDivElement>(null);
   const pixelsHost = useRef<HTMLDivElement>(null);
   const pixels = useRef<BrowserPixels | undefined>(undefined);
-  const gesture = useRef<{x:number;y:number;clientX:number;clientY:number;seen:BrowserFrame} | undefined>(undefined);
+  const gesture = useRef<{x:number;y:number;clientX:number;clientY:number;rect:DOMRect;seen:BrowserFrame} | undefined>(undefined);
   const refreshFrame = useRef<(() => void) | undefined>(undefined);
   const latestFrame = useRef<BrowserFrame | undefined>(undefined);
   const screen = useRef<HTMLDivElement>(null);
@@ -207,7 +207,7 @@ export function BrowserPanel() {
     if (!local || !seen?.scopeKey || frame?.busy || widthDrag.current || resizing || changingMode || detachPending.current
         || (scrollPending.current && !DURING_SCROLL.has(action))) return;
     const pointer = action === "click" || action === "drag";
-    if (pointer && !samePointerFrame(seen, latestFrame.current)) {
+    if (pointer && !compatiblePointerFrame(seen, latestFrame.current)) {
       refreshFrame.current?.();
       return;
     }
@@ -265,7 +265,9 @@ export function BrowserPanel() {
       if (cancelled || detachPending.current || !entry || entry.contentRect.width < 1 || entry.contentRect.height < 1) return;
       const next = { width: Math.max(320, Math.min(1920, Math.round(entry.contentRect.width))), height: Math.max(240, Math.min(1200, Math.round(entry.contentRect.height))) };
       if (viewport.current?.width === next.width && viewport.current?.height === next.height) return;
-      viewport.current = next; queue.current?.clear(); setResizing(true);
+      viewport.current = next; queue.current?.clear(); gesture.current = undefined;
+      if (screen.current) delete screen.current.dataset.pressed;
+      setResizing(true);
       clearTimeout(timer);
       timer = setTimeout(() => {
         if (cancelled || detachPending.current) return;
@@ -369,31 +371,35 @@ export function BrowserPanel() {
         }}><Icon name="popout" size={15}/></button>
         <select className="browser-mode" aria-label="Режим работы браузера" title={mode === "human" ? "Полная эмуляция: клики мышью, ввод клавиатурой" : "Быстрый: структура страницы и точные действия"} value={mode} disabled={changingMode || frame?.busy} onChange={e => void changeMode(e.target.value as "fast" | "human")}><option value="fast">Быстрый</option><option value="human">Эмуляция</option></select>
       </form>
-      {(error || frameError) && <p className="browser-error" role="alert">{error || frameError}</p>}
       {frame?.blocked?.kind === "dialog" && <div className="browser-dialog" role="group" aria-label="Страница ждёт ответа на диалог">
         <p>{frame.blocked.type === "prompt" ? "Страница просит ввести текст. Пока диалог открыт, она не реагирует." : "Страница ждёт подтверждения. Пока диалог открыт, она не реагирует."}</p>
         {frame.blocked.type === "prompt" && <input aria-label="Текст ответа" value={dialogText} maxLength={1024} onChange={e => setDialogText(e.target.value)}/>}
         <button type="button" disabled={working || !!frame?.busy} onClick={() => { const text = dialogText; setDialogText(""); input("dialog", frame.blocked?.type === "prompt" ? { accept: true, promptText: text } : { accept: true }); }}>Принять</button>
         <button type="button" disabled={working || !!frame?.busy} onClick={() => { setDialogText(""); input("dialog", { accept: false }); }}>Отклонить</button>
       </div>}
-      <div ref={surface} className="browser-scroll"><div ref={screen} className={`browser-screen${(frameError || resizing) ? " stale" : ""}`} tabIndex={0} role="application"
+      <div ref={surface} className="browser-scroll">
+      {(error || frameError) && <p className="browser-error" role="alert">{error || frameError}</p>}
+      <div ref={screen} className={`browser-screen${(frameError || resizing) ? " stale" : ""}`} tabIndex={0} role="application"
         aria-label="Страница браузера: клик, ввод и прокрутка. Shift+Tab — выйти из страницы."
         onPointerDown={e => {
           if (e.button !== 0 || !pixels.current?.image || frame?.busy || resizing || scrollPending.current || frameError) return;
           const seen = pixels.current?.frame;
-          const p = seen && browserPoint(e.clientX, e.clientY, pixels.current.image.getBoundingClientRect(), seen);
-          if (!seen || !p || !samePointerFrame(seen, latestFrame.current)) return;
+          const rect = pixels.current.image.getBoundingClientRect();
+          const p = seen && browserPoint(e.clientX, e.clientY, rect, seen);
+          if (!seen || !p || !compatiblePointerFrame(seen, latestFrame.current)) { refreshFrame.current?.(); return; }
           e.preventDefault(); e.currentTarget.focus({ preventScroll: true });
           e.currentTarget.setPointerCapture?.(e.pointerId);
           e.currentTarget.dataset.pressed = "true";
-          gesture.current = {...p, clientX:e.clientX, clientY:e.clientY, seen};
+          gesture.current = {...p, clientX:e.clientX, clientY:e.clientY, rect, seen};
         }}
         onPointerUp={e => {
           delete e.currentTarget.dataset.pressed;
           const start = gesture.current; gesture.current = undefined;
-          if (!start || !pixels.current?.image || !samePointerFrame(start.seen, pixels.current.frame)) return;
+          if (!start || !pixels.current?.image || !compatiblePointerFrame(start.seen, pixels.current.frame)) return;
           e.preventDefault();
-          const p = browserPoint(e.clientX, e.clientY, pixels.current.image.getBoundingClientRect(), start.seen);
+          const rect = pixels.current.image.getBoundingClientRect();
+          if (rect.left !== start.rect.left || rect.top !== start.rect.top || rect.width !== start.rect.width || rect.height !== start.rect.height) return;
+          const p = browserPoint(e.clientX, e.clientY, rect, start.seen);
           if (!p) return;
           if (Math.hypot(e.clientX-start.clientX,e.clientY-start.clientY) > 3)
             input("drag", {x:start.x,y:start.y,endX:p.x,endY:p.y}, start.seen);
@@ -413,7 +419,7 @@ export function BrowserPanel() {
         }}>
         <div ref={pixelsHost} className="browser-pixels"/>
         {!frame?.hasImage && <p>{app.open ? "Запускаю встроенный браузер…" : "Откройте браузер кнопкой в верхней панели или задайте адрес страницы."}</p>}
-        {cursor && frame?.width && frame?.height && <div className={`browser-agent-cursor ${cursor.owner}`} style={{ left: `${cursor.x / frame.width * 100}%`, top: `${cursor.y / frame.height * 100}%` }} aria-label={cursor.owner === "agent" ? "Курсор агента" : "Курсор пользователя"}><span>➤</span><small>{cursor.owner === "agent" ? "Агент" : "Вы"}</small></div>}
+        {cursor && frame?.width && frame?.height && <div className={`browser-agent-cursor ${cursor.owner}`} style={{ left: cursor.x, top: cursor.y }} aria-label={cursor.owner === "agent" ? "Курсор агента" : "Курсор пользователя"}><span>➤</span><small>{cursor.owner === "agent" ? "Агент" : "Вы"}</small></div>}
       </div></div>
       <footer><span className={`browser-status-dot${locked ? " busy" : ""}`}/><span role="status">{frame?.blocked?.kind === "crash" ? "Страница упала — переподключаю" : frame?.blocked?.kind === "dialog" ? "Жду решения по диалогу" : scrolling ? "Обновляю после прокрутки…" : resizing ? "Подстраиваю страницу…" : changingMode ? "Меняю режим…" : frame?.busy ? "Агент действует…" : working ? "Выполняю…" : frame?.stale ? "Страница не отвечает — показан последний кадр" : mode === "human" ? "Эмуляция · мышь и клавиатура" : "Быстрый · точные действия"}</span><span className="browser-viewport">{frame?.width && `${frame.width} × ${frame.height}`}</span></footer>
     </>}

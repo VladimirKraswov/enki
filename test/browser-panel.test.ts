@@ -235,6 +235,25 @@ it('unlocks usable controls after a rejected viewport resize without retrying it
     expect(fake.invoke.mock.calls.filter(([name,args])=>name==='browser_input'&&args.action==='resize')).toHaveLength(1);
   } finally { delete (document as { hidden?: boolean }).hidden; }
 });
+it('keeps the projection at the painted CSS dimensions and cancels a gesture when its origin moves', async () => {
+  const snapshot = { ...frame, pageId: 'page', revision: 1 };
+  fake.invoke.mockImplementation(async name => name === 'browser_view' ? snapshot : undefined);
+  await mount();
+  const img = document.querySelector<HTMLImageElement>('.browser-pixels img')!;
+  const screen = document.querySelector<HTMLElement>('.browser-screen')!;
+  let left = 0;
+  img.getBoundingClientRect = () => ({ left, top: 0, width: 1280, height: 800 }) as DOMRect;
+  await act(async () => img.dispatchEvent(new Event('load')));
+  expect(img.parentElement?.style.width).toBe('1280px');
+  expect(img.parentElement?.style.height).toBe('800px');
+  await act(async () => {
+    screen.dispatchEvent(new MouseEvent('pointerdown', { clientX: 100, clientY: 80, button: 0, bubbles: true }));
+    left = 50;
+    screen.dispatchEvent(new MouseEvent('pointerup', { clientX: 100, clientY: 80, button: 0, bubbles: true }));
+  });
+  expect(fake.invoke.mock.calls.some(([name]) => name === 'browser_input')).toBe(false);
+});
+
 it("waits for the changed frame to paint before accepting another click", async () => {
   const original = { ...frame, pageId: "page", revision: 1, imageKey: 'a'.repeat(32) };
   fake.invoke.mockImplementation(async command => command === "browser_view" ? original : undefined);

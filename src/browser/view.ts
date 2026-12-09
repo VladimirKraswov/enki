@@ -69,12 +69,21 @@ export function browserChrome(frame: BrowserFrame) {
   return { ...chrome, hasImage: !!image };
 }
 
-export function samePointerFrame(frame: BrowserFrame, latest?: BrowserFrame): boolean {
+export function samePointerGeometry(frame: BrowserFrame, latest?: BrowserFrame): boolean {
   return !!latest && !frame.stale && !latest.stale && frame.instanceId === latest.instanceId
     && frame.scopeKey === latest.scopeKey && frame.pageId === latest.pageId && frame.url === latest.url
     && frame.width === latest.width && frame.height === latest.height
-    && frame.geometryRevision === latest.geometryRevision && frame.scrollRevision === latest.scrollRevision
+    && frame.geometryRevision === latest.geometryRevision && frame.scrollRevision === latest.scrollRevision;
+}
+
+export function samePointerFrame(frame: BrowserFrame, latest?: BrowserFrame): boolean {
+  return !!latest && samePointerGeometry(frame, latest)
     && (frame.imageKey === undefined ? frame.revision === latest.revision && frame.image === latest.image : frame.imageKey === latest.imageKey);
+}
+
+/** The current runtime can prove local pointer pixels even if a remote caret blinked. */
+export function compatiblePointerFrame(frame: BrowserFrame, latest?: BrowserFrame): boolean {
+  return samePointerFrame(frame, latest) || (frame.geometryRevision !== undefined && !!frame.imageKey && samePointerGeometry(frame, latest));
 }
 
 export function browserInputTarget(frame?: BrowserFrame, pointer = false) {

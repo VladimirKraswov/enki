@@ -74,6 +74,7 @@ jobs:
       - run: npm test -- --maxWorkers=2
       - name: Interruption and delivery fault acceptance
         run: npm run test:faults
+      - run: npm ci --prefix src-tauri/resources/browser --ignore-scripts
       - run: node --test src-tauri/resources/browser/test/evaluate-result.test.mjs src-tauri/resources/browser/test/view-transport.test.mjs
       - run: npm run eval:check
       - run: python -m unittest discover -s services/hub/tests
