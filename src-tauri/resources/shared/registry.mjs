@@ -116,6 +116,8 @@ export function signature(value) {
           "id",
           "name",
           "enabled",
+          "onDemand",
+          "purpose",
           "kind",
           "command",
           "args",

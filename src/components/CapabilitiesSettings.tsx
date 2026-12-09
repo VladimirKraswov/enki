@@ -22,6 +22,7 @@ const blankServer = (): SharedServer => ({
   id: "",
   name: "",
   enabled: true,
+  onDemand: true,
   kind: "stdio",
   command: "",
   args: [],
@@ -490,6 +491,7 @@ export function CapabilitiesSettings({
                         }
                       /></SettingField>
                   </div>
+                  {s.onDemand && <small>По задаче · {s.purpose}</small>}
                   <code>{s.kind === "http" ? s.url : s.command}</code>
                   <div className="capability-statuses">
                     <span>Агент: {runtimeServerState(s, store.mcpServerStatuses(session ?? app.activeSessionId), piRunning)}</span>
@@ -578,6 +580,18 @@ export function CapabilitiesSettings({
                       setServer({ ...server, name: e.target.value })
                     }
                   /></SettingField>
+                <SettingField label="Когда подключать"><select aria-label="Режим подключения MCP"
+                    value={server.onDemand ? "auto" : "eager"}
+                    onChange={e => setServer({...server, onDemand: e.target.value === "auto"})}>
+                    <option value="auto">По задаче</option>
+                    <option value="eager">При открытии чата</option>
+                  </select></SettingField>
+                {server.onDemand && <SettingField label="Назначение для агента"><input aria-label="Назначение MCP"
+                    value={server.purpose ?? ""} maxLength={300}
+                    onChange={e => setServer({...server, purpose:e.target.value})}
+                    placeholder="Например: найти актуальные сведения и первоисточники в интернете" />
+                  <small>Опишите задачу, для которой нужен сервис. Выключенный сервис не подключается автоматически.</small>
+                </SettingField>}
                 <SettingField label="Транспорт"><select
                     aria-label="Транспорт общего MCP"
                     value={server.kind}

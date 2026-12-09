@@ -39,6 +39,8 @@ pub(super) fn ensure(root: &Path) -> Result<(), String> {
         id: "enki-images".into(),
         name: "Генерация изображений".into(),
         enabled: false,
+        on_demand: None,
+        purpose: None,
         kind: "stdio".into(),
         command: node,
         args: vec![

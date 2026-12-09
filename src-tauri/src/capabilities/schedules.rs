@@ -26,6 +26,8 @@ pub(super) fn ensure(root: &Path) -> Result<(), String> {
             id: "enki-schedules".into(),
             name: "Таймеры Enki".into(),
             enabled: true,
+            on_demand: None,
+            purpose: None,
             kind: "stdio".into(),
             command: std::env::current_exe()
                 .map_err(|_| "Не найден Enki")?

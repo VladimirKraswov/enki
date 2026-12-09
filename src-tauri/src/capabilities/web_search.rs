@@ -38,6 +38,11 @@ pub(super) fn ensure(root: &Path) -> Result<(), String> {
         id: "web-search".into(),
         name: "Веб-поиск".into(),
         enabled: true,
+        on_demand: Some(true),
+        purpose: Some(
+            "Найти актуальную информацию, публичные документы и первичные источники в интернете"
+                .into(),
+        ),
         kind: "stdio".into(),
         command: node,
         args: vec![runtime.join("web-search.mjs").display().to_string()],

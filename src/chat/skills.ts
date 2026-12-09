@@ -14,3 +14,15 @@ export function usedSkills(parts: readonly MessagePart[]): UsedSkill[] {
   }
   return [...found.values()];
 }
+
+/** Durable MCP discovery receipts, not ordinary tool calls or MCP result text. */
+export function connectedMcp(parts: readonly MessagePart[]): Array<{id: string; title: string}> {
+  const found = new Map<string, string>();
+  for (const part of parts) {
+    if (part.type !== 'tool' || part.tool !== 'connect_mcp' || part.state?.status !== 'completed') continue;
+    const link = (part.state.metadata as {enkiMcp?: {id?: unknown; title?: unknown}} | null)?.enkiMcp;
+    if (typeof link?.id !== 'string' || !/^[a-z][a-z0-9-]{0,31}$/.test(link.id) || found.has(link.id)) continue;
+    found.set(link.id, typeof link.title === 'string' ? link.title.slice(0, 120) || link.id : link.id);
+  }
+  return [...found].map(([id, title]) => ({id, title}));
+}

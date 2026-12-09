@@ -8,7 +8,7 @@ const readTools = new Set(['read', 'grep', 'find', 'glob', 'list_files']);
 type Category = 'edit' | 'read' | 'command' | 'skill';
 function category(part: MessagePart): Category {
   const tool = (part.tool ?? '').toLowerCase();
-  if (tool === 'use_skill') return 'skill';
+  if (tool === 'use_skill' || tool === 'connect_mcp') return 'skill';
   if (editTools.has(tool) || /edit|write|patch/.test(tool)) return 'edit';
   if (readTools.has(tool) || /read|grep|search|find|glob/.test(tool)) return 'read';
   return 'command';
@@ -16,7 +16,7 @@ function category(part: MessagePart): Category {
 
 function groupLabel(parts: MessagePart[]): string {
   const kinds = new Set(parts.map(category));
-  const title = kinds.size > 1 ? 'Действия' : kinds.has('edit') ? 'Изменил файлы' : kinds.has('read') ? 'Прочитал файлы' : kinds.has('skill') ? 'Загрузка навыков' : 'Выполнил команды';
+  const title = kinds.size > 1 ? 'Действия' : kinds.has('edit') ? 'Изменил файлы' : kinds.has('read') ? 'Прочитал файлы' : kinds.has('skill') ? 'Подключение возможностей' : 'Выполнил команды';
   return `${title} · ${parts.length}`;
 }
 
@@ -43,7 +43,7 @@ export function toolActivitySummary(parts: MessagePart[]): string[] {
     ['edit', 'Изменил файлы'],
     ['read', 'Прочитал файлы'],
     ['command', 'Выполнил команды'],
-    ['skill', 'Загрузка навыков'],
+    ['skill', 'Подключение возможностей'],
   ] as const).flatMap(([kind, label]) => {
     const count = totals.get(kind)!;
     return count ? [`${label}${count > 1 ? ` · ${count}` : ''}`] : [];

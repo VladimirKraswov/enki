@@ -3,7 +3,7 @@ name: reliable-web-search
 title: Поиск в интернете
 description: Найди актуальную информацию, документацию, выпуск, репозиторий или первичные источники в интернете; проверь ссылки и восстановись после 403/429 или таймаута поиска. Не для навигации по известной странице, простого объяснения без поиска или проверки скачанного файла.
 ---
-Use the connected Enki web-search tool first (`mesh_web_search_plus_search` if listed). Use the exact tool name in the current session. It performs bounded fallback across independent public search services. Query only necessary terms; exclude credentials, private document text and personal identifiers.
+If an allowed search service is marked on demand and its tools are not yet present, ask `connect_mcp` for its exact ID from the current catalogue. Do not guess an ID or change registry settings. Use the connected Enki web-search tool first (`mesh_web_search_plus_search` if listed). Use the exact tool name in the current session. It performs bounded fallback across independent public search services. Query only necessary terms; exclude credentials, private document text and personal identifiers.
 
 Read the returned provider, failures and retryAt. An HTTP403 means a provider denied access; it does not prove that the target website is blocked. Do not repeat the same failing builtin websearch. The matching status tool (`mesh_web_search_plus_status` if listed) reads provider cooldown without another network request.
 

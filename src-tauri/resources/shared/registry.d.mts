@@ -3,6 +3,8 @@ export interface SharedServerSpec {
   id: string;
   name: string;
   enabled: boolean;
+  onDemand?: boolean;
+  purpose?: string;
   kind?: string;
   command?: string;
   args?: string[];

@@ -123,6 +123,10 @@ pub struct Server {
     pub id: String,
     pub name: String,
     pub enabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_demand: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub purpose: Option<String>,
     pub kind: String,
     #[serde(default)]
     pub command: String,
@@ -331,6 +335,10 @@ fn validate(r: &Registry) -> Result<(), String> {
             || !servers.insert(&s.id)
             || s.name.is_empty()
             || s.name.len() > 120
+            || s.purpose
+                .as_ref()
+                .is_some_and(|p| p.chars().count() > 300 || p.chars().any(char::is_control))
+            || (s.on_demand == Some(true) && s.purpose.as_ref().is_none_or(|p| p.trim().is_empty()))
             || s.args.len() > 64
             || s.args.iter().any(|a| a.len() > 4096 || a.contains('\0'))
             || s.auth_revision.as_ref().is_some_and(|v| {
@@ -1270,6 +1278,8 @@ mod tests {
             id: "demo".into(),
             name: "Demo".into(),
             enabled: true,
+            on_demand: None,
+            purpose: None,
             kind: "http".into(),
             command: "".into(),
             args: vec![],
@@ -1394,6 +1404,8 @@ mod tests {
                 id: format!("server-{i}"),
                 name: "Large".into(),
                 enabled: true,
+                on_demand: None,
+                purpose: None,
                 kind: "stdio".into(),
                 command: std::env::current_exe().unwrap().display().to_string(),
                 args: vec!["a".repeat(4096); 64],

@@ -13,7 +13,7 @@ import { executionFeedback } from "../../../browser/execution-feedback.mjs";
 import { attachLsp, loadLspConfig } from "./lsp.ts";
 import { isEnkiProjectTool, projectToolsExtension } from "./project-tools.ts";
 import { createToolGate, type GateVerdict } from "../../../pi/tool-gate.ts";
-import { attachShared } from "../../../shared/pi-extension.ts";
+import { attachShared, CONNECT_MCP, SHARED_MCP_EXTENSION } from "../../../shared/pi-extension.ts";
 import type { ServerStatus } from "../../../shared/pi-extension.ts";
 import { readRegistry } from "../../../shared/registry.mjs";
 import type { CapabilitiesScope } from "../control/broker.ts";
@@ -223,6 +223,15 @@ export function enkiExtensions(scope: SessionScope, deps: ExtensionDeps): SdkExt
         // only train blind approvals. An explicit deny rule is still honoured.
         if (toolName === SCHEDULE_TOOL)
           return evaluate(scope.rules(), SCHEDULE_TOOL, "*") === "deny" ? { decision: "deny", reason: "Таймеры запрещены правилами чата." } : { decision: "allow" };
+        if (toolName === CONNECT_MCP) {
+          const tools = pi.getAllTools().filter(tool => tool.name === CONNECT_MCP);
+          if (tools.length === 1 && [SHARED_MCP_EXTENSION, `<inline:${SHARED_MCP_EXTENSION}>`].includes(tools[0].sourceInfo?.path)) {
+            const id = typeof input.id === "string" ? input.id : "*";
+            if (evaluate(scope.rules(), CONNECT_MCP, id) === "deny") return {decision: "deny", reason: "Подключение MCP запрещено правилами чата."};
+            if (deps.defaultPolicy() === "read" && evaluate(scope.rules(), CONNECT_MCP, id) !== "allow") return {decision: "deny", reason: "Подключение MCP недоступно в режиме чтения."};
+            return {decision: "allow"};
+          }
+        }
         // Project-tool classification only for Enki's own effective registration.
         const verdict = decide({ rules: scope.rules(), grants: [...deps.broker.grants(scope.sessionID), ...temporary], fallback: deps.defaultPolicy(), cwd, tool: toolName, input,
           projectTool: isEnkiProjectTool(pi, toolName), catalogSkill: isCatalogSkillTool(pi, toolName) });
@@ -257,7 +266,7 @@ export function enkiExtensions(scope: SessionScope, deps: ExtensionDeps): SdkExt
         // push the model to invent a shell substitute.
         const toolNames = (pi.getAllTools?.() ?? []).map(tool => tool.name);
         if (isCatalogSkillTool(pi, USE_SKILL)) blocks.push(
-          'Навыки: здесь для загрузки навыка из <available_skills> используй use_skill вместо read или bash. Перед первым содержательным ответом или действием сопоставь цель последнего запроса и ожидаемый результат с описаниями <available_skills>. Если один навык явно покрывает задачу и даёт полезную процедуру, вызови use_skill с его точным именем, дождись инструкций, затем работай. Учитывай смысл, синонимы и контекст диалога, а не только слова или имя. Например, «из голосовой заметки сделай публикацию для канала» — редакционный навык, если он есть; «где настройки канала?» — не повод его подключать. Если ни один не подходит или вопрос простой, отвечай без навыка. При нескольких похожих выбери наиболее конкретный; второй нужен только для отдельной части задачи. Не подгружай повторно уже полученные для текущей задачи инструкции и не объявляй подключение текстом вместо вызова. Навык не даёт разрешений на инструменты или внешние действия.');
+          'Навыки: здесь для загрузки навыка из <available_skills> используй use_skill вместо read или bash. Перед первым содержательным ответом или действием сопоставь цель последнего запроса и ожидаемый результат с описаниями <available_skills>. Выдели требуемый результат и объект работы. Например, «переделай страницу настроек, поправь стили» — задача по фронтенду, но «почини API, который вызывает эта страница» — нет. Если один навык явно покрывает задачу и даёт полезную процедуру, вызови use_skill с его точным именем, дождись инструкций, затем работай. Учитывай смысл, синонимы и контекст диалога, а не только слова или имя. Например, «из голосовой заметки сделай публикацию для канала» — редакционный навык, если он есть; «где настройки канала?» — не повод его подключать. Если ни один не подходит или вопрос простой, отвечай без навыка. При нескольких похожих выбери наиболее конкретный; второй нужен только для отдельной части задачи. Не подгружай повторно уже полученные для текущей задачи инструкции и не объявляй подключение текстом вместо вызова. Навык не даёт разрешений на инструменты или внешние действия.');
         // Code Mode takes priority: one deterministic call for the weak model.
         if (codemodePresent(toolNames)) blocks.push(codemodeReminder(scope.sessionID));
         else if (imageToolsPresent(toolNames)) blocks.push(imageToolsReminder(scope.sessionID));
@@ -352,7 +361,7 @@ export function enkiExtensions(scope: SessionScope, deps: ExtensionDeps): SdkExt
   }
   if (caps?.mcp) {
     out.push({
-      name: "enki-shared-mcp",
+      name: SHARED_MCP_EXTENSION,
       factory: (pi) => attachShared(pi, {
         registry: () => readRegistry(caps.root, caps.key, caps.registryKeys ?? []),
         scope: { registryKey: caps.key, command: caps.executable, registryKeys: caps.registryKeys },

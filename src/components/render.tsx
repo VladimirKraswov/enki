@@ -5,7 +5,7 @@ import { imageReference } from '../../src-tauri/resources/agent/src/policy/image
 import { partsPresentation, selectedMessageParts } from '../chat/presentation';
 import type { AppState } from '../state/types';
 import { groupToolActivities } from '../chat/activity';
-import { usedSkills } from '../chat/skills';
+import { connectedMcp, usedSkills } from '../chat/skills';
 import { toolActivitySummary } from '../chat/activity';
 import { executionEvidence, executionLabel, type ExecutionEvidence } from '../chat/execution';
 import { lazy, Suspense, memo, useEffect, useId, useMemo, useRef, useState } from "react";
@@ -327,6 +327,7 @@ export const AssistantTurnView = memo(function AssistantTurnView({sessionId, mes
   const actions = allParts.filter(p => p.type === 'tool').length;
   const activitySummary = toolActivitySummary(allParts);
   const skills = usedSkills(allParts);
+  const mcp = connectedMcp(allParts);
   const errors = allParts.filter(p => p.type === 'tool' && p.state?.status === 'error').length;
   const metrics = turnMetrics(messages);
   const terminal = !!last.time.completed && last.finish !== 'tool-calls' && last.finish !== 'tool_calls';
@@ -348,6 +349,11 @@ export const AssistantTurnView = memo(function AssistantTurnView({sessionId, mes
       {skills.map(skill => <li className="turn-skill-badge" key={skill.name} title={skill.name}>
         <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round"><path d="M4 2h5l3 3v9H4zM9 2v3h3M6 8h4m-4 3h4" /></svg>
         <span>Навык: <strong>{skill.title}</strong></span>
+      </li>)}
+    </ul>}
+    {mcp.length > 0 && <ul className="turn-skill-badges" aria-label="Подключения по задаче">
+      {mcp.map(service => <li className="turn-skill-badge" key={service.id} title={service.id}>
+        <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3"><path d="M6 2v3m4-3v3M4 5h8v2a4 4 0 0 1-8 0zM8 11v3"/></svg><span>MCP: <strong>{service.title}</strong></span>
       </li>)}
     </ul>}
     {progress.length > 0 && <button className="turn-progress-toggle" data-scroll-anchor={`disclosure:${progressKey ?? messages[0].id}`} aria-expanded={expanded} aria-controls={regionId} onClick={toggle}>

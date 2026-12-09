@@ -10,6 +10,8 @@ export interface SharedServer {
   id: string;
   name: string;
   enabled: boolean;
+  onDemand?: boolean;
+  purpose?: string;
   kind: "stdio" | "http";
   command: string;
   args: string[];
@@ -65,6 +67,8 @@ export function signature(value: unknown) {
           "id",
           "name",
           "enabled",
+          "onDemand",
+          "purpose",
           "kind",
           "command",
           "args",
@@ -82,7 +86,7 @@ export function validateServer(s: SharedServer): string | null {
   if (
     !/^[a-z][a-z0-9-]{0,31}$/.test(s.id) ||
     !s.name.trim() ||
-    s.name.length > 120
+    s.name.length > 120 || (s.purpose?.length ?? 0) > 300 || (s.onDemand && !s.purpose?.trim())
   )
     return "Задайте короткий идентификатор и название MCP.";
   if (
@@ -123,6 +127,7 @@ export function runtimeServerState(
   running: boolean,
 ) {
   if (!server.enabled) return "Выключено";
+  if (server.onDemand && !statuses.some(s => s.id === server.id && s.signature === signature(server))) return "По задаче · не подключён";
   if (!running) return "Откройте чат с агентом";
   const status = statuses.find((s) => s.id === server.id);
   if (!status || status.signature !== signature(server))

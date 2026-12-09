@@ -39,6 +39,14 @@ it('shows one skill badge outside collapsed progress only for actual completed l
  expect(badges[0].textContent).toBe('Навык: Посты в канал');
  expect(badges[0].closest('[hidden]')).toBeNull();
 });
+it('shows successful on-demand MCP discovery on folded history, but not failures',()=>{
+ parts('a',[{type:'tool',tool:'connect_mcp',state:{status:'completed',metadata:{enkiMcp:{id:'site',title:'Публичный каталог',tools:1}}}},{type:'tool',tool:'connect_mcp',state:{status:'error',metadata:{enkiMcp:{id:'offline',title:'Недоступный'}}}}]);
+ parts('b',[{text:'Результат'}]); mount([message('a'),message('b','stop')]);
+ const badges=document.querySelector('[aria-label="Подключения по задаче"]');
+ expect(toggle().getAttribute('aria-expanded')).toBe('false');
+ expect(badges?.textContent).toBe('MCP: Публичный каталог');
+ expect(badges?.closest('[hidden]')).toBeNull();
+});
 it('keeps a substantive answer visible when the model calls a tool afterwards',async()=>{
  // Сценарий владельца: развёрнутый разбор написан до последнего вызова bash,
  // а на экране осталась только короткая финальная фраза.

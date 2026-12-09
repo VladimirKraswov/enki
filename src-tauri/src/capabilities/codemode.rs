@@ -39,6 +39,8 @@ pub(super) fn ensure(root: &Path) -> Result<(), String> {
         id: "codemode".into(),
         name: "Code Mode · Генерация изображений".into(),
         enabled: true,
+        on_demand: None,
+        purpose: None,
         kind: "stdio".into(),
         command: node,
         args: vec![

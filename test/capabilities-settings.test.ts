@@ -161,6 +161,7 @@ it("a bearer change saves a public revision but never the credential in the regi
   await mount();
   input("Идентификатор общего MCP", "own-http");
   input("Название общего MCP", "Own HTTP");
+  input("Назначение MCP", "Читать отчёты тестового сервиса");
   const select = document.querySelector<HTMLSelectElement>(
     '[aria-label="Транспорт общего MCP"]',
   )!;
