@@ -8,6 +8,7 @@ import { saveLearnedSkill } from "../skills/learned.ts";
 import { isCatalogSkillTool, USE_SKILL } from '../skills/use.ts';
 import path from "node:path";
 import { Type, type Static } from "typebox";
+import { isGoalReportTool } from '../policy/finish-goal.ts';
 import { attachBrowser } from "../../../browser/pi-extension.ts";
 import { executionFeedback } from "../../../browser/execution-feedback.mjs";
 import { attachLsp, loadLspConfig } from "./lsp.ts";
@@ -232,6 +233,10 @@ export function enkiExtensions(scope: SessionScope, deps: ExtensionDeps): SdkExt
             return {decision: "allow"};
           }
         }
+        // Goal reporting only changes internal state of an already opted-in turn.
+        // Explicit access rules and same-name tools from plugins still use the gate.
+        if (isGoalReportTool(pi, toolName) && evaluate(scope.rules(), toolName, '*') === null)
+          return { decision: 'allow' };
         // Project-tool classification only for Enki's own effective registration.
         const verdict = decide({ rules: scope.rules(), grants: [...deps.broker.grants(scope.sessionID), ...temporary], fallback: deps.defaultPolicy(), cwd, tool: toolName, input,
           projectTool: isEnkiProjectTool(pi, toolName), catalogSkill: isCatalogSkillTool(pi, toolName) });

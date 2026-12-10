@@ -1,16 +1,41 @@
-import type { SdkAssistantMessage, SdkExtension } from '../sdk/adapter.ts';
+import { randomUUID } from 'node:crypto';
+import { Type, type Static } from 'typebox';
+import type { SdkAssistantMessage, SdkExtension, SdkExtensionApi } from '../sdk/adapter.ts';
 
 export const GOAL_STEPS = 6;
 const GOAL_BUDGET_MINUTES = 60;
 export const GOAL_BUDGET_MS = GOAL_BUDGET_MINUTES * 60_000;
 const PREFIX = /^(?:\/finish[ \t]+|(?:доведи(?: задачу)? до конца|включи режим «?до конца»?)[ \t]*[:\n][ \t]*)/iu;
-export const goalRequested = (text: string) => PREFIX.test(text.trimStart()) && !!text.trimStart().replace(PREFIX, '').trim();
+export const goalObjective = (text: string) => PREFIX.test(text.trimStart()) ? text.trimStart().replace(PREFIX, '').trim() : '';
+export const goalRequested = (text: string) => !!goalObjective(text);
 
 export const GOAL_INSTRUCTIONS = `Режим «До конца» включён пользователем для текущего поручения. В начале наметь 2–8 проверяемых этапов и приступи сразу. Сохраняй формулировки этапов, отмечай только подтверждённое. В конце каждой попытки оставляй видимый актуальный чек-лист: строки «- [ ] этап — подтверждённый промежуточный результат» или «- [x] этап — проверка/результат», затем отдельную последнюю строку: «Итог: продолжить», «Итог: готово» или «Итог: нужен человек». «Готово» только когда все этапы закрыты и результат проверен; «нужен человек» только если без решения, доступа или подтверждения владельца нельзя двигаться дальше. При блокировке назови её и задай конкретный вопрос. Если внешняя операция уже запущена, проверяй именно её и, когда доступно, используй ограниченное ожидание её результата; не запускай дубликат. Не выдавай ожидание, время или проценты сами по себе за новый подтверждённый результат. Не повторяй выполненное, не обходи права и не расширяй задачу.`;
 
 interface GoalRow { key: string; id?: string; title: string; complete: boolean; evidence: string; }
 interface GoalStep { id: string; key: string; title: string; complete: boolean; evidence: string; }
 interface GoalReport { state: 'continue' | 'done' | 'blocked'; tasks: GoalRow[]; }
+export const REPORT_TOOL = 'finish_goal';
+const OWNER = 'enki-finish-goal';
+export function isGoalReportTool(pi: Pick<SdkExtensionApi, 'getAllTools'>, name: string) {
+  if (name !== REPORT_TOOL) return false;
+  const owners = pi.getAllTools().filter(tool => tool.name === name);
+  return owners.length === 1 && [OWNER, `<inline:${OWNER}>`].includes(owners[0].sourceInfo?.path);
+}
+const REPORT_PARAMS = Type.Object({
+  report: Type.Optional(Type.Object({
+    goalId: Type.String({ minLength: 36, maxLength: 36 }),
+    revision: Type.Integer({ minimum: 0 }),
+    state: Type.Union([Type.Literal('continue'), Type.Literal('done'), Type.Literal('blocked')]),
+    blocker: Type.Optional(Type.String({ minLength: 1, maxLength: 220 })),
+    steps: Type.Array(Type.Object({
+      id: Type.Optional(Type.String({ pattern: '^G[1-8]$' })),
+      title: Type.String({ minLength: 1, maxLength: 200 }),
+      complete: Type.Boolean(),
+      evidence: Type.String({ maxLength: 220 }),
+    }), { minItems: 0, maxItems: 8 }),
+  })),
+});
+type StructuredReport = NonNullable<Static<typeof REPORT_PARAMS>['report']>;
 export function readGoalReport(message: SdkAssistantMessage): GoalReport {
   const text = message.content.filter(block => block.type === 'text').map(block => block.text).join('\n').trim();
   const tail = text.split('\n').at(-1)?.trim()?.toLowerCase();
@@ -31,6 +56,11 @@ export function readGoalReport(message: SdkAssistantMessage): GoalReport {
 }
 
 export class FinishGoal {
+  readonly id = randomUUID();
+  private revision = 0;
+  private structured = false;
+  private reportState: GoalReport['state'] | undefined;
+  private blocker: string | undefined;
   private count = 0;
   private lastPlan: string | undefined;
   private steps: GoalStep[] = [];
@@ -55,9 +85,62 @@ export class FinishGoal {
   hubCommands() { return [...this.hubOperations.values()].map(({ id, state }) => ({ id, state })); }
   private repeats = 0;
   error: string | null = null;
-  constructor(private readonly started = Date.now()) {}
+  constructor(private readonly started = Date.now(), readonly objective = '') {}
+  view() {
+    return { goalId: this.id, revision: this.revision, objective: this.objective,
+      steps: this.snapshot(), hub: this.hubCommands(), state: this.reportState ?? 'continue', blocker: this.blocker };
+  }
+  report(input: StructuredReport) {
+    if (input.goalId !== this.id || input.revision !== this.revision) throw new Error('Цель или ревизия изменилась. Вызовите finish_goal без отчёта.');
+    const next = input.steps.map(row => {
+      const title = row.title.trim();
+      const evidence = row.evidence.trim().replace(/\s+/g, ' ');
+      if (!title || (row.complete && !evidence)) throw new Error('У каждого закрытого этапа должна быть конкретная проверка или результат.');
+      return { ...row, title, evidence, key: title.toLowerCase() };
+    });
+    const blocker = input.blocker?.trim();
+    if (input.state === 'blocked' && !blocker) throw new Error('Укажите, какое решение или действие нужно от пользователя.');
+    if (input.state !== 'blocked' || next.length) {
+      if (next.length < 2 || new Set(next.map(row => row.key)).size !== next.length) throw new Error('Укажите от 2 до 8 разных этапов.');
+      if (this.steps.length > 0 && (next.length !== this.steps.length || this.steps.some(step => !next.some(row => row.id === step.id && row.title === step.title)))) {
+        throw new Error('Передайте все существующие этапы с прежними ID и заголовками.');
+      }
+      if (!this.steps.length && next.some(row => row.id)) throw new Error('Для нового плана не задавайте ID: их назначит Enki.');
+    }
+    if (input.state === 'done' && (next.some(row => !row.complete) || this.hasPendingHub())) {
+      throw new Error('Цель не закрыта: остались незавершённые этапы или неподтверждённые команды Hub.');
+    }
+    if (next.length) this.steps = next.map((row, i) => ({ ...row, id: row.id ?? `G${i + 1}` }));
+    this.reportState = input.state;
+    this.blocker = input.state === 'blocked' ? blocker : undefined;
+    this.structured = true;
+    this.revision++;
+    return this.view();
+  }
+  private hasPendingHub() { return this.hubCommands().some(command => command.state !== 'done' && command.state !== 'error'); }
+  private advance(now: number): number | null {
+    const commands = this.hubCommands();
+    const plan = JSON.stringify([this.steps.map(step => [step.id, step.complete, step.evidence.toLowerCase()]), commands]);
+    this.repeats = this.lastPlan === plan ? this.repeats + 1 : 0;
+    this.lastPlan = plan;
+    if (this.count >= GOAL_STEPS || now - this.started >= GOAL_BUDGET_MS || this.repeats >= 2) {
+      const reason = this.repeats >= 2 ? 'план не продвинулся за две попытки'
+        : now - this.started >= GOAL_BUDGET_MS ? `достигнут лимит времени (${GOAL_BUDGET_MINUTES} мин.)`
+        : `достигнут лимит автопродолжений (${GOAL_STEPS})`;
+      this.error = `Цель не закрыта: ${reason}.${this.hasPendingHub() ? ' Команды Hub ещё не подтверждены; проверьте исходные ID.' : ''} См. последний ответ.`;
+      return null;
+    }
+    this.revision++;
+    return ++this.count;
+  }
   next(message: SdkAssistantMessage, now = Date.now()): number | null {
     if (message.stopReason !== 'stop') return null;
+    if (this.structured) {
+      if (this.reportState === 'blocked') { this.error = 'Цель не закрыта: агенту нужно решение пользователя. См. последний ответ.'; return null; }
+      if (this.reportState === 'done' && !this.hasPendingHub()) return null;
+      this.reportState = undefined;
+      return this.advance(now);
+    }
     const {state, tasks} = readGoalReport(message);
     if (state === 'blocked') { this.error = 'Цель не закрыта: агенту нужно решение пользователя. См. последний ответ.'; return null; }
     if (!this.steps.length && tasks.length && tasks.every(task => !task.id)) {
@@ -76,38 +159,40 @@ export class FinishGoal {
       step.complete = row.complete;
       step.evidence = row.evidence;
     }
-    const commands = this.hubCommands();
-    const pending = commands.some(command => command.state !== 'done' && command.state !== 'error');
-    if (state === 'done' && !pending && this.steps.length > 0 && this.steps.every(step => matched.get(step.id)?.complete)) return null;
-    const plan = JSON.stringify([this.steps.map(step => [step.id, step.complete, step.evidence.toLowerCase()]), commands]);
-    this.repeats = this.lastPlan === plan ? this.repeats + 1 : 0;
-    this.lastPlan = plan;
-    if (this.count >= GOAL_STEPS || now - this.started >= GOAL_BUDGET_MS || this.repeats >= 2) {
-      const reason = this.repeats >= 2 ? 'план не продвинулся за две попытки'
-        : now - this.started >= GOAL_BUDGET_MS ? `достигнут лимит времени (${GOAL_BUDGET_MINUTES} мин.)`
-        : `достигнут лимит автопродолжений (${GOAL_STEPS})`;
-      this.error = `Цель не закрыта: ${reason}.${pending ? ' Команды Hub ещё не подтверждены; проверьте исходные ID.' : ''} См. последний ответ.`;
-      return null;
-    }
-    return ++this.count;
+    if (state === 'done' && !this.hasPendingHub() && this.steps.length > 0 && this.steps.every(step => matched.get(step.id)?.complete)) return null;
+    return this.advance(now);
   }
 }
 
 export function finishGoalExtension(current: () => { goal: FinishGoal; last?: SdkAssistantMessage } | undefined, progress: (step: number) => void): SdkExtension {
-  return { name: 'enki-finish-goal', factory: pi => {
-    pi.on('before_agent_start', event => {
-      if (current()) return { systemPrompt: `${event.systemPrompt}\n\n${GOAL_INSTRUCTIONS}` };
+  return { name: OWNER, factory: pi => {
+    pi.registerTool({
+      name: REPORT_TOOL, label: 'Состояние цели', defaultActive: false,
+      description: 'В режиме «До конца»: без отчёта прочитать цель и ревизию; с отчётом записать подтверждённые этапы или решение, требуемое от пользователя.',
+      parameters: REPORT_PARAMS,
+      async execute(_id, { report }: Static<typeof REPORT_PARAMS>) {
+        const active = current();
+        if (!active) throw new Error('Нет активной цели. Инструмент не запускает и не возобновляет задачи.');
+        const view = report ? active.goal.report(report) : active.goal.view();
+        return { content: [{ type: 'text' as const, text: JSON.stringify(view) }], details: view };
+      },
     });
+    pi.on('before_agent_start', event => {
+      const goal = current()?.goal;
+      pi.setActiveTools([...pi.getActiveTools().filter(name => name !== REPORT_TOOL), ...(goal ? [REPORT_TOOL] : [])]);
+      if (goal) return { systemPrompt: `${event.systemPrompt}\n\n${GOAL_INSTRUCTIONS}\nВместо служебных строк в ответе используй finish_goal: прочитай цель и ревизию, затем запиши этапы с подтверждениями. В каждом новом раунде сначала уточни ревизию. Если отчёт принят, дай обычное краткое резюме или задай конкретный вопрос; текст ответа больше не управляет продолжением. Если инструмента нет, используй описанный выше формат.` };
+    });
+    pi.on('agent_settled', () => pi.setActiveTools(pi.getActiveTools().filter(name => name !== REPORT_TOOL)));
     pi.on('agent_before_settle', event => {
       const active = current();
       if (!active?.last || event.outcome !== 'completed' || event.continue) return;
       const step = active.goal.next(active.last);
       const entries = [...event.entries, { type: 'custom' as const, customType: 'enki.finish-goal.state',
-        data: { schema: 1, steps: active.goal.snapshot(), hub: active.goal.hubCommands(), continuation: step, error: active.goal.error } }];
+        data: { schema: 2, ...active.goal.view(), continuation: step, error: active.goal.error } }];
       if (step === null) return { entries };
       progress(step);
       return { continue: true, entries: [...entries, { type: 'custom_message', customType: 'enki.finish-goal', display: false,
-        content: `Продолжение цели (${step}/${GOAL_STEPS}): выполни следующий незакрытый этап, не повторяя завершённые действия. Если внешняя работа запущена, используй её прежний ID и только проверку/ожидание. Проверь результат и обнови видимый чек-лист с итогом. Если без пользователя продолжить нельзя, назови причину и остановись. Зафиксированные этапы Runtime (заголовок неизменен, ID можно указать перед ним): ${JSON.stringify(active.goal.snapshot())}. Квитанции Hub (done — завершение команды на устройстве, не проверка конечного результата): ${JSON.stringify(active.goal.hubCommands())}` }] };
+        content: `Продолжение цели (${step}/${GOAL_STEPS}): выполни следующий незакрытый этап, не повторяя завершённые действия. Если внешняя работа запущена, используй её прежний ID и только проверку/ожидание. Проверь результат и запиши обновление через finish_goal (если инструмент недоступен, используй чек-лист с итогом). Исходная цель: ${JSON.stringify(active.goal.objective)}. Если без пользователя продолжить нельзя, назови причину и остановись. Зафиксированные этапы Runtime (заголовок неизменен, ID можно указать перед ним): ${JSON.stringify(active.goal.snapshot())}. Квитанции Hub (done — завершение команды на устройстве, не проверка конечного результата): ${JSON.stringify(active.goal.hubCommands())}` }] };
     });
   } };
 }

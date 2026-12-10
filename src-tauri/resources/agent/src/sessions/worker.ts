@@ -8,7 +8,7 @@ import { SessionUi, type WorkerUiPorts } from "../plugin-ui/runtime.ts";
 import type { CommandReceipt, MessageDTO, ModelRef, PromptCommand, PromptPart, SessionStatusDTO } from "../protocol.ts";
 import { steeringText } from "../policy/prompt.ts";
 import { dictationContext } from "../policy/dictation.ts";
-import { FinishGoal, finishGoalExtension, goalRequested, GOAL_STEPS } from '../policy/finish-goal.ts';
+import { FinishGoal, finishGoalExtension, goalObjective, GOAL_STEPS } from '../policy/finish-goal.ts';
 import {
   ownedSessionFile, appendRecoveryToolResult, bindSessionUi, openReadableSessionReader, contextUsage, estimateSessionContext, findModel, isThinkingLevel, openAgentSession, sessionReaderOf,
   IMAGE_TOKEN_ALLOWANCE, type SessionContextEstimate,
@@ -652,7 +652,8 @@ export class SessionWorker {
       this.correlations.push({ command: command.id, text: input.text, dictated: input.dictated });
       this.sdkStarted = false;
       this.runFacts = { produced: false, compaction: null, retryError: null };
-      this.finishGoal = command.payload.parts.some(part => part.type === 'text' && !part.synthetic && goalRequested(part.text)) ? new FinishGoal() : undefined;
+      const objective = command.payload.parts.flatMap(part => part.type === 'text' && !part.synthetic ? [goalObjective(part.text)] : []).find(Boolean);
+      this.finishGoal = objective ? new FinishGoal(Date.now(), objective) : undefined;
       const settled = new Promise<void>(resolve => { this.settled = resolve; });
       const run = { preflight: null as boolean | null, failure: null as string | null };
       let resolveAccepted!: (ok: boolean) => void;

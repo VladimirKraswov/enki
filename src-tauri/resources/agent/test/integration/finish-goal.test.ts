@@ -25,6 +25,59 @@ it('continues in the same Pi invocation and stops only once the plan is closed',
   expect(observed).toEqual(['first', 'continued', 'normal']);
 });
 
+it('continues using the tool report rather than the prose, on the same goal and SDK run', async () => {
+  const owner = h = await harness(), dir = owner.project('goal-report'), id = await newSession(owner, dir);
+  const steps = [{ title: 'Подготовка', complete: true, evidence: 'Файл сохранён' }, { title: 'Проверка', complete: false, evidence: '' }];
+  const read = (messages: unknown[], toolCallId: string) => {
+    const message = (messages as Array<{ toolCallId?: string; content: Array<{ text: string }> }>).find(m => m.toolCallId === toolCallId);
+    return JSON.parse(message!.content[0].text);
+  };
+  let goalId: string;
+  const call = (id: string, args: Parameters<typeof fauxToolCall>[1]) => fauxAssistantMessage([fauxToolCall('finish_goal', args, { id })], { stopReason: 'toolUse' });
+  owner.scripted.setResponses([
+    async ({ tools }) => { expect(tools.some(tool => tool.name === 'finish_goal')).toBe(true); return call('read-goal', {}); },
+    async ({ messages }) => {
+      const goal = read(messages, 'read-goal');
+      expect(goal.objective).toBe('Сделай и проверь'); goalId = goal.goalId;
+      return call('save-goal', { report: { goalId, revision: goal.revision, state: 'continue', steps } });
+    },
+    async () => fauxAssistantMessage(done), // Markdown cannot close a structured goal.
+    async ({ messages }) => {
+      expect(JSON.stringify(messages)).toContain('Продолжение цели (1/6)');
+      return call('read-again', {});
+    },
+    async ({ messages }) => {
+      const goal = read(messages, 'read-again');
+      expect(goal.goalId).toBe(goalId);
+      return call('complete-goal', {
+        report: { goalId, revision: goal.revision, state: 'done', steps: goal.steps.map((s: typeof steps[number]) => ({ ...s, complete: true, evidence: 'Тест прошёл' })) },
+      });
+    },
+    async () => fauxAssistantMessage('Проверка прошла.'),
+    async ({ tools }) => { expect(tools.some(tool => tool.name === 'finish_goal')).toBe(false); return fauxAssistantMessage('Обычный ход.'); },
+  ]);
+  await owner.command(promptCommand(owner, 'structured-goal', id, dir, '/finish Сделай и проверь'));
+  const receipt = await owner.waitReceipt('structured-goal', ['completed', 'failed']);
+  expect(receipt.state, receipt.error ?? undefined).toBe('completed');
+  expect(owner.scripted.calls()).toBe(6);
+  await owner.command(promptCommand(owner, 'after-goal', id, dir, 'Что теперь?'));
+  expect((await owner.waitReceipt('after-goal', ['completed', 'failed'])).state).toBe('completed');
+});
+
+it('rejects stale or substituted plans and cannot close with pending Hub work', () => {
+  const goal = new FinishGoal(0, 'Проверить');
+  const steps = [{ title: 'Подготовка', complete: true, evidence: 'Файл проверен' }, { title: 'Проверка', complete: true, evidence: 'Тест прошёл' }];
+  const ref = { goalId: goal.id, revision: 0 };
+  const first = goal.report({ ...ref, state: 'continue', steps });
+  expect(() => goal.report({ ...ref, state: 'done', steps })).toThrow('ревизия');
+  const current = { goalId: goal.id, revision: first.revision };
+  expect(() => goal.report({ ...current, state: 'done', steps: first.steps.map(s => ({ ...s, title: 'подмена' })) })).toThrow();
+  goal.reserveHubOperation('key', 'hub-a', 'command-1');
+  expect(() => goal.report({ ...current, state: 'done', steps: first.steps })).toThrow('Hub');
+  goal.observeHubOperation('hub-a', 'command-1', { id: 'command-1', state: 'done' });
+  expect(goal.report({ ...current, state: 'done', steps: first.steps }).state).toBe('done');
+});
+
 it('waits for the owner instead of retrying a blocked goal', async () => {
   const owner = h = await harness(), dir = owner.project('goal-blocker'), id = await newSession(owner, dir);
   owner.scripted.setResponses([async () => fauxAssistantMessage('Какой файл выбрать?\nИтог: нужен человек')]);
