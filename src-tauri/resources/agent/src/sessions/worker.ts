@@ -28,7 +28,10 @@ import { createUiBridge, type UiDiagnostics } from "../interaction/ui-bridge.ts"
 import type { SessionCatalog, SessionRecord } from "./catalog.ts";
 import { syncOwnedFile } from "../platform/owned-sync.ts";
 
+import type { GoalWakes } from '../schedule/goal-wakes.ts';
+
 export interface WorkerDeps {
+  goalWakes?: GoalWakes;
   ui: WorkerUiPorts;
   catalog: SessionCatalog;
   journal: EventJournal;
@@ -55,7 +58,7 @@ export interface WorkerDeps {
 export interface RunOutcome {
   commandId: string | null; state: "completed" | "failed" | "cancelled"; error: string | null;
   /** Why: "answered" | "handled" (no model turn) | "length" | "no_answer" | "terminated" | "error" | "aborted" | "refused". */
-  reason?: "answered" | "handled" | "length" | "no_answer" | "terminated" | "error" | "aborted" | "refused" | "stopped" | "goal_incomplete";
+  reason?: "answered" | "handled" | "length" | "no_answer" | "terminated" | "error" | "aborted" | "refused" | "stopped" | "goal_incomplete" | "goal_waiting";
 }
 
 export interface PromptInput { text: string; images: SdkImage[]; dictated?: true }
@@ -304,6 +307,7 @@ export class SessionWorker {
   private readonly correlations: Array<{ command: string; text: string; dictated?: true; entry?: string }> = [];
   private dictatedMessage?: { text: string; timestamp: number };
   private finishGoal?: FinishGoal;
+  private goalModel?: ModelRef;
   activeGoal(): FinishGoal | undefined {
     return this.stopRequested || this.closed || this.invalidating ? undefined : this.finishGoal;
   }
@@ -632,6 +636,8 @@ export class SessionWorker {
       this.assertOpen();
       if (this.busy()) return this.deps.ledger.update(command.id, "rejected", { error: "Агент уже выполняет задачу. Поставьте запрос в очередь." })!;
       let input: PromptInput;
+      let resumed: FinishGoal | undefined;
+      const objective = command.payload.parts.flatMap(part => part.type === 'text' && !part.synthetic ? [goalObjective(part.text)] : []).find(Boolean);
       const epoch = this.operationEpoch;
       this.preparing = true;
       try {
@@ -641,6 +647,8 @@ export class SessionWorker {
         await this.prepareModel(command.payload.model, { epoch, input, readiness, operation: command.id });
         this.assertOpen();
         if (epoch !== this.operationEpoch) return this.deps.ledger.update(command.id, "cancelled", { error: "Подготовка отменена. Запрос не отправлен." })!;
+        resumed = this.deps.goalWakes?.claim(command);
+        if (objective && !resumed) this.deps.goalWakes?.cancel(this.id);
       } catch (error) {
         return this.deps.ledger.update(command.id, epoch === this.operationEpoch ? "rejected" : "cancelled", { error: error instanceof Error ? error.message : String(error) })!;
       } finally { this.preparing = false; }
@@ -652,8 +660,8 @@ export class SessionWorker {
       this.correlations.push({ command: command.id, text: input.text, dictated: input.dictated });
       this.sdkStarted = false;
       this.runFacts = { produced: false, compaction: null, retryError: null };
-      const objective = command.payload.parts.flatMap(part => part.type === 'text' && !part.synthetic ? [goalObjective(part.text)] : []).find(Boolean);
-      this.finishGoal = objective ? new FinishGoal(Date.now(), objective) : undefined;
+      this.finishGoal = resumed ?? (objective ? new FinishGoal(Date.now(), objective) : undefined);
+      this.goalModel = this.finishGoal ? command.payload.model : undefined;
       const settled = new Promise<void>(resolve => { this.settled = resolve; });
       const run = { preflight: null as boolean | null, failure: null as string | null };
       let resolveAccepted!: (ok: boolean) => void;
@@ -723,7 +731,9 @@ export class SessionWorker {
 
   private finishRun(commandId: string, accepted: boolean, failure: string | null): void {
     this.dictatedMessage = undefined;
-    const goalError = this.finishGoal?.error;
+    const goal = this.finishGoal, model = this.goalModel;
+    this.goalModel = undefined;
+    const goalError = goal?.error;
     this.finishGoal = undefined;
     // The SDK may have answered while its persisted identity could not be
     // confirmed. Settle and release the turn, but never call it completed or
@@ -748,7 +758,7 @@ export class SessionWorker {
     // and keeps its failure; anything else (e.g. the stale toolUse of a tool
     // still running) was ended by Enki itself, not by the model or tool policy.
     const genuine = stop?.cause === "close" && (assistant?.stopReason === "error" || assistant?.stopReason === "length");
-    const outcome: RunOutcome = !accepted
+    let outcome: RunOutcome = !accepted
       ? { commandId, state: "failed", error: failure ?? "Pi отклонил запрос до выполнения.", reason: "refused" }
       : genuine ? runOutcome(commandId, facts, this.sdkStarted)
       : stop && (failure || !assistant || assistant.stopReason !== "stop")
@@ -756,6 +766,15 @@ export class SessionWorker {
       : failure ? { commandId, state: "failed", error: failure, reason: "error" }
       : goalError ? { commandId, state: 'failed', error: goalError, reason: 'goal_incomplete' }
       : runOutcome(commandId, facts, this.sdkStarted);
+    if (outcome.state === 'completed' && !stop && !this.closed && goal?.wait && model) {
+      try {
+        if (!this.deps.goalWakes) throw new Error('Планировщик недоступен.');
+        this.deps.goalWakes.park(this.id, this.directory, model, goal);
+        outcome = { ...outcome, reason: 'goal_waiting' };
+      } catch (error) {
+        outcome = { commandId, state: 'failed', reason: 'goal_incomplete', error: `Не удалось сохранить ожидание цели: ${String(error)}` };
+      }
+    }
     // Refused in preflight = provably not executed; anything after acceptance keeps its real outcome.
     this.deps.ledger.update(commandId, accepted ? outcome.state : "rejected", { error: outcome.error });
     // Durable per-run outcome for automation/diagnostics (delivery ≠ success).

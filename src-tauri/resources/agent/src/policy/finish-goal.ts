@@ -9,7 +9,7 @@ const PREFIX = /^(?:\/finish[ \t]+|(?:доведи(?: задачу)? до кон
 export const goalObjective = (text: string) => PREFIX.test(text.trimStart()) ? text.trimStart().replace(PREFIX, '').trim() : '';
 export const goalRequested = (text: string) => !!goalObjective(text);
 
-export const GOAL_INSTRUCTIONS = `Режим «До конца» включён пользователем для текущего поручения. В начале наметь 2–8 проверяемых этапов и приступи сразу. Сохраняй формулировки этапов, отмечай только подтверждённое. В конце каждой попытки оставляй видимый актуальный чек-лист: строки «- [ ] этап — подтверждённый промежуточный результат» или «- [x] этап — проверка/результат», затем отдельную последнюю строку: «Итог: продолжить», «Итог: готово» или «Итог: нужен человек». «Готово» только когда все этапы закрыты и результат проверен; «нужен человек» только если без решения, доступа или подтверждения владельца нельзя двигаться дальше. При блокировке назови её и задай конкретный вопрос. Если внешняя операция уже запущена, проверяй именно её и, когда доступно, используй ограниченное ожидание её результата; не запускай дубликат. Не выдавай ожидание, время или проценты сами по себе за новый подтверждённый результат. Не повторяй выполненное, не обходи права и не расширяй задачу.`;
+export const GOAL_INSTRUCTIONS = `Режим «До конца» включён пользователем для текущего поручения. В начале наметь 2–8 проверяемых этапов и приступи сразу. Сохраняй формулировки этапов, отмечай только подтверждённое. Если нет инструментов цели, в конце каждой попытки оставляй видимый актуальный чек-лист: строки «- [ ] этап — подтверждённый промежуточный результат» или «- [x] этап — проверка/результат», затем отдельную последнюю строку: «Итог: продолжить», «Итог: готово» или «Итог: нужен человек». «Готово» только когда все этапы закрыты и результат проверен; «нужен человек» только если без решения, доступа или подтверждения владельца нельзя двигаться дальше. При блокировке назови её и задай конкретный вопрос. Если внешняя операция уже запущена, проверяй именно её и, когда доступно, используй ограниченное ожидание её результата; не запускай дубликат. Не выдавай ожидание, время или проценты сами по себе за новый подтверждённый результат. Не повторяй выполненное, не обходи права и не расширяй задачу.`;
 
 interface GoalRow { key: string; id?: string; title: string; complete: boolean; evidence: string; }
 interface GoalStep { id: string; key: string; title: string; complete: boolean; evidence: string; }
@@ -28,6 +28,7 @@ const UPDATE_PARAMS = Type.Object({
   goalId: Type.String({ minLength: 36, maxLength: 36, description: 'Точный ID из get_goal; не выдумывай и не подставляй нули' }),
   revision: Type.Integer({ minimum: 0, description: 'Точная ревизия из get_goal или последнего принятого update_goal' }),
   state: Type.Union([Type.Literal('continue'), Type.Literal('done'), Type.Literal('blocked')]),
+  wait: Type.Optional(Type.Object({ operation: Type.String({ minLength: 1, maxLength: 220, description: 'Точный прежний ID задания или путь частичной загрузки, без секретов' }), minutes: Type.Integer({ minimum: 1, maximum: 60 }) }, { additionalProperties: false })),
   blocker: Type.Optional(Type.String({ minLength: 1, maxLength: 220 })),
   steps: Type.Array(Type.Object({
     id: Type.Optional(Type.String({ pattern: '^G[1-8]$' })),
@@ -37,7 +38,7 @@ const UPDATE_PARAMS = Type.Object({
   }, { additionalProperties: false }), { maxItems: 8 }),
 }, { additionalProperties: false });
 type StructuredReport = Static<typeof UPDATE_PARAMS>;
-const STRUCTURED_INSTRUCTIONS = 'Для чтения вызови get_goal({}); это единственная операция чтения. После работы вызови update_goal с точными goalId и revision из результата, этапами и подтверждениями. Не вызывай update_goal для чтения. При устаревшей ревизии повтори только get_goal({}), не предыдущую запись. После принятого отчёта дай обычное резюме или задай конкретный вопрос.';
+const STRUCTURED_INSTRUCTIONS = 'Для чтения вызови get_goal({}); это единственная операция чтения. После работы вызови update_goal с точными goalId и revision из результата, этапами и подтверждениями. Не вызывай update_goal для чтения. При устаревшей ревизии повтори только get_goal({}), не предыдущую запись. Для долгой внешней работы НЕ жди в bash, sleep или цикле. Если остальные доступные этапы сделаны, передай state=continue и wait:{operation:точный прежний ID или путь,minutes:интервал}. Для скорой готовности 1–5 минут, генерации 5–10, многочасовой загрузки 15–30; учитывай скорость и ETA, увеличивай интервал без изменений. Это одно штатное пробуждение Enki, не создавай второй таймер. На пробуждении сначала проверь тот же ID, файл, прогресс и ошибку. Если операция действительно прервана, восстанавливай только безопасно (например, загрузка с проверкой источника, диапазона и контрольной суммы); не повторяй неопределённую отправку. При успехе проверь артефакт и переходи к следующему этапу. После принятого отчёта закончи ход кратко, не повторяй полный план при обычном ожидании.';
 export function readGoalReport(message: SdkAssistantMessage): GoalReport {
   const text = message.content.filter(block => block.type === 'text').map(block => block.text).join('\n').trim();
   const tail = text.split('\n').at(-1)?.trim()?.toLowerCase();
@@ -87,10 +88,19 @@ export class FinishGoal {
   hubCommands() { return [...this.hubOperations.values()].map(({ id, state }) => ({ id, state })); }
   private repeats = 0;
   error: string | null = null;
-  constructor(private readonly started = Date.now(), readonly objective = '') {}
+  wait?: { operation: string; minutes: number; nextStep?: true };
+  private wakes = 0;
+  private lastWait?: { operation: string; minutes: number };
+  private burstStart: number;
+  constructor(private readonly started = Date.now(), readonly objective = '') { this.burstStart = started; }
+  canWake(now = Date.now()) { return this.wakes < 96 && now - this.started < 24 * 60 * 60_000; }
+  resume(now = Date.now()) {
+    this.wakes++; this.lastWait = this.wait; this.wait = undefined; this.revision++; this.burstStart = now;
+    this.count = 0; this.repeats = 0; this.lastPlan = undefined;
+  }
   view() {
     return { goalId: this.id, revision: this.revision, objective: this.objective,
-      steps: this.snapshot(), hub: this.hubCommands(), state: this.reportState ?? 'continue', blocker: this.blocker };
+      steps: this.snapshot(), hub: this.hubCommands(), state: this.reportState ?? 'continue', blocker: this.blocker, wait: this.wait, lastWait: this.lastWait, wakes: this.wakes };
   }
   report(input: StructuredReport) {
     if (input.goalId !== this.id || input.revision !== this.revision) throw new Error('Цель или ревизия не совпадает. Для чтения вызови get_goal({}); не повторяй update_goal с этими значениями.');
@@ -112,6 +122,8 @@ export class FinishGoal {
     if (input.state === 'done' && (next.some(row => !row.complete) || this.hasPendingHub())) {
       throw new Error('Цель не закрыта: остались незавершённые этапы или неподтверждённые команды Hub.');
     }
+    if (input.wait && (input.state !== 'continue' || !input.wait.operation.trim() || next.every(s => s.complete) || !this.canWake(Date.now() + input.wait.minutes * 60_000))) throw new Error('Ожидание требует открытого этапа, прежнего ID и оставшегося бюджета (24 часа, 96 пробуждений).');
+    this.wait = input.wait ? { ...input.wait, operation: input.wait.operation.trim() } : undefined;
     if (next.length) this.steps = next.map((row, i) => ({ ...row, id: row.id ?? `G${i + 1}` }));
     this.reportState = input.state;
     this.blocker = input.state === 'blocked' ? blocker : undefined;
@@ -125,9 +137,16 @@ export class FinishGoal {
     const plan = JSON.stringify([this.steps.map(step => [step.id, step.complete, step.evidence.toLowerCase()]), commands]);
     this.repeats = this.lastPlan === plan ? this.repeats + 1 : 0;
     this.lastPlan = plan;
-    if (this.count >= GOAL_STEPS || now - this.started >= GOAL_BUDGET_MS || this.repeats >= 2) {
+    const burstEnded = this.count >= GOAL_STEPS || now - this.burstStart >= GOAL_BUDGET_MS;
+    const open = this.steps.find(s => !s.complete);
+    if (burstEnded && this.structured && this.repeats === 0 && open && this.canWake(now + 60_000)) {
+      this.wait = { operation: open.id, minutes: 1, nextStep: true };
+      this.revision++;
+      return null;
+    }
+    if (burstEnded || this.repeats >= 2) {
       const reason = this.repeats >= 2 ? 'план не продвинулся за две попытки'
-        : now - this.started >= GOAL_BUDGET_MS ? `достигнут лимит времени (${GOAL_BUDGET_MINUTES} мин.)`
+        : now - this.burstStart >= GOAL_BUDGET_MS ? `достигнут лимит времени (${GOAL_BUDGET_MINUTES} мин.)`
         : `достигнут лимит автопродолжений (${GOAL_STEPS})`;
       this.error = `Цель не закрыта: ${reason}.${this.hasPendingHub() ? ' Команды Hub ещё не подтверждены; проверьте исходные ID.' : ''} См. последний ответ.`;
       return null;
@@ -138,6 +157,7 @@ export class FinishGoal {
   next(message: SdkAssistantMessage, now = Date.now()): number | null {
     if (message.stopReason !== 'stop') return null;
     if (this.structured) {
+      if (this.wait) return null;
       if (this.reportState === 'blocked') { this.error = 'Цель не закрыта: агенту нужно решение пользователя. См. последний ответ.'; return null; }
       if (this.reportState === 'done' && !this.hasPendingHub()) return null;
       this.reportState = undefined;

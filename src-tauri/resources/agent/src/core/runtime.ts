@@ -40,6 +40,8 @@ import { resolveLocalPackage } from "../plugin-ui/local-packages.ts";
 import { shutdownPluginUi, type NativeUiScope } from "../plugin-ui/runtime.ts";
 import { isReadOnlyOrigin, SCHEMA_VERSION, SDK_VERSION, type MessageDTO, type ModelRef, type PromptPart, type ScheduleDTO, type SessionStatusDTO } from "../protocol.ts";
 import { PromptQueue } from "../queue/queue.ts";
+import { GoalWakes } from '../schedule/goal-wakes.ts';
+import type { PromptCommand } from '../protocol.ts';
 import { Scheduler } from "../schedule/scheduler.ts";
 import { assertPinnedSdk, createModelRuntime, findModel, isThinkingLevel, qualifiedResourceSpec, refreshCredentialSnapshot, trustStore, type ResourceSpec, type SdkExtension, type SdkModelRuntime, type SettingsSpec } from "../sdk/adapter.ts";
 import { SessionCatalog, type SessionRecord } from "../sessions/catalog.ts";
@@ -156,6 +158,7 @@ export class Runtime {
   readonly attachments: AttachmentStore;
   readonly queue: PromptQueue;
   readonly scheduler: Scheduler;
+  private readonly goalWakes: GoalWakes;
   readonly pool: McpPool;
   private readonly mcpReports = new Map<string, { epoch: object; servers: ServerStatus[]; error?: string }>();
   readonly pty: PtyService;
@@ -221,6 +224,7 @@ export class Runtime {
     this.interactions = new InteractionBroker(this.db, this.journal, undefined, this.attachments);
     this.queue = new PromptQueue(this.db, this.journal, this.attachments);
     this.scheduler = new Scheduler(this.db, this.journal);
+    this.goalWakes = new GoalWakes(this.scheduler);
     this.pool = new McpPool();
     this.git = new GitService(() => findGit(this.settings().gitProgram));
     this.importer = new OpenCodeImporter(this.db, this.catalog, this.paths.legacy, this.paths.staging);
@@ -699,7 +703,7 @@ export class Runtime {
       sessionDir: (d, sessionID) => { const record = sessionID ? this.catalog.get(sessionID) : null; return record ? this.sessionDirOf(record) : this.sessionDir(d); },
       resources: (record) => this.resources(record),
       promptProgress: model => this.hub.route(model.provider, model.id)?.promptProgress === 'prompt-progress-v1',
-      modelSlots: this.modelSlots,
+      modelSlots: this.modelSlots, goalWakes: this.goalWakes,
       // Only operator profiles that serve one request at a time (FIFO) may
       // claim "another chat holds the model"; other services stay silent.
       modelSlotKey: model => {
@@ -739,11 +743,15 @@ export class Runtime {
       legacyHistoryPage: (record, limit, before) => this.legacyHistoryPage(record, limit, before),
     });
     this.dispatcher = new Dispatcher(this.registry, this.catalog, this.ledger, this.hub, this.journal, () => !this.admission.open());
+    this.dispatcher.onAbort = id => this.goalWakes.cancel(id);
     this.dispatcher.onReleased = id => { this.queue.drain(id); this.publishActivity(); };
     this.dispatcher.onReceipt((receipt, request) => {
       if (request.kind === "prompt" || request.kind === "steer") {
         if (request.payload.source === "queue") this.queue.onReceipt(receipt);
-        if (request.payload.source === "schedule" && request.payload.sourceId) this.scheduler.onReceipt(request.payload.sourceId, receipt);
+        if (request.kind === 'prompt' && request.payload.source === 'schedule' && request.payload.sourceId) {
+          this.scheduler.onReceipt(request.payload.sourceId, receipt);
+          this.goalWakes.retire(request);
+        }
       }
       this.publishActivity();
     });
@@ -757,9 +765,13 @@ export class Runtime {
     this.scheduler.bind({
       blocker: (sessionID) => !this.admission.open() ? "Enki Runtime обновляется" : this.dispatcher.inFlight(sessionID) ? "Ожидает завершения текущей работы агента"
         : this.interactions.hasPending(sessionID) ? "Ожидает вашего ответа в чате" : this.queue.hasWork(sessionID) ? "Ожидает очереди запросов" : null,
-      invalid: (task) => this.scheduleProblem(task),
-      submit: (task, commandId, prompt) => this.dispatcher.submit({ id: commandId, kind: "prompt", sessionID: task.sessionID, directory: task.directory,
-        payload: { parts: [{ type: "text", text: prompt }], model: task.model, source: "schedule", sourceId: task.id, ...(hubRoute(task.model) ? { hubRoute: true } : {}) } }).receipt,
+      invalid: task => this.scheduleProblem(task) ?? this.goalWakes.problem(task),
+      submit: (task, commandId, prompt) => {
+        const command: PromptCommand = { id: commandId, kind: 'prompt', sessionID: task.sessionID, directory: task.directory,
+          payload: { parts: [{ type: 'text', text: prompt }], model: task.model, source: 'schedule', sourceId: task.id, ...(hubRoute(task.model) ? { hubRoute: true } : {}) } };
+        this.goalWakes.authorize(task, command);
+        return this.dispatcher.submit(command).receipt;
+      },
     });
   }
 

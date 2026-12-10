@@ -38,6 +38,7 @@ export class Dispatcher {
   private gates = new Map<string, Reservation>();
   private listeners = new Set<ReceiptListener>();
   private readonly executions = new Set<Promise<void>>();
+  onAbort?: (sessionID: string) => void;
   onReleased?: (sessionID: string) => void;
 
   constructor(
@@ -297,6 +298,7 @@ export class Dispatcher {
   /** Stop: withdraw gated commands that have not reached the SDK, then abort the
    * run (including a source summary or manual compaction in progress). */
   async abort(sessionID: string, reason?: string): Promise<void> {
+    this.onAbort?.(sessionID);
     const cause = reason ? new AbortReason(reason) : new Error("Подготовка операции отменена.");
     for (const gate of this.gates.values()) if (gate.sessionID === sessionID && gate.kind !== "abort") gate.abort.abort(cause);
     const worker = this.registry.live(sessionID);
