@@ -14,7 +14,7 @@ function rawError(error: unknown): string {
 function modelTransportDetail(error: unknown): 'timeout' | 'interrupted' | null {
   const message = rawError(error).trim();
   if (/^(?:request|model upstream) timed out\.?$/i.test(message) || /\bupstream_timeout\b/.test(message)) return 'timeout';
-  if (/^terminated\.?$/i.test(message) || /\bupstream_transport\b/.test(message)) return 'interrupted';
+  if (/^terminated\.?$/i.test(message) || /\b(?:upstream_transport|UND_ERR_SOCKET)\b|\bother side closed\b/i.test(message)) return 'interrupted';
   return null;
 }
 

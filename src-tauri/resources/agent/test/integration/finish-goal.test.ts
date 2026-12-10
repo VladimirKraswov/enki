@@ -33,33 +33,46 @@ it('continues using the tool report rather than the prose, on the same goal and 
     return JSON.parse(message!.content[0].text);
   };
   let goalId: string;
-  const call = (id: string, args: Parameters<typeof fauxToolCall>[1]) => fauxAssistantMessage([fauxToolCall('finish_goal', args, { id })], { stopReason: 'toolUse' });
+  const call = (id: string, tool: 'get_goal' | 'update_goal', args: Parameters<typeof fauxToolCall>[1]) => fauxAssistantMessage([fauxToolCall(tool, args, { id })], { stopReason: 'toolUse' });
+  const badReport = { goalId: '00000000-0000-0000-0000-000000000000', revision: 0, state: 'continue', steps: [] };
   owner.scripted.setResponses([
-    async ({ tools }) => { expect(tools.some(tool => tool.name === 'finish_goal')).toBe(true); return call('read-goal', {}); },
+    async ({ tools }) => {
+      expect(tools.filter(tool => ['get_goal', 'update_goal', 'finish_goal'].includes(tool.name)).map(tool => tool.name).sort()).toEqual(['get_goal', 'update_goal']);
+      return call('wrong-1', 'update_goal', { ...badReport, blocker: 'Чтение текущей цели' });
+    },
+    async ({ messages }) => {
+      expect(JSON.stringify(messages.find(m => 'toolCallId' in m && m.toolCallId === 'wrong-1'))).toContain('get_goal({})');
+      return call('wrong-2', 'update_goal', { ...badReport, blocker: 'Чтение' });
+    },
+    async ({ messages }) => {
+      expect(JSON.stringify(messages.find(m => 'toolCallId' in m && m.toolCallId === 'wrong-2'))).toContain('get_goal({})');
+      return call('read-goal', 'get_goal', {});
+    },
     async ({ messages }) => {
       const goal = read(messages, 'read-goal');
       expect(goal.objective).toBe('Сделай и проверь'); goalId = goal.goalId;
-      return call('save-goal', { report: { goalId, revision: goal.revision, state: 'continue', steps } });
+      expect(goal.revision).toBe(0); expect(goal.steps).toEqual([]);
+      return call('save-goal', 'update_goal', { goalId, revision: goal.revision, state: 'continue', steps });
     },
     async () => fauxAssistantMessage(done), // Markdown cannot close a structured goal.
     async ({ messages }) => {
       expect(JSON.stringify(messages)).toContain('Продолжение цели (1/6)');
-      return call('read-again', {});
+      return call('read-again', 'get_goal', {});
     },
     async ({ messages }) => {
       const goal = read(messages, 'read-again');
       expect(goal.goalId).toBe(goalId);
-      return call('complete-goal', {
-        report: { goalId, revision: goal.revision, state: 'done', steps: goal.steps.map((s: typeof steps[number]) => ({ ...s, complete: true, evidence: 'Тест прошёл' })) },
+      return call('complete-goal', 'update_goal', {
+        goalId, revision: goal.revision, state: 'done', steps: goal.steps.map((s: typeof steps[number]) => ({ ...s, complete: true, evidence: 'Тест прошёл' })),
       });
     },
     async () => fauxAssistantMessage('Проверка прошла.'),
-    async ({ tools }) => { expect(tools.some(tool => tool.name === 'finish_goal')).toBe(false); return fauxAssistantMessage('Обычный ход.'); },
+    async ({ tools }) => { expect(tools.some(tool => tool.name === 'get_goal' || tool.name === 'update_goal')).toBe(false); return fauxAssistantMessage('Обычный ход.'); },
   ]);
   await owner.command(promptCommand(owner, 'structured-goal', id, dir, '/finish Сделай и проверь'));
   const receipt = await owner.waitReceipt('structured-goal', ['completed', 'failed']);
   expect(receipt.state, receipt.error ?? undefined).toBe('completed');
-  expect(owner.scripted.calls()).toBe(6);
+  expect(owner.scripted.calls()).toBe(8);
   await owner.command(promptCommand(owner, 'after-goal', id, dir, 'Что теперь?'));
   expect((await owner.waitReceipt('after-goal', ['completed', 'failed'])).state).toBe('completed');
 });
@@ -76,6 +89,18 @@ it('rejects stale or substituted plans and cannot close with pending Hub work', 
   expect(() => goal.report({ ...current, state: 'done', steps: first.steps })).toThrow('Hub');
   goal.observeHubOperation('hub-a', 'command-1', { id: 'command-1', state: 'done' });
   expect(goal.report({ ...current, state: 'done', steps: first.steps }).state).toBe('done');
+});
+
+it('settles the original command as failed after a provider socket error instead of starting a goal round', async () => {
+  const owner = h = await harness(), dir = owner.project('goal-socket-error'), id = await newSession(owner, dir);
+  owner.runtime.saveSettings({ ...owner.runtime.settings(), retry: { enabled: false } });
+  const error = 'Connection error.: other side closed (UND_ERR_SOCKET)';
+  owner.scripted.setResponses([fauxAssistantMessage(partial), fauxAssistantMessage('', { stopReason: 'error', errorMessage: error })]);
+  await owner.command(promptCommand(owner, 'goal-socket', id, dir, '/finish Проверь результат'));
+  const receipt = await owner.waitReceipt('goal-socket', ['completed', 'failed', 'cancelled']);
+  expect(receipt.state).toBe('failed');
+  expect(receipt.error).toContain('UND_ERR_SOCKET');
+  expect(owner.scripted.calls()).toBe(2);
 });
 
 it('waits for the owner instead of retrying a blocked goal', async () => {

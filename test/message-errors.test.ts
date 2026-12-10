@@ -38,6 +38,10 @@ it('distinguishes a model timeout, interrupted stream and unrelated HTTP error',
  const provider=(message:string,statusCode?:number)=>({name:'ProviderError',data:{message,statusCode}});
  expect(describeMessageError(provider('Request timed out.'))).toBe('API модели не ответило вовремя.');
  expect(describeMessageError(provider('terminated'))).toBe('Поток ответа модели оборвался.');
+ const socket = 'Connection error.: other side closed (UND_ERR_SOCKET)';
+ expect(describeMessageError(provider(socket))).toBe('Поток ответа модели оборвался.');
+ expect(isModelConnectionError(provider(socket,403))).toBe(false);
+ expect(isModelConnectionError({name:'ToolError',data:{message:socket}})).toBe(false);
  expect(describeMessageError(provider('504 {"error":{"code":"upstream_timeout"}}',504))).toBe('API модели не ответило вовремя.');
  expect(isModelConnectionError(provider('Request timed out.',403))).toBe(false);
  expect(isModelConnectionError(provider('504 Gateway Timeout',504))).toBe(false);

@@ -2,8 +2,8 @@
 // disappear for seconds while the service or tunnel restarts. The SDK retries
 // four times in ~14 s and then reports "no connection", even though the model
 // was healthy all along. Waiting for the same loopback endpoint is bounded,
-// abort-aware and happens BEFORE any response byte arrives, so no generated
-// text is duplicated and no tool call is repeated.
+// abort-aware. Only errors that establish that no connection was made
+// qualify; failing before response headers alone cannot establish that.
 import net from "node:net";
 
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
@@ -54,20 +54,27 @@ export function probePort(host: string, port: number, timeoutMs: number): Promis
 
 const defaultSleep = (ms: number) => new Promise<void>(resolve => { const timer = setTimeout(resolve, ms); timer.unref?.(); });
 
-/** Wraps a provider's fetch: a loopback endpoint that is restarting is waited
- * for once and the request is repeated. Only connection-level failures before
- * any response byte qualify, so no generated text is duplicated and no tool is
- * repeated. Applied to every API shape (Responses, Completions, Messages). */
+function failedToConnect(error: unknown): boolean {
+  if (!isTransportFailure(error)) return false;
+  const { code, cause } = error as { code?: string; cause?: { code?: string } };
+  return ['ECONNREFUSED', 'UND_ERR_CONNECT_TIMEOUT', 'ENETUNREACH', 'EHOSTUNREACH', 'ENOTFOUND', 'EAI_AGAIN'].includes(cause?.code ?? code ?? '');
+}
+
+/** Wait and retry once for a loopback connection that could not be opened.
+ * A reset or UND_ERR_SOCKET can occur after the proxy received the request,
+ * even if fetch has not returned headers. Do not replay it here. */
 export function localRetryFetch(perform: typeof fetch, baseUrl: unknown, options: { signal?: AbortSignal; deadlineMs?: number } = {}): typeof fetch {
   const endpoint = loopbackEndpoint(baseUrl);
   return async (input, init) => {
     try { return await perform(input, init); }
     catch (error) {
-      const stop = options.signal?.aborted || init?.signal?.aborted;
-      if (!endpoint || stop || !isTransportFailure(error)) throw error;
-      if (!(await waitForEndpoint(endpoint, { signal: options.signal ?? init?.signal ?? undefined, deadlineMs: options.deadlineMs }))) {
-        const port = endpoint.port || (endpoint.protocol === "https:" ? 443 : 80);
-        throw new Error(`${error instanceof Error ? error.message : String(error)} Локальный сервис модели (${endpoint.host}:${port}) не ответил за время ожидания. Проверьте службу и туннель; действие модели не выполнялось.`);
+      const requestSignal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+      const signal = options.signal && requestSignal ? AbortSignal.any([options.signal, requestSignal]) : options.signal ?? requestSignal;
+      if (!endpoint || signal?.aborted || !failedToConnect(error)) throw error;
+      const ready = await waitForEndpoint(endpoint, { signal, deadlineMs: options.deadlineMs });
+      if (signal?.aborted) throw signal.reason;
+      if (!ready) {
+        throw new Error('Локальный API модели не принял соединение за время ожидания. Проверьте сервис модели и туннель.', { cause: error });
       }
       return await perform(input, init);
     }
@@ -88,8 +95,9 @@ export async function waitForEndpoint(url: URL, options: WaitOptions = {}): Prom
   if (!Number.isSafeInteger(port) || port <= 0) return false;
   for (;;) {
     if (options.signal?.aborted) return false;
-    if (await probe(url.hostname, port, timeout)) return true;
+    const connected = await probe(url.hostname, port, timeout);
     if (options.signal?.aborted) return false;
+    if (connected) return now() <= limit;
     if (now() + interval > limit) return false;
     await sleep(interval);
   }

@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import net from "node:net";
+import http from "node:http";
 import { isTransportFailure, loopbackEndpoint, waitForEndpoint } from "../src/sdk/local-transport.ts";
 
 const freePort = () => new Promise<number>((resolve, reject) => {
@@ -58,11 +59,11 @@ it("really waits for a listening socket that starts later", async () => {
 
 it("repeats the request once when a loopback endpoint was restarting, and never for a remote provider", async () => {
   const { localRetryFetch } = await import("../src/sdk/local-transport.ts");
-  const reset = () => Object.assign(new Error("Connection error."), { code: "ECONNRESET" });
+  const refused = () => Object.assign(new Error("Connection error."), { code: "ECONNREFUSED" });
   const port = await freePort();
   const url = `http://127.0.0.1:${port}/v1`;
   let calls = 0, healthy = false;
-  const perform = (async () => { calls++; if (!healthy) throw reset(); return new Response("ok"); }) as unknown as typeof fetch;
+  const perform = (async () => { calls++; if (!healthy) throw refused(); return new Response("ok"); }) as unknown as typeof fetch;
   // The port is closed now; the "service" starts listening and answering later.
   const timer = setTimeout(() => {
     healthy = true;
@@ -78,7 +79,7 @@ it("repeats the request once when a loopback endpoint was restarting, and never 
   } finally { clearTimeout(timer); }
 
   calls = 0;
-  const remote = (async () => { calls++; throw reset(); }) as unknown as typeof fetch;
+  const remote = (async () => { calls++; throw refused(); }) as unknown as typeof fetch;
   await expect(localRetryFetch(remote, "https://api.example.com/v1", {})("https://api.example.com/v1/responses", {})).rejects.toThrow(/Connection error/);
   expect(calls).toBe(1);
 
@@ -88,12 +89,28 @@ it("repeats the request once when a loopback endpoint was restarting, and never 
   expect(calls).toBe(1);
 });
 
+it('does not repeat a POST already accepted by loopback when the socket closes before headers', async () => {
+  let posts = 0;
+  const server = http.createServer((request) => {
+    request.resume();
+    request.on('end', () => { posts++; request.socket.destroy(); });
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const url = `http://127.0.0.1:${(server.address() as net.AddressInfo).port}/v1`;
+    const { localRetryFetch } = await import('../src/sdk/local-transport.ts');
+    await expect(localRetryFetch(fetch, url)(`${url}/responses`, { method: 'POST', body: 'already received' }))
+      .rejects.toMatchObject({ cause: { code: 'UND_ERR_SOCKET' } });
+    expect(posts).toBe(1);
+  } finally { await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())); }
+});
+
 it("keeps the local wait for a Responses-shaped provider while the observer stays optional", async () => {
   const { providerFetch } = await import("../src/sdk/local-transport.ts");
   const port = await freePort();
   const url = `http://127.0.0.1:${port}/v1`;
   let calls = 0, healthy = false, wrapped = 0;
-  const perform = (async () => { calls++; if (!healthy) throw Object.assign(new Error("Connection error."), { code: "ECONNRESET" }); return new Response("ok"); }) as unknown as typeof fetch;
+  const perform = (async () => { calls++; if (!healthy) throw Object.assign(new Error("Connection error."), { code: "ECONNREFUSED" }); return new Response("ok"); }) as unknown as typeof fetch;
   const timer = setTimeout(() => { healthy = true; const server = net.createServer(socket => socket.end()); server.listen(port, "127.0.0.1"); }, 300);
   try {
     // The observer is not available for Responses traffic: pass no wrap.

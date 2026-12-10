@@ -694,9 +694,9 @@ export class SessionWorker {
             });
           }
 
-          // A reasoning-only (or empty) stop would end the turn with no answer.
-          // Ask once more in the same run.
-          if (!run.failure && !this.stopRequested && !this.closed && this.runFacts && needsContinuation(this.runFacts, false)) {
+          // A goal owns its continuation budget at the SDK settle boundary.
+          // Only ordinary turns may use the separate empty-answer recovery.
+          if (!this.finishGoal && !run.failure && !this.stopRequested && !this.closed && this.runFacts && needsContinuation(this.runFacts, false)) {
             this.status = { type: "waiting", message: "Модель ответила без текста — прошу продолжить" };
             this.deps.journal.append(this.directory, this.id, { type: "session.status", properties: { sessionID: this.id, status: this.status } }, true);
             const facts = this.runFacts;

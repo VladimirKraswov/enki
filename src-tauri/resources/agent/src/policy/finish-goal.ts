@@ -14,28 +14,30 @@ export const GOAL_INSTRUCTIONS = `Режим «До конца» включён 
 interface GoalRow { key: string; id?: string; title: string; complete: boolean; evidence: string; }
 interface GoalStep { id: string; key: string; title: string; complete: boolean; evidence: string; }
 interface GoalReport { state: 'continue' | 'done' | 'blocked'; tasks: GoalRow[]; }
-export const REPORT_TOOL = 'finish_goal';
+const GET_GOAL = 'get_goal';
+const UPDATE_GOAL = 'update_goal';
+const GOAL_TOOLS = [GET_GOAL, UPDATE_GOAL];
 const OWNER = 'enki-finish-goal';
 export function isGoalReportTool(pi: Pick<SdkExtensionApi, 'getAllTools'>, name: string) {
-  if (name !== REPORT_TOOL) return false;
+  if (!GOAL_TOOLS.includes(name)) return false;
   const owners = pi.getAllTools().filter(tool => tool.name === name);
   return owners.length === 1 && [OWNER, `<inline:${OWNER}>`].includes(owners[0].sourceInfo?.path);
 }
-const REPORT_PARAMS = Type.Object({
-  report: Type.Optional(Type.Object({
-    goalId: Type.String({ minLength: 36, maxLength: 36 }),
-    revision: Type.Integer({ minimum: 0 }),
-    state: Type.Union([Type.Literal('continue'), Type.Literal('done'), Type.Literal('blocked')]),
-    blocker: Type.Optional(Type.String({ minLength: 1, maxLength: 220 })),
-    steps: Type.Array(Type.Object({
-      id: Type.Optional(Type.String({ pattern: '^G[1-8]$' })),
-      title: Type.String({ minLength: 1, maxLength: 200 }),
-      complete: Type.Boolean(),
-      evidence: Type.String({ maxLength: 220 }),
-    }), { minItems: 0, maxItems: 8 }),
-  })),
-});
-type StructuredReport = NonNullable<Static<typeof REPORT_PARAMS>['report']>;
+const READ_PARAMS = Type.Object({}, { additionalProperties: false });
+const UPDATE_PARAMS = Type.Object({
+  goalId: Type.String({ minLength: 36, maxLength: 36, description: 'Точный ID из get_goal; не выдумывай и не подставляй нули' }),
+  revision: Type.Integer({ minimum: 0, description: 'Точная ревизия из get_goal или последнего принятого update_goal' }),
+  state: Type.Union([Type.Literal('continue'), Type.Literal('done'), Type.Literal('blocked')]),
+  blocker: Type.Optional(Type.String({ minLength: 1, maxLength: 220 })),
+  steps: Type.Array(Type.Object({
+    id: Type.Optional(Type.String({ pattern: '^G[1-8]$' })),
+    title: Type.String({ minLength: 1, maxLength: 200 }),
+    complete: Type.Boolean(),
+    evidence: Type.String({ maxLength: 220 }),
+  }, { additionalProperties: false }), { maxItems: 8 }),
+}, { additionalProperties: false });
+type StructuredReport = Static<typeof UPDATE_PARAMS>;
+const STRUCTURED_INSTRUCTIONS = 'Для чтения вызови get_goal({}); это единственная операция чтения. После работы вызови update_goal с точными goalId и revision из результата, этапами и подтверждениями. Не вызывай update_goal для чтения. При устаревшей ревизии повтори только get_goal({}), не предыдущую запись. После принятого отчёта дай обычное резюме или задай конкретный вопрос.';
 export function readGoalReport(message: SdkAssistantMessage): GoalReport {
   const text = message.content.filter(block => block.type === 'text').map(block => block.text).join('\n').trim();
   const tail = text.split('\n').at(-1)?.trim()?.toLowerCase();
@@ -91,7 +93,7 @@ export class FinishGoal {
       steps: this.snapshot(), hub: this.hubCommands(), state: this.reportState ?? 'continue', blocker: this.blocker };
   }
   report(input: StructuredReport) {
-    if (input.goalId !== this.id || input.revision !== this.revision) throw new Error('Цель или ревизия изменилась. Вызовите finish_goal без отчёта.');
+    if (input.goalId !== this.id || input.revision !== this.revision) throw new Error('Цель или ревизия не совпадает. Для чтения вызови get_goal({}); не повторяй update_goal с этими значениями.');
     const next = input.steps.map(row => {
       const title = row.title.trim();
       const evidence = row.evidence.trim().replace(/\s+/g, ' ');
@@ -166,33 +168,50 @@ export class FinishGoal {
 
 export function finishGoalExtension(current: () => { goal: FinishGoal; last?: SdkAssistantMessage } | undefined, progress: (step: number) => void): SdkExtension {
   return { name: OWNER, factory: pi => {
-    pi.registerTool({
-      name: REPORT_TOOL, label: 'Состояние цели', defaultActive: false,
-      description: 'В режиме «До конца»: без отчёта прочитать цель и ревизию; с отчётом записать подтверждённые этапы или решение, требуемое от пользователя.',
-      parameters: REPORT_PARAMS,
-      async execute(_id, { report }: Static<typeof REPORT_PARAMS>) {
-        const active = current();
-        if (!active) throw new Error('Нет активной цели. Инструмент не запускает и не возобновляет задачи.');
-        const view = report ? active.goal.report(report) : active.goal.view();
-        return { content: [{ type: 'text' as const, text: JSON.stringify(view) }], details: view };
-      },
+    const requireGoal = () => {
+      const active = current();
+      if (!active) throw new Error('Нет активной цели. Инструмент не запускает и не возобновляет задачи.');
+      return active.goal;
+    };
+    const result = (view: ReturnType<FinishGoal['view']>) => ({
+      content: [{ type: 'text' as const, text: JSON.stringify(view) }], details: view,
     });
+    pi.registerTool({
+      name: GET_GOAL, label: 'Прочитать цель', defaultActive: false,
+      description: 'Прочитать текущую цель, этапы, ID и ревизию. Вызови get_goal({}) без параметров.',
+      parameters: READ_PARAMS,
+      async execute() { return result(requireGoal().view()); },
+    });
+    pi.registerTool({
+      name: UPDATE_GOAL, label: 'Обновить цель', defaultActive: false,
+      description: 'Записать подтверждённый прогресс текущей цели. Не для чтения: сначала вызови get_goal({}), затем передай точные ID и ревизию.',
+      parameters: UPDATE_PARAMS,
+      async execute(_id, report: StructuredReport) { return result(requireGoal().report(report)); },
+    });
+    const selectTools = (enabled: boolean) => {
+      const owned = GOAL_TOOLS.filter(name => isGoalReportTool(pi, name));
+      const active = pi.getActiveTools();
+      const useTools = enabled && owned.length === GOAL_TOOLS.length;
+      const next = [...new Set([...active.filter(name => !owned.includes(name)), ...(useTools ? owned : [])])];
+      if (next.length !== active.length || next.some((name, i) => name !== active[i])) pi.setActiveTools(next);
+      return useTools;
+    };
     pi.on('before_agent_start', event => {
       const goal = current()?.goal;
-      pi.setActiveTools([...pi.getActiveTools().filter(name => name !== REPORT_TOOL), ...(goal ? [REPORT_TOOL] : [])]);
-      if (goal) return { systemPrompt: `${event.systemPrompt}\n\n${GOAL_INSTRUCTIONS}\nВместо служебных строк в ответе используй finish_goal: прочитай цель и ревизию, затем запиши этапы с подтверждениями. В каждом новом раунде сначала уточни ревизию. Если отчёт принят, дай обычное краткое резюме или задай конкретный вопрос; текст ответа больше не управляет продолжением. Если инструмента нет, используй описанный выше формат.` };
+      const useTools = selectTools(!!goal);
+      if (goal) return { systemPrompt: `${event.systemPrompt}\n\n${GOAL_INSTRUCTIONS}${useTools ? `\n${STRUCTURED_INSTRUCTIONS} Если инструменты недоступны и ни один отчёт ещё не принят, используй описанный выше чек-лист.` : ''}` };
     });
-    pi.on('agent_settled', () => pi.setActiveTools(pi.getActiveTools().filter(name => name !== REPORT_TOOL)));
+    pi.on('agent_settled', () => { selectTools(false); });
     pi.on('agent_before_settle', event => {
       const active = current();
-      if (!active?.last || event.outcome !== 'completed' || event.continue) return;
-      const step = active.goal.next(active.last);
+      if (!active || event.continue) return;
+      const step = active.last && event.outcome === 'completed' ? active.goal.next(active.last) : null;
       const entries = [...event.entries, { type: 'custom' as const, customType: 'enki.finish-goal.state',
-        data: { schema: 2, ...active.goal.view(), continuation: step, error: active.goal.error } }];
+        data: { schema: 2, ...active.goal.view(), outcome: event.outcome, continuation: step, error: active.goal.error } }];
       if (step === null) return { entries };
       progress(step);
       return { continue: true, entries: [...entries, { type: 'custom_message', customType: 'enki.finish-goal', display: false,
-        content: `Продолжение цели (${step}/${GOAL_STEPS}): выполни следующий незакрытый этап, не повторяя завершённые действия. Если внешняя работа запущена, используй её прежний ID и только проверку/ожидание. Проверь результат и запиши обновление через finish_goal (если инструмент недоступен, используй чек-лист с итогом). Исходная цель: ${JSON.stringify(active.goal.objective)}. Если без пользователя продолжить нельзя, назови причину и остановись. Зафиксированные этапы Runtime (заголовок неизменен, ID можно указать перед ним): ${JSON.stringify(active.goal.snapshot())}. Квитанции Hub (done — завершение команды на устройстве, не проверка конечного результата): ${JSON.stringify(active.goal.hubCommands())}` }] };
+        content: `Продолжение цели (${step}/${GOAL_STEPS}): выполни следующий незакрытый этап, не повторяя завершённые действия. Если внешняя работа запущена, используй её прежний ID и только проверку/ожидание. Проверь результат. Если доступны инструменты цели, сначала вызови get_goal({}), затем запиши обновление через update_goal; иначе используй чек-лист с итогом. Исходная цель: ${JSON.stringify(active.goal.objective)}. Если без пользователя продолжить нельзя, назови причину и остановись. Зафиксированные этапы Runtime (заголовок неизменен, ID можно указать перед ним): ${JSON.stringify(active.goal.snapshot())}. Квитанции Hub (done — завершение команды на устройстве, не проверка конечного результата): ${JSON.stringify(active.goal.hubCommands())}` }] };
     });
   } };
 }
