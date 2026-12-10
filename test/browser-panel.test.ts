@@ -202,18 +202,34 @@ it("opens a private Basic Auth form and submits through the native browser gatew
   fake.invoke.mockImplementation(async (name, payload) => {
     if (name === 'browser_view') return frame;
     if (payload.action === 'navigate') return {navigationFailure:'http-auth-required',challengeId:'fixture-id'};
-    if (payload.action === 'http-auth') return {authenticated:true};
+    if (payload.action === 'http-auth') return payload.args.password === 'wrong' ? {navigationFailure:'http-auth-rejected'} : {authenticated:true};
   });
   await mount();
   const address = document.querySelector<HTMLInputElement>('[aria-label="Адрес браузера"]')!;
   await act(async () => address.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true})));
   const form = document.querySelector<HTMLFormElement>('form[aria-label="Вход на сайт"]')!;
-  expect(form.textContent).toContain('https://example.com');
-  form.querySelector<HTMLInputElement>('[name="username"]')!.value = 'fixture';
+  expect(form.closest('dialog')?.textContent).toContain('https://example.com');
+  expect(form.closest('dialog')?.getAttribute('aria-labelledby')).toBeTruthy();
+  const username = form.querySelector<HTMLInputElement>('[name="username"]')!;
+  username.value = 'admin';
   const password = form.querySelector<HTMLInputElement>('[name="password"]')!;
-  expect(password.type).toBe('password'); password.value = 'test-only';
+  for (const field of [address, username, password]) {
+    expect(field.getAttribute('autocapitalize')).toBe('none');
+    expect(field.getAttribute('autocorrect')).toBe('off');
+    expect(field.getAttribute('spellcheck')).toBe('false');
+  }
+  expect(password.type).toBe('password');
+  await act(async () => [...form.querySelectorAll('button')].find(button => button.textContent === 'Показать')!.click());
+  expect(password.type).toBe('text');
+  password.value = 'wrong';
   await act(async () => form.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})));
-  expect(fake.invoke).toHaveBeenCalledWith('browser_input',{action:'http-auth',args:{scopeKey:'fixture-key',id:'fixture-id',username:'fixture',password:'test-only'}});
+  expect(password.type).toBe('password');
+  expect(password.value).toBe('');
+  expect(username.value).toBe('admin');
+  expect(form.querySelector('[role="alert"]')?.textContent).toContain('не принят');
+  password.value = 'test-only';
+  await act(async () => form.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})));
+  expect(fake.invoke).toHaveBeenCalledWith('browser_input',{action:'http-auth',args:{scopeKey:'fixture-key',id:'fixture-id',username:'admin',password:'test-only'}});
   expect(password.value).toBe('');
   expect(document.querySelector('form[aria-label="Вход на сайт"]')).toBeNull();
 });
