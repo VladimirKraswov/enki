@@ -313,7 +313,11 @@ const server = http.createServer(async (req, res) => {
       if (request.expected) {
         if (request.expected.instanceId !== undefined && request.expected.instanceId !== instanceId)
           throw new Error('Browser restarted; inspect a fresh frame before manual input');
-        currentSession().view.assertCurrent(request.expected, request.method);
+        const standard = request.params?.name;
+        const chromeAction = request.method === 'desktop/reload' || request.method === 'desktop/forward'
+          || (request.owner === 'user' && ['browser_navigate', 'browser_navigate_back', 'browser_tabs'].includes(standard));
+        if (chromeAction) currentSession().view.assertChrome(request.expected, standard === 'browser_tabs' ? request.params.arguments : undefined);
+        else currentSession().view.assertCurrent(request.expected, request.method);
       }
       if (request.method === 'desktop/mode') {
         currentSession().view.setMode(request.mode);

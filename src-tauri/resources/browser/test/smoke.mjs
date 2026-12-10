@@ -155,8 +155,24 @@ try {
   await call('browser_navigate', { url: fixtureUrl + '/history' });
   await call('browser_navigate_back');
   await panel('desktop/forward'); assert.equal((await frame()).url, fixtureUrl + '/history');
-  await panel('tools/call', { params: { name: 'browser_tabs', arguments: { action: 'close', index: 1 } } });
+  // The panel can have old pixels after resize, but these actions depend on
+  // the selected page and the actual tab identity, not the painted geometry.
+  const oldChrome = await frame();
+  await panel('desktop/resize', { width: 700, height: 500 });
+  const tab = action => ({ name: 'browser_tabs', arguments: { action, index: 1 } });
+  const reject = await fetch(`${endpoint}/rpc`, { method:'POST', headers:{...headers,'Content-Type':'application/json'}, body: JSON.stringify({ method:'tools/call', workspace, owner:'user', params:tab('close'), expected:{...oldChrome, image:undefined, tabId:oldChrome.tabs[0].id} }) });
+  assert.equal(reject.status,400,'a stale tab index cannot close a different tab');
+  const {image: _image, ...oldTarget} = oldChrome;
+  await panel('tools/call', { params:tab('close'), expected:{...oldTarget, tabId:oldChrome.tabs[1].id} });
   assert.equal((await frame()).tabs.length, 1);
+  await panel('tools/call', { params:{name:'browser_navigate', arguments:{url:fixtureUrl+'/address-enter'}}, expected:oldTarget });
+  const entered = await frame();
+  assert.equal(entered.url,fixtureUrl+'/address-enter');
+  await panel('tools/call', { params:{name:'browser_tabs', arguments:{action:'new'}}, expected:{...entered,image:undefined} });
+  const withNewTab = await frame();
+  assert.equal(withNewTab.tabs.length,2);
+  await panel('tools/call', { params:tab('close'), expected:{...withNewTab,image:undefined,tabId:withNewTab.tabs[1].id} });
+  assert.equal((await frame()).url,fixtureUrl+'/address-enter');
   // Real responsive fixture: stale agent coordinates must never click; bridge
   // returns the resized screenshot, and the next explicit click can use it.
   await panel('desktop/mode', { mode: 'human' });

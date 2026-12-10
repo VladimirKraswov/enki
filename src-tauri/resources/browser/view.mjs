@@ -409,6 +409,17 @@ const castEpochs = new WeakMap();
     if (framePaints.has(seen) && image === latest?.image && casts.get(current)?.paint?.image !== image) throw changed();
     assertCurrent(expected, method);
   }
+  function assertChrome(expected, tabs) {
+    if (busy) throw new Error('Browser is busy; no input sent');
+    if (tabs?.action === 'new') return;
+    if (tabs?.action === 'select' || tabs?.action === 'close') {
+      const target = active?.context().pages()[tabs.index];
+      if (!target || expected?.tabId !== pageId(target)) throw new Error('Tab changed; no input sent');
+      return;
+    }
+    if (!active || active.isClosed() || expected?.pageId !== pageId(active) || expected.url !== active.url())
+      throw new Error('Page changed; inspect a fresh frame before manual input');
+  }
   function assertCurrent(expected, method) {
     const current = expected?.geometryRevision === undefined ? expected?.revision === revision
       : expected.geometryRevision === geometryRevision && (['desktop/wheel', 'desktop/type', 'desktop/key', 'desktop/copy'].includes(method) || expected.scrollRevision === scrollRevision);
@@ -474,5 +485,5 @@ const castEpochs = new WeakMap();
     return { applied: true };
   }
   async function identity() { const current = await page(); return JSON.stringify([pageId(current), current.url(), current.viewportSize(), mode, interruptionEpoch, observationEpoch, navigationEpoch]); }
-  return { manual, identity, interrupt: (invalidate = true) => { interruptionEpoch++; if (invalidate) observationEpoch++; }, page, before, after, frame, assertCurrent, resize, setMode, state, policy, changed: () => { observationEpoch++; }, failed: () => { busy = false; } };
+  return { manual, identity, interrupt: (invalidate = true) => { interruptionEpoch++; if (invalidate) observationEpoch++; }, page, before, after, frame, assertCurrent, assertChrome, resize, setMode, state, policy, changed: () => { observationEpoch++; }, failed: () => { busy = false; } };
 }

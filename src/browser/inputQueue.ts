@@ -59,6 +59,8 @@ export class InputQueue {
   /** Drop everything not yet started (connection or page context changed). */
   clear() { this.waiting = []; }
 
+  clearWhere(predicate: (input: BrowserInput) => boolean) { this.waiting = this.waiting.filter(input => !predicate(input)); }
+
   hasWaiting(action: string) { return this.waiting.some(input => input.action === action); }
 
   private async drain() {

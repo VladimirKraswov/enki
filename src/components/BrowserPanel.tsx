@@ -204,8 +204,12 @@ export function BrowserPanel() {
   useEffect(() => { if (!editingAddress.current) setAddress(frame?.url || ""); }, [frame?.url]);
   function input(action: string, args: Record<string, unknown> = {}, seen = POINTER_ACTIONS.has(action)
     ? pixels.current?.frame : latestFrame.current) {
-    if (!local || !seen?.scopeKey || frame?.busy || widthDrag.current || resizing || changingMode || detachPending.current
-        || (scrollPending.current && !DURING_SCROLL.has(action))) return;
+    const pageInput = PIXEL_ACTIONS.has(action);
+    if (!local || !seen?.scopeKey || frame?.busy || changingMode || detachPending.current) {
+      if (action === "navigate") setError(frame?.busy ? "Браузер выполняет действие агента. Повторите переход после завершения." : "Браузер ещё не готов к переходу. Проверьте состояние панели.");
+      return;
+    }
+    if (pageInput && (widthDrag.current || resizing || (scrollPending.current && !DURING_SCROLL.has(action)))) return;
     const pointer = action === "click" || action === "drag";
     if (pointer && !compatiblePointerFrame(seen, latestFrame.current)) {
       refreshFrame.current?.();
@@ -216,11 +220,14 @@ export function BrowserPanel() {
       setError("Текст больше 16 КБ панель не вставляет. Поручите ввод агенту через инструменты браузера.");
       return;
     }
-    const expected = browserInputTarget(seen, pointer);
+    const target = browserInputTarget(seen, pointer);
+    const tabId = action === "select" || action === "close" ? seen.tabs.find(tab => tab.index === args.index)?.id : undefined;
+    const expected = target && tabId ? { ...target, tabId } : target;
     if (!queue.current?.push({ action, args: { ...args, scopeKey: seen.scopeKey, ...(expected ? { expected } : {}) } })) {
       setError("Слишком много действий ждут выполнения. Дождитесь обновления страницы.");
       return;
     }
+    if (action === "navigate") editingAddress.current = false;
     if (action === "wheel" && !scrollPending.current) {
       scrollPending.current = { pageId: seen.pageId, revision: seen.revision,
         scrollRevision: seen.scrollRevision === undefined ? undefined : seen.scrollRevision + 1 };
@@ -265,7 +272,7 @@ export function BrowserPanel() {
       if (cancelled || detachPending.current || !entry || entry.contentRect.width < 1 || entry.contentRect.height < 1) return;
       const next = { width: Math.max(320, Math.min(1920, Math.round(entry.contentRect.width))), height: Math.max(240, Math.min(1200, Math.round(entry.contentRect.height))) };
       if (viewport.current?.width === next.width && viewport.current?.height === next.height) return;
-      viewport.current = next; queue.current?.clear(); gesture.current = undefined;
+      viewport.current = next; queue.current?.clearWhere(item => PIXEL_ACTIONS.has(item.action)); gesture.current = undefined;
       if (screen.current) delete screen.current.dataset.pressed;
       setResizing(true);
       clearTimeout(timer);
@@ -310,7 +317,7 @@ export function BrowserPanel() {
       if (alive.current && epoch === generation.current) setDetaching(false);
     }
   }
-  const locked = !frame?.scopeKey || !!frame?.busy || dragWidth !== undefined || resizing || changingMode || detaching || scrolling;
+  const locked = !frame?.scopeKey || !!frame?.busy || changingMode || detaching;
   const mode = frame?.mode ?? app.browser?.mode ?? "fast";
   const cursor = frame?.cursor;
   return <section ref={panel} className={`browser-panel${expanded ? " expanded" : ""}${dragWidth !== undefined ? " resizing-width" : ""}`} style={{ "--browser-panel-width": `${dragWidth ?? preferredWidth}px` } as CSSProperties} aria-label="Встроенный браузер">
@@ -323,7 +330,6 @@ export function BrowserPanel() {
         const initial = panel.current?.getBoundingClientRect().width || preferredWidth;
         widthDrag.current = { x: e.clientX, initial, max: widthLimit(), width: initial };
         queue.current?.clear();
-        if (local && frame?.scopeKey) setResizing(true);
         setDragWidth(initial);
       }}
       onPointerMove={e => {
@@ -356,14 +362,18 @@ export function BrowserPanel() {
       <div className="browser-window-actions"><button className="icon-btn" aria-label="Вынести браузер в окно наблюдения" title="Отдельное окно только для наблюдения" disabled={!local || detaching || resizing || changingMode || working || scrolling} onClick={() => void detach()}><Icon name="popout" size={16}/></button><button className="icon-btn" aria-label={expanded ? "Свернуть браузер" : "Развернуть браузер"} aria-pressed={expanded} onClick={() => setExpanded(!expanded)}><Icon name="expand" size={15}/></button><button className="icon-btn" aria-label="Закрыть панель браузера" onClick={() => { presentations.set(presentationKey(), "hidden"); store.setUi({ browserOpen: false }); }}><Icon name="panel" size={16}/></button></div>
     </header>
     {!local ? <p role="status">Браузер доступен только на этом компьютере, когда управление включено.</p> : <>
-      <form className="browser-address" onSubmit={e => { e.preventDefault(); editingAddress.current = false; input("navigate", { url: address }); }}>
+      <form className="browser-address" onSubmit={e => { e.preventDefault(); input("navigate", { url: address }); }}>
         <button type="button" aria-label="Назад в браузере" disabled={locked} onClick={() => input("back")}><Icon name="back" size={16}/></button>
         <button type="button" aria-label="Вперёд в браузере" disabled={locked} onClick={() => input("forward")}><Icon name="forward" size={16}/></button>
         <button type="button" aria-label="Обновить страницу" disabled={locked} onClick={() => input("reload")}><Icon name="refresh" size={16}/></button>
         <input aria-label="Адрес браузера" value={address} placeholder="https://…" spellCheck={false}
           onChange={e => { editingAddress.current = true; setAddress(e.target.value); }}
           onBlur={() => { editingAddress.current = false; }}
-          onKeyDown={e => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); editingAddress.current = false; setAddress(frame?.url || ""); } }}/>
+          onKeyDown={e => {
+            if (e.nativeEvent.isComposing) return;
+            if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); if (!e.repeat) input("navigate", { url: e.currentTarget.value }); }
+            if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); editingAddress.current = false; setAddress(frame?.url || ""); }
+          }}/>
         <button className="browser-go" aria-label="Перейти по адресу" disabled={locked}><Icon name="forward" size={15}/></button>
         <button type="button" aria-label="Открыть в системном браузере" title="Открыть в обычном браузере; вход и cookies отдельные" disabled={!frame?.url || !/^https?:/.test(frame.url) || !safeExternalUrl(frame.url)} onClick={() => {
           const url = safeExternalUrl(frame?.url ?? null);
@@ -378,6 +388,7 @@ export function BrowserPanel() {
         <button type="button" disabled={working || !!frame?.busy} onClick={() => { setDialogText(""); input("dialog", { accept: false }); }}>Отклонить</button>
       </div>}
       <div ref={surface} className="browser-scroll">
+      {frame?.busy && <p className="browser-error" role="status">Браузер выполняет действие агента.</p>}
       {(error || frameError) && <p className="browser-error" role="alert">{error || frameError}</p>}
       <div ref={screen} className={`browser-screen${(frameError || resizing) ? " stale" : ""}`} tabIndex={0} role="application"
         aria-label="Страница браузера: клик, ввод и прокрутка. Shift+Tab — выйти из страницы."

@@ -198,7 +198,7 @@ it("keeps the old preference when mode change fails", async () => {
   await act(async () => { const field = document.querySelector<HTMLSelectElement>('[aria-label="Режим работы браузера"]')!; field.value = "human"; field.dispatchEvent(new Event("change", { bubbles: true })); });
   expect(fake.setBrowserSettings).not.toHaveBeenCalled(); expect(document.body.textContent).toContain("Mode unavailable");
 });
-it("debounces resize bursts, blocks stale input and waits for the matching viewport", async () => {
+it("debounces resize and keeps Enter and tab controls usable while the page is waiting for a frame", async () => {
   let resize!: ResizeObserverCallback;
   vi.stubGlobal("ResizeObserver", class { constructor(fn: ResizeObserverCallback) { resize = fn; } observe() {} disconnect() {} });
   visible();
@@ -206,8 +206,16 @@ it("debounces resize bursts, blocks stale input and waits for the matching viewp
     await mount();
     await act(async () => { resize([{ contentRect: { width: 720, height: 500 } } as ResizeObserverEntry], {} as ResizeObserver); resize([{ contentRect: { width: 640, height: 480 } } as ResizeObserverEntry], {} as ResizeObserver); });
     expect(document.body.textContent).toContain("Подстраиваю");
+    const field = document.querySelector<HTMLInputElement>('[aria-label="Адрес браузера"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, 'https://example.test/next');
+      field.dispatchEvent(new Event('input', { bubbles:true }));
+      field.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', bubbles:true, cancelable:true}));
+    });
+    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label^="Закрыть вкладку"]')!.click());
     await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Новая вкладка браузера"]')!.click());
-    expect(fake.invoke.mock.calls.some(([name]) => name === "browser_input")).toBe(false);
+    expect(fake.invoke.mock.calls.filter(([name]) => name === 'browser_input').map(([,args]) => args.action)).toEqual(['navigate','close','new']);
+    expect(fake.invoke).toHaveBeenCalledWith('browser_input', {action:'navigate',args:expect.objectContaining({url:'https://example.test/next',scopeKey:'fixture-key'})});
     await act(async () => vi.advanceTimersByTimeAsync(210));
     expect(fake.invoke).toHaveBeenCalledWith("browser_input", { action: "resize", args: { width: 640, height: 480, scopeKey: "fixture-key" } });
     expect(document.body.textContent).toContain("Подстраиваю");
