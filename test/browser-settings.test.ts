@@ -5,7 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import type { BrowserSetup, BrowserStatus } from "../src/browser/integration";
 
 const fake = vi.hoisted(() => ({
-  state: {} as any, setup: {} as BrowserSetup, native: true, host: null as object | null,
+  state: {} as any, setup: {} as BrowserSetup, native: true, platform: "macos", host: null as object | null,
   invoke: vi.fn(), configureBrowser: vi.fn(), ensureChatWorkspace: vi.fn(), createSessionNow: vi.fn(), setBrowserSettings: vi.fn(), setUi: vi.fn(),
 }));
 vi.mock("../src/state/store", () => ({ useAppState: () => fake.state, store: {
@@ -19,7 +19,7 @@ vi.mock("../src/browser/integration", async importOriginal => { const actual=awa
   openSessionBrowser: (...args: any[]) => actual.openSessionBrowser(args[0],args[1],args[2],args[3],fake.invoke),
   browserNative: fake.invoke, useBrowserSetup: () => fake.setup, browserSetupSnapshot: () => fake.setup,
 }; });
-vi.mock("../src/native/platform", () => ({ isNative: () => fake.native }));
+vi.mock("../src/native/platform", () => ({ isNative: () => fake.native, platform: () => fake.platform }));
 import { BrowserButton, BrowserSettings } from "../src/components/BrowserSettings";
 
 let root: Root;
@@ -27,7 +27,7 @@ let status: BrowserStatus;
 beforeEach(() => {
   vi.resetAllMocks();
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  fake.native = true; fake.host = null;
+  fake.native = true; fake.platform = "macos"; fake.host = null;
   fake.state = { activeSessionId:"ses_test",directory:"/test",chat: { sessions: {} }, ui: { sending: false, workspacePreparing: false }, prefs: { endpoint: "http://127.0.0.1:4096", browser: { enabled: true }, pi: { nodeProgram: "/opt/homebrew/bin/node" } } };
   status = { supported: true, installed: true, running: true, browserOpen: false,
     command: "/Applications/OpenCode Desktop.app/Contents/MacOS/app", nodeProgram: "/opt/homebrew/bin/node",
@@ -38,6 +38,7 @@ beforeEach(() => {
     if (command === "browser_status") return status;
     if (command === "browser_start") return status;
     if (command === "browser_session") return {result:{scopeKey:"fixture-key",scope:{engine:"pi",sessionID:fake.state.activeSessionId ?? "ses_test"}}};
+    if (command === "browser_personal_open") return undefined;
     if (command === "browser_open") return { ...status, browserOpen: true };
     if (command === "browser_stop") return { ...status, running: false, browserOpen: false };
     throw new Error(`Unexpected command: ${command}`);
@@ -61,6 +62,19 @@ function input(id: string, value: string) {
 }
 const enter = async () => { await act(async () => document.getElementById("browser-address")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }))); };
 function deferred<T>() { let resolve!: (value: T) => void; const promise = new Promise<T>(r => { resolve = r; }); return { promise, resolve }; }
+
+it("opens the personal window or password manager without involving the chat or agent tools", async () => {
+  fake.state.prefs.browser.enabled = false;
+  await mount();
+  await act(async () => button("Открыть личный браузер").click());
+  await act(async () => button("Управлять паролями").click());
+  expect(fake.invoke.mock.calls.filter(([cmd]) => cmd !== "browser_status")).toEqual([
+    ["browser_personal_open", { passwords: false }],
+    ["browser_personal_open", { passwords: true }],
+  ]);
+  expect(fake.setUi).not.toHaveBeenCalled();
+  expect(fake.configureBrowser).not.toHaveBeenCalled();
+});
 
 it.each(["remote host", "remote endpoint", "web preview", "disabled", "checking", "installing", "configuring", "not installed"])("cannot bypass browser controls with Enter while %s", async reason => {
   if (reason === "remote host") fake.host = {};

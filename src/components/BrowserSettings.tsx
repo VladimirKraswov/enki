@@ -6,7 +6,7 @@ import { browserNative, openSessionBrowser, browserSetupSnapshot, useBrowserSetu
 import { browserEnabled, browserNodeProgram } from "../browser/preferences";
 import { isLocalComputer } from "../state/computer";
 import { Icon } from "./Icon";
-import { isNative } from "../native/platform";
+import { isNative, platform } from "../native/platform";
 import { store, useAppState } from "../state/store";
 
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
@@ -30,6 +30,7 @@ export function BrowserSettings({ onDirtyChange }: { onDirtyChange?: (dirty: boo
   const [node, setNode] = useState(app.prefs.browser?.nodeProgram ?? "");
   const [url, setUrl] = useState(""), [busy, setBusy] = useState(false), [error, setError] = useState("");
   const [environmentDirty, setEnvironmentDirty] = useState(false);
+  const [personalBusy, setPersonalBusy] = useState(false), [personalError, setPersonalError] = useState("");
   const dirty = environmentDirty || node !== (app.prefs.browser?.nodeProgram ?? "");
   useEffect(() => { onDirtyChange?.(dirty); }, [dirty, onDirtyChange]);
   const enabled = browserEnabled(app.prefs);
@@ -58,7 +59,24 @@ export function BrowserSettings({ onDirtyChange }: { onDirtyChange?: (dirty: boo
     } catch (error) { if (current()) setError(message(error)); }
     finally { setBusy(false); }
   };
+  const personalSupported = native && platform() === "macos";
+  async function openPersonal(passwords: boolean) {
+    setPersonalBusy(true); setPersonalError("");
+    try { await browserNative("browser_personal_open", { passwords }); }
+    catch (error) { setPersonalError(message(error)); }
+    finally { setPersonalBusy(false); }
+  }
   return <>
+    <section className="setting-group" aria-label="Менеджер паролей"><h2>Менеджер паролей</h2>
+      <p className="settings-intro">В личном окне Chromium предложит сохранить пароль и подставит его при следующем входе на сайт. Пароли и входы этого окна не передаются в панель чата; инструменты браузера агента к нему не подключаются.</p>
+      <div className="settings-actions">
+        <button className="btn primary" disabled={!personalSupported || !status?.installed || personalBusy || configuring} onClick={() => void openPersonal(false)}>Открыть личный браузер</button>
+        <button className="btn" disabled={!personalSupported || !status?.installed || personalBusy || configuring} onClick={() => void openPersonal(true)}>Управлять паролями</button>
+      </div>
+      {!personalSupported && <p className="settings-muted">Личный браузер с паролями недоступен в этой версии приложения.</p>}
+      {personalSupported && !status?.installed && <p className="settings-muted">Сначала установите Chromium Enki кнопкой «Настроить и проверить» ниже.</p>}
+      {personalError && <p className="settings-inline-error" role="alert">{personalError}</p>}
+    </section>
 
     {!native && <p role="status">Откройте установленное приложение, чтобы настроить браузер.</p>}
     {!local && <p role="status">Управляемый браузер работает только со средой выполнения на этом компьютере. Для настройки выберите «Этот компьютер».</p>}

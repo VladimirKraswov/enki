@@ -10,6 +10,7 @@ mod files;
 mod gateway;
 pub mod monitor;
 mod node;
+pub(crate) mod personal;
 mod shared;
 
 pub use files::{root_dir, support_dir};

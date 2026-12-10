@@ -239,6 +239,7 @@ pub fn run() {
             browser::browser_install,
             browser::browser_start,
             browser::browser_open,
+            browser::personal::browser_personal_open,
             browser::browser_view,
             browser::browser_presence,
             browser::browser_session,

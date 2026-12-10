@@ -5,6 +5,7 @@ window.__TAURI_INTERNALS__={invoke:async(command,args)=>{
   window.fixtureCalls.push({command,args});
   if(command==='browser_status')return{supported:true,installed:true,running:true,version:'fixture',profilePath:'/test-owned/profile'};
   if(command==='browser_input' && args.action==='preferences')return{pending:1};
+  if(command==='browser_personal_open')return;
   throw new Error('Unexpected fixture invocation: '+command);
 }};
 const {store}=await import('/src/state/store.ts');store.state.prefs.endpoint='http://127.0.0.1:4096';store.state.prefs.browser={enabled:true};store.currentHost=()=>null;window.fixtureStore=store;
