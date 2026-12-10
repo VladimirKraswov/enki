@@ -721,6 +721,27 @@ fn panel_tool(action: &str, args: &Value) -> Result<Value, String> {
                 .ok_or("Некорректная высота браузера.")?;
             ("desktop/resize", json!({"width":width,"height":height}))
         }
+        "http-auth" => {
+            let id = args["id"]
+                .as_str()
+                .filter(|v| v.len() == 36)
+                .ok_or("Запрос входа устарел.")?;
+            let username = args["username"]
+                .as_str()
+                .filter(|v| v.len() <= 1024)
+                .ok_or("Некорректный логин.")?;
+            let password = args["password"]
+                .as_str()
+                .filter(|v| v.len() <= 4096)
+                .ok_or("Некорректный пароль.")?;
+            if args["scopeKey"].as_str().is_none() {
+                return Err("Выберите чат браузера.".into());
+            }
+            (
+                "desktop/http-auth",
+                json!({"id":id,"username":username,"password":password}),
+            )
+        }
         "navigate" => (
             "browser_navigate",
             json!({"url": validated_url(Some(args["url"].as_str().ok_or("Нужен адрес страницы.")?))?}),

@@ -67,6 +67,9 @@ try {
     assert(!alive.ok, 'Stop the existing test daemon before this test');
   } catch (error) { if (error.code !== 'ENOENT' && error.code !== 'ECONNREFUSED' && error.name === 'AssertionError') throw error; }
   fixture = http.createServer((req, res) => {
+    if (req.url === '/requires-auth' && req.headers.authorization !== `Basic ${Buffer.from('fixture:valid').toString('base64')}`) {
+      res.writeHead(401, { 'WWW-Authenticate':'Basic realm="fixture"' }); res.end('Sign-in required'); return;
+    }
     res.writeHead(200, { 'Content-Type': 'text/html' });
     res.end(`<!doctype html><title>Desktop Browser Acceptance</title><style>body{height:2000px}</style><label>Name<input id="name" aria-label="Name"></label><label>Password<input id="password" type="password" aria-label="Password"></label><button onclick="document.querySelector('#result').textContent = document.querySelector('#name').value && document.querySelector('#password').value ? 'FORM_OK' : 'FORM_BAD';localStorage.setItem('fixture-session','PERSIST_OK')">Save fixture login</button><button onclick="document.querySelector('#upload').click()">Upload fixture</button><input id="upload" type="file" hidden onchange="document.querySelector('#result').textContent=this.files.length?'UPLOAD_OK':'UPLOAD_BAD'"><button style="position:fixed;right:16px;top:100px;width:100px;height:40px" aria-label="Responsive target" onclick="document.querySelector('#result').textContent='RESPONSIVE_CLICK_OK'">Responsive target</button><div id="result">WAITING</div><div id="persist"></div><script>document.querySelector('#persist').textContent=localStorage.getItem('fixture-session')||'NO_SESSION'</script>`);
   });
@@ -138,7 +141,7 @@ try {
     const response = await fetch(`${endpoint}/rpc`, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' },
       body: JSON.stringify({ method, workspace, owner: 'user', ...params }) });
     assert(response.ok, `Panel action failed: ${method}`);
-    const result = (await response.json()).result; assert(!result.isError); return result;
+    const result = (await response.json()).result; assert(!result.isError, `Fixture panel action failed: ${result.isError ? text(result).slice(0,400) : ''}`); return result;
   };
   await panel('tools/call', { params: { name: 'browser_mouse_click_xy', arguments: { x: 100, y: 18 } } });
   assert.equal((await frame()).cursor.owner, 'user');
@@ -173,6 +176,16 @@ try {
   assert.equal(withNewTab.tabs.length,2);
   await panel('tools/call', { params:tab('close'), expected:{...withNewTab,image:undefined,tabId:withNewTab.tabs[1].id} });
   assert.equal((await frame()).url,fixtureUrl+'/address-enter');
+  const authRequired = await panel('tools/call', { params:{name:'browser_navigate',arguments:{url:fixtureUrl+'/requires-auth'}} });
+  assert.equal(authRequired.navigationFailure,'http-auth-required');
+  assert.match(authRequired.challengeId,/^[a-f0-9-]{36}$/);
+  const answer = (id, password) => panel('desktop/http-auth', {id,username:'fixture',password});
+  assert.deepEqual(await answer('00000000-0000-0000-0000-000000000000','valid'),{navigationFailure:'http-auth-expired'});
+  assert.deepEqual(await answer(authRequired.challengeId,'wrong'),{navigationFailure:'http-auth-rejected'});
+  assert.deepEqual(await answer(authRequired.challengeId,'valid'),{authenticated:true});
+  assert.equal((await frame()).url,fixtureUrl+'/requires-auth');
+  assert.deepEqual(await answer(authRequired.challengeId,'valid'),{navigationFailure:'http-auth-expired'});
+  await call('browser_navigate', {url:fixtureUrl+'/history'});
   // Real responsive fixture: stale agent coordinates must never click; bridge
   // returns the resized screenshot, and the next explicit click can use it.
   await panel('desktop/mode', { mode: 'human' });

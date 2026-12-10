@@ -37,6 +37,17 @@ temporary profile. Browser sandboxing, HTTPS validation, workspace permissions,
 session isolation and the private authenticated loopback transport remain enabled.
 Camera, location and notification permissions are not auto-granted.
 
+## Вход по HTTP Basic Auth во встроенной панели
+
+Если при ручном переходе HTTPS-сайт запрашивает HTTP Basic Auth, панель
+показывает адрес сайта и поля логина и пароля. Ввод идёт через команду
+настольного приложения, не через инструменты чата. Enki не сохраняет пароль
+в менеджере или истории; Chromium может запомнить вход до закрытия браузерного
+контекста. Запрос ограничен исходным сайтом, вкладкой и чатом, действует три
+минуты; после другого перехода откройте адрес заново. Это не вход в Cloud Tasks,
+не пароль прокси и не замена форме входа самого сайта. Для проверки обычный
+HTTP разрешён только на loopback.
+
 ## Личный браузер и менеджер паролей (macOS)
 
 «Настройки → Браузер → Менеджер паролей → Открыть личный браузер» открывает

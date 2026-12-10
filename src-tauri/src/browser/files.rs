@@ -46,6 +46,10 @@ pub(super) const SCRIPTS: &[(&str, &str)] = &[
     ),
     ("view.mjs", include_str!("../../resources/browser/view.mjs")),
     (
+        "http-auth.mjs",
+        include_str!("../../resources/browser/http-auth.mjs"),
+    ),
+    (
         "daemon.mjs",
         include_str!("../../resources/browser/daemon.mjs"),
     ),

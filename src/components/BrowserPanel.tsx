@@ -32,6 +32,8 @@ export function BrowserPanel() {
   const [frame, setFrame] = useState<ReturnType<typeof browserChrome>>();
   const [address, setAddress] = useState("");
   const [error, setError] = useState("");
+  const [auth, setAuth] = useState<{url:string; id:string; scopeKey:string}>();
+  const authUrl = auth?.url;
   const [frameError, renderFrameError] = useState("");
   const frameIssue = useRef("");
   function setFrameError(message: string) {
@@ -83,8 +85,12 @@ export function BrowserPanel() {
     if (wheel) wheelInFlight.current = true;
     else setWorking(true);
     try {
-      const result = await browserNative<{text?:string; scrollRevision?:number}>("browser_input", { action, args });
+      const result = await browserNative<{text?:string; scrollRevision?:number; navigationFailure?:string; challengeId?:string}>("browser_input", { action, args });
       if (current()) {
+        if (action === "navigate" && result?.navigationFailure === "http-auth-required" && result.challengeId && typeof args.scopeKey === "string") {
+          const url = safeExternalUrl(String(args.url ?? "").trim());
+          if (url && /^https?:/.test(url)) { setAuth({url,id:result.challengeId,scopeKey:args.scopeKey}); setAddress(url); }
+        }
         if (wheel && scrollPending.current && typeof result?.scrollRevision === "number")
           scrollPending.current.scrollRevision = result.scrollRevision;
         if (action === "copy" && result?.text) await navigator.clipboard.writeText(result.text);
@@ -110,7 +116,7 @@ export function BrowserPanel() {
   useEffect(() => {
     generation.current++;
     alive.current = local;
-    latestFrame.current = undefined; setFrame(undefined); setWorking(false); setError(""); setFrameError("");
+    latestFrame.current = undefined; setFrame(undefined); setWorking(false); setError(""); setAuth(undefined); setFrameError("");
     editingAddress.current = false; scrollPending.current = null; setScrolling(false);
     wheelInFlight.current = false; interactiveUntil.current = 0;
     if (!local || !pixelsHost.current) return;
@@ -126,6 +132,7 @@ export function BrowserPanel() {
       if (screen.current) delete screen.current.dataset.pressed;
       queue.current?.clear();
       setScrolling(false);
+      setAuth(undefined);
       setWorking(false);
     };
     let cancelled = false, failures = 0, first = true, active = true, inFlight = false, refreshPending = false, requestFull = false;
@@ -201,7 +208,9 @@ export function BrowserPanel() {
     };
   }, [local, app.activeSessionId, app.endpoint, app.workspaceKey, app.directory, app.browser?.nodeProgram]);
   // Never overwrite an address the user is typing; show the real URL otherwise.
-  useEffect(() => { if (!editingAddress.current) setAddress(frame?.url || ""); }, [frame?.url]);
+  useEffect(() => {
+    if (!editingAddress.current && !frame?.url?.startsWith("chrome-error:")) setAddress(authUrl ?? frame?.url ?? "");
+  }, [frame?.url, authUrl]);
   function input(action: string, args: Record<string, unknown> = {}, seen = POINTER_ACTIONS.has(action)
     ? pixels.current?.frame : latestFrame.current) {
     const pageInput = PIXEL_ACTIONS.has(action);
@@ -227,6 +236,7 @@ export function BrowserPanel() {
       setError("Слишком много действий ждут выполнения. Дождитесь обновления страницы.");
       return;
     }
+    if (["navigate","new","select","close","back","forward","reload"].includes(action)) setAuth(undefined);
     if (action === "navigate") editingAddress.current = false;
     if (action === "wheel" && !scrollPending.current) {
       scrollPending.current = { pageId: seen.pageId, revision: seen.revision,
@@ -381,6 +391,27 @@ export function BrowserPanel() {
         }}><Icon name="popout" size={15}/></button>
         <select className="browser-mode" aria-label="Режим работы браузера" title={mode === "human" ? "Полная эмуляция: клики мышью, ввод клавиатурой" : "Быстрый: структура страницы и точные действия"} value={mode} disabled={changingMode || frame?.busy} onChange={e => void changeMode(e.target.value as "fast" | "human")}><option value="fast">Быстрый</option><option value="human">Эмуляция</option></select>
       </form>
+      {auth && <form key={auth.id} className="browser-dialog" aria-label="Вход на сайт" onSubmit={event => {
+        event.preventDefault();
+        if (working || frame?.scopeKey !== auth.scopeKey) return;
+        const form = event.currentTarget, data = new FormData(form), epoch = generation.current;
+        const username = String(data.get("username") ?? ""), password = String(data.get("password") ?? "");
+        form.reset(); setWorking(true); setError("");
+        void browserNative<{authenticated?:boolean;navigationFailure?:string}>("browser_input", {action:"http-auth",args:{scopeKey:auth.scopeKey,id:auth.id,username,password}}).then(result => {
+          if (epoch !== generation.current) return;
+          if (result.authenticated) setAuth(undefined);
+          else if (result.navigationFailure === "http-auth-expired") { setAuth(undefined); setError("Запрос входа устарел. Откройте адрес заново."); }
+          else setError("Вход не выполнен. Проверьте логин и пароль.");
+        }).catch(() => { if (epoch === generation.current) setError("Не удалось выполнить вход. Откройте адрес заново."); }).finally(() => {
+          if (epoch === generation.current) { setWorking(false); refreshFrame.current?.(); }
+        });
+      }}>
+        <p>Введите логин и пароль для {new URL(auth.url).origin}.</p>
+        <label>Логин <input name="username" autoComplete="username" maxLength={256} required /></label>
+        <label>Пароль <input name="password" type="password" autoComplete="current-password" maxLength={1024} required /></label>
+        <button type="submit" disabled={working || !!frame?.busy}>Войти</button>
+        <button type="button" disabled={working} onClick={() => { editingAddress.current = true; setAuth(undefined); }}>Отмена</button>
+      </form>}
       {frame?.blocked?.kind === "dialog" && <div className="browser-dialog" role="group" aria-label="Страница ждёт ответа на диалог">
         <p>{frame.blocked.type === "prompt" ? "Страница просит ввести текст. Пока диалог открыт, она не реагирует." : "Страница ждёт подтверждения. Пока диалог открыт, она не реагирует."}</p>
         {frame.blocked.type === "prompt" && <input aria-label="Текст ответа" value={dialogText} maxLength={1024} onChange={e => setDialogText(e.target.value)}/>}

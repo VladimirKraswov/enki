@@ -1,4 +1,5 @@
 import { setTimeout as pause } from 'node:timers/promises';
+import { answerBasicAuth, observeBasicAuth } from './http-auth.mjs';
 import { applyMicrophonePermissions, normalizeEnvironment, environmentOptions } from './preferences.mjs';
 import { applyUserAgentClientHints, stealthInitScript, stealthUserAgent } from './stealth.mjs';
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -319,6 +320,22 @@ const server = http.createServer(async (req, res) => {
         if (chromeAction) currentSession().view.assertChrome(request.expected, standard === 'browser_tabs' ? request.params.arguments : undefined);
         else currentSession().view.assertCurrent(request.expected, request.method);
       }
+      if (request.method === 'desktop/http-auth') {
+        const pending = owned.authChallenge;
+        const current = () => !requestSignal.aborted && selectedKey === key && pending?.selection === selectionRevision && owned.authChallenge === pending && pending.expires > Date.now();
+        if (!current() || pending.id !== request.id || pending.page.isClosed() || pending.page !== await owned.view.page()
+          || typeof request.username !== 'string' || typeof request.password !== 'string'
+          || Buffer.byteLength(request.username) > 1024 || Buffer.byteLength(request.password) > 4096) {
+          return { navigationFailure:'http-auth-expired' };
+        }
+        if (await answerBasicAuth(pending, request.username, request.password, current)) {
+          owned.authChallenge = undefined;
+          owned.view.changed();
+          return { authenticated:true };
+        }
+        return { navigationFailure:'http-auth-rejected' };
+      }
+      if (request.method === 'tools/call' || ['desktop/reload','desktop/forward'].includes(request.method)) owned.authChallenge = undefined;
       if (request.method === 'desktop/mode') {
         currentSession().view.setMode(request.mode);
         await fs.writeFile(path.join(root, 'interaction.json'), JSON.stringify({ mode: request.mode }), { mode: 0o600 });
@@ -392,7 +409,18 @@ const server = http.createServer(async (req, res) => {
         try {
           // Listing stays lazy; only actual actions create the browser.
           let result;
-          try { result = await invokeTool(client, request.params, requestSignal, request.owner === 'user' ? 'user' : 'agent'); }
+          try {
+            const run = () => invokeTool(client, request.params, requestSignal, request.owner === 'user' ? 'user' : 'agent');
+            if (request.owner === 'user' && request.params?.name === 'browser_navigate') {
+              const selection = selectionRevision;
+              const observed = await observeBasicAuth(await owned.view.page(), request.params.arguments?.url, run);
+              result = observed.result;
+              if (observed.challenge && selection === selectionRevision && key === selectedKey) {
+                owned.authChallenge = { ...observed.challenge, selection };
+                return { navigationFailure:'http-auth-required', challengeId:observed.challenge.id };
+              }
+            } else result = await run();
+          }
           catch (error) {
             if (error.recovery === 'preparation') return {
               isError:true,content:[{type:'text',text:'Browser context preparation did not finish. No requested input was sent. Reinspect the browser; reconnect the integration if preparation keeps failing.'}],
