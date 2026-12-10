@@ -4,19 +4,42 @@ export const environmentDefaults = Object.freeze({
   engine: 'chromium', display: 'embedded', storage: 'persistent', locale: '', timezone: '',
   colorScheme: 'system', reducedMotion: 'no-preference', serviceWorkers: 'allow',
   doNotTrack: false, protectWebRTC: false, reduceAutomationSignals: true, actionDelayMs: 0,
+  rememberMicrophone: true, microphoneSites: '',
 });
+export function microphoneOrigins(input) {
+  const error = () => new Error('Укажите адреса HTTPS-сайтов для микрофона: по одному на строку, без пути, логина и параметров.');
+  if (typeof input !== 'string' || input.length > 1500) throw error();
+  const entries = input.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  if (entries.length > 16) throw error();
+  return [...new Set(entries.map(entry => {
+    if (!/^https?:\/\/[^/?#\\\s*]+\/?$/i.test(entry)) throw error();
+    let url;
+    try { url = new URL(entry); } catch { throw error(); }
+    const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+    if (url.username || url.password || entry.includes('@') || (url.protocol !== 'https:' && !loopback)) throw error();
+    return url.origin;
+  }))];
+}
+export async function applyMicrophonePermissions(context, settings) {
+  if (!settings.rememberMicrophone) return;
+  for (const origin of microphoneOrigins(settings.microphoneSites)) {
+    await context.grantPermissions(['microphone'], {origin});
+  }
+}
 export function normalizeEnvironment(input = {}) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Invalid browser preferences');
   if (Object.keys(input).some(key => !(key in environmentDefaults) || !Object.hasOwn(environmentDefaults, key))) throw new Error('Unknown browser preference');
   const value = { ...environmentDefaults, ...input };
   for (const [key, allowed] of Object.entries({engine:['chromium','chrome'], display:['embedded','window'], storage:['persistent','temporary'], colorScheme:['system','light','dark'], reducedMotion:['no-preference','reduce'], serviceWorkers:['allow','block']}))
     if (!allowed.includes(value[key])) throw new Error(`Invalid browser preference: ${key}`);
-  for (const key of ['doNotTrack','protectWebRTC','reduceAutomationSignals']) if (typeof value[key] !== 'boolean') throw new Error(`Invalid browser preference: ${key}`);
+  for (const key of ['doNotTrack','protectWebRTC','reduceAutomationSignals','rememberMicrophone']) if (typeof value[key] !== 'boolean') throw new Error(`Invalid browser preference: ${key}`);
   if (!Number.isInteger(value.actionDelayMs) || value.actionDelayMs < 0 || value.actionDelayMs > 1000) throw new Error('Invalid action delay');
   for (const key of ['locale','timezone']) if (typeof value[key] !== 'string' || value[key].length > 100) throw new Error(`Invalid browser preference: ${key}`);
   value.locale = value.locale.trim(); value.timezone = value.timezone.trim();
   if (value.locale) { try { value.locale = Intl.getCanonicalLocales(value.locale)[0]; } catch { throw new Error('Invalid browser locale'); } }
   if (value.timezone) { try { new Intl.DateTimeFormat('en', {timeZone:value.timezone}); } catch { throw new Error('Invalid browser timezone'); } }
+  value.microphoneSites = microphoneOrigins(value.microphoneSites).join('\n');
+  if (value.microphoneSites.length > 1500) throw new Error('Список сайтов для микрофона слишком длинный.');
   return value;
 }
 // One ordinary desktop Chrome on macOS renders at 2x and reports Metal WebGL;

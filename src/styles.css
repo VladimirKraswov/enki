@@ -2977,6 +2977,8 @@ button:focus-visible, [tabindex]:focus-visible { outline-color: var(--accent); }
 .browser-group-title { margin: 0; padding: 16px 0 0; border-top: 1px solid var(--border); font-size: .76rem; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--text-faint); }
 .browser-group-title:first-child { padding-top: 0; border-top: none; }
 .browser-env-card { padding-top: 17px; }
+#browser-env-microphoneSites { width: 290px; max-width: 100%; padding: 7px 9px; color: var(--text); background: var(--bg-input); border: 1px solid var(--border-strong); border-radius: 8px; font: inherit; resize: vertical; }
+#browser-env-microphoneSites:disabled { opacity: .6; }
 .browser-hint { color: var(--text-dim); font-size: .84rem; line-height: 1.45; margin: 8px 0 0; }
 .appearance-preview { margin: 30px 0 0; }
 .preview-chat { padding: 22px; border: 1px solid var(--border); border-radius: 14px; font-size: var(--chat-font-size, 14px); }

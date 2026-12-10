@@ -99,6 +99,29 @@ it("marks a hand-tuned set as custom instead of pretending it is a preset", asyn
   expect(document.querySelectorAll(".browser-profile.is-active")).toHaveLength(0);
 });
 
+it("enables remembered microphone by default, validates sites offline and saves opt-out", async () => {
+  await mount();
+  const microphone = document.querySelector<HTMLInputElement>("#browser-env-rememberMicrophone")!;
+  const sites = document.querySelector<HTMLTextAreaElement>("#browser-env-microphoneSites")!;
+  expect(microphone.checked).toBe(true);
+  expect(sites.value).toBe("");
+  const input = async (value: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(sites, value);
+    sites.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await input("https://*.example.test");
+  await act(async () => button("Сохранить профиль").click());
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain("Укажите адреса HTTPS-сайтов");
+  expect(fake.setBrowserSettings).not.toHaveBeenCalled();
+  await input("https://example.test/");
+  await act(async () => microphone.click());
+  expect(sites.disabled).toBe(true);
+  await act(async () => profile("Быстрый").click());
+  expect(microphone.checked).toBe(false);
+  await act(async () => button("Сохранить профиль").click());
+  expect(fake.setBrowserSettings).toHaveBeenCalledWith({ environment: expect.objectContaining({ rememberMicrophone: false, microphoneSites: "https://example.test" }) });
+});
+
 it("resets to the recommended default profile", async () => {
   await mount();
   await act(async () => profile("Совместимость").click());

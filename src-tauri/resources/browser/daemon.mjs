@@ -1,5 +1,5 @@
 import { setTimeout as pause } from 'node:timers/promises';
-import { normalizeEnvironment, environmentOptions } from './preferences.mjs';
+import { applyMicrophonePermissions, normalizeEnvironment, environmentOptions } from './preferences.mjs';
 import { applyUserAgentClientHints, stealthInitScript, stealthUserAgent } from './stealth.mjs';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { evictableSession, sessionKey } from './session.mjs';
@@ -108,6 +108,7 @@ async function getContext(owned = currentSession()) {
     let opened;
     try {
       opened = await chromium.launchPersistentContext(profile, options);
+      await applyMicrophonePermissions(opened, settings);
       if (settings.reduceAutomationSignals) {
         const initScript = stealthInitScript({ headless: settings.display === 'embedded', identity });
         if (initScript) await opened.addInitScript(initScript);

@@ -35,7 +35,25 @@ erasure. Temporary storage does not delete agent chat history or change Hub
 history collection. Persistent profiles are preserved when returning from a
 temporary profile. Browser sandboxing, HTTPS validation, workspace permissions,
 session isolation and the private authenticated loopback transport remain enabled.
-Camera, microphone, location and notification permissions are not auto-granted.
+Camera, location and notification permissions are not auto-granted.
+
+## Микрофон для сайтов
+
+В разделе «Настройки → Браузер → Профиль браузера» запоминание разрешения
+включено по умолчанию, но список доверенных сайтов сначала пуст. Введите
+HTTPS-адрес сайта без пути (например, `https://voice.example.org`), нажмите
+«Сохранить профиль». Для уже открытого браузера перезапустите браузерную службу,
+когда ей можно прервать работу. После этого браузер не спрашивает разрешение
+повторно для указанных адресов. Поддомены и другие порты не наследуют доступ;
+обычный HTTP поддерживается только для адресов loopback.
+
+Настройка общая для браузеров чатов на устройстве, в том числе временных
+профилей. Доверенный сайт может запросить запись без нового подтверждения даже
+в ходе работы агента. Если убрали сайт или выключили запоминание, перезапустите
+службу, чтобы закрыть старые вкладки и завершить активную запись. Это не меняет
+системный доступ к микрофону, не выбирает устройство и не влияет на диктовку Enki.
+На стенде `test/preferences.mjs` используется синтетическое аудиоустройство;
+доступ к физическому микрофону зависит от настроек ОС.
 
 Automation-marker reduction presents the managed browser as an ordinary Chrome
 profile for a normal user. It hides the `navigator.webdriver` automation feature

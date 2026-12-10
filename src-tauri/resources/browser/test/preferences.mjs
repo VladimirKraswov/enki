@@ -17,6 +17,12 @@ try {
   await fs.mkdir(runtime); await fs.mkdir(workspace);
   const source = fileURLToPath(new URL('../', import.meta.url));
   for (const name of await fs.readdir(source)) if (name.endsWith('.mjs')) await fs.copyFile(path.join(source, name), path.join(runtime, name));
+  // The disposable browser only: never record from the real OS microphone.
+  const daemon = path.join(runtime, 'daemon.mjs');
+  const code = await fs.readFile(daemon, 'utf8');
+  const launch = 'await chromium.launchPersistentContext(profile, options)';
+  assert.equal(code.split(launch).length, 2, 'fixture must patch exactly one launch');
+  await fs.writeFile(daemon, code.replace(launch, `await chromium.launchPersistentContext(profile, {...options, args:[...options.args, '--use-fake-device-for-media-stream']})`));
   await fs.symlink(path.join(dependencies, 'node_modules'), path.join(runtime, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir');
   const start = async () => {
     ready = undefined;
@@ -95,10 +101,32 @@ try {
     await tool('chrome','browser_navigate',{url});
     assert((await evaluate('chrome','() => navigator.language')).includes('de-DE'));
   }
+  const microphone = (id) => evaluate(id, `async () => (await navigator.permissions.query({name:'microphone'})).state`);
+  assert(!(await microphone('old')).includes('granted'), 'default on with an empty list grants nothing');
+  await rpc({method:'desktop/preferences',environment:{microphoneSites:url}});
+  await stop();
+  await start();
+  assert.equal((await health()).environment.microphoneSites, url);
+  await tool('trusted','browser_navigate',{url});
+  assert((await microphone('trusted')).includes('granted'), 'saved permission applies after daemon restart');
+  assert((await evaluate('trusted', `async () => {
+    const stream = await navigator.mediaDevices.getUserMedia({audio:true});
+    const tracks = stream.getAudioTracks();
+    const ok = tracks.length === 1 && tracks[0].readyState === 'live';
+    stream.getTracks().forEach(track => track.stop());
+    return ok ? 'AUDIO_LIVE' : 'NO_AUDIO';
+  }`)).includes('AUDIO_LIVE'));
+  assert(!(await evaluate('trusted', `async () => (await navigator.permissions.query({name:'camera'})).state`)).includes('granted'));
+  await tool('trusted','browser_navigate',{url:url.replace('127.0.0.1','localhost')});
+  assert(!(await microphone('trusted')).includes('granted'), 'same context, different origin');
+  await rpc({method:'desktop/preferences',environment:{rememberMicrophone:false,microphoneSites:url}});
+  await tool('disabled','browser_navigate',{url});
+  assert(!(await microphone('disabled')).includes('granted'), 'toggle off suppresses remembered grants');
   const stored = JSON.parse(await fs.readFile(path.join(root,'preferences.json'),'utf8'));
-  assert.equal(stored.engine,process.argv.includes('--chrome') ? 'chrome' : 'chromium');
+  assert.equal(stored.engine,'chromium');
+  assert.equal(stored.rememberMicrophone,false);
   if (process.platform !== 'win32') assert.equal((await fs.stat(path.join(root,'preferences.json'))).mode & 0o777, 0o600);
-  console.log(JSON.stringify({realChromium:true, chromeTested:process.argv.includes('--chrome'), reducedAutomationMarker:true, openContextPreserved:true, rejectedUnsafeOptions:true, locale:true, timezone:true, theme:true, reducedMotion:true, dnt:true, serviceWorkersBlocked:true, temporaryStorageNotReused:true, persistedPreferences:true, readMs:Math.round(readMs),actionMs:Math.round(actionMs)}));
+  console.log(JSON.stringify({realChromium:true, chromeTested:process.argv.includes('--chrome'), reducedAutomationMarker:true, openContextPreserved:true, rejectedUnsafeOptions:true, locale:true, timezone:true, theme:true, reducedMotion:true, dnt:true, serviceWorkersBlocked:true, temporaryStorageNotReused:true, persistedPreferences:true, microphoneOriginPinned:true, microphoneFakeTrack:true, readMs:Math.round(readMs),actionMs:Math.round(actionMs)}));
 } finally {
   if (child) {
     child.stdin.end();

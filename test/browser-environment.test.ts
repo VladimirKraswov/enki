@@ -12,6 +12,16 @@ it("shares defaults with the native runtime and keeps sessions isolated", () => 
   expect(environmentOptions({})).toMatchObject({headless:true, chromiumSandbox:true, permissions:[], extraHTTPHeaders:{}});
   expect(environmentOptions({})).not.toHaveProperty("userAgent");
 });
+it("remembers microphone only for exact, normalized origins and rejects unsafe addresses", async () => {
+  expect(normalizeEnvironment().rememberMicrophone).toBe(true);
+  expect(normalizeEnvironment().microphoneSites).toBe("");
+  expect(normalizeEnvironment({ microphoneSites: " HTTPS://Example.Test/\nhttps://example.test\nhttps://example.test:8443\nhttp://localhost:8080 " }).microphoneSites)
+    .toBe("https://example.test\nhttps://example.test:8443\nhttp://localhost:8080");
+  for (const microphoneSites of [null, "*", "https://*.example.test", "https://@example.test", "https://example.test/path", "https://example.test/?", "https://example.test/#", "http://example.test", "file:///test", "https://example.test\\other.test", "a".repeat(1501)]) {
+    expect(() => normalizeEnvironment({microphoneSites})).toThrow();
+  }
+  expect(() => normalizeEnvironment({rememberMicrophone:"true"})).toThrow();
+});
 it.each([
   {engine:"firefox"}, {display:"unsafe"}, {storage:"shared"}, {locale:"en-US\r\nAuthorization: x"},
   {timezone:"Mars/Unknown"}, {actionDelayMs:-1}, {actionDelayMs:1001}, {actionDelayMs:1.5},
