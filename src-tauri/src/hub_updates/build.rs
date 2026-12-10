@@ -107,13 +107,13 @@ impl Build {
         }
         self.cancel.store(false, Ordering::Release);
         *self.prepared.lock().map_err(|e| e.to_string())? = None;
-        // Old attempts are dead weight: keep only the one about to be built.
-        self.prune(Some(&digest));
         self.set(json!({"stage":"preparing","version":v.packet.version,"mode":"source"}));
         let this = self.clone();
         std::thread::spawn(move || {
             let _lease = lease;
-            let result = this.compile(v, &digest);
+            let result = root()
+                .and_then(|root| prune_builds(&root))
+                .and_then(|()| this.compile(v, &digest));
             match result {
                 Ok(plan) => {
                     *this.prepared.lock().unwrap_or_else(|e| e.into_inner()) = Some((digest, plan));
@@ -142,7 +142,9 @@ impl Build {
         std::thread::spawn(move || {
             let _lease = lease;
             let result = (|| {
-                let directory = fresh_attempt(&root()?, &digest)?;
+                let root = root()?;
+                prune_builds(&root)?;
+                let directory = fresh_attempt(&root, &digest)?;
                 super::native::prepare(&this, &package, &version, &directory)
             })();
             match result {
@@ -333,43 +335,11 @@ impl Build {
             std::thread::sleep(Duration::from_millis(100));
         }
     }
-    /// Remove build directories other than `keep`, so repeated source updates do
-    /// not fill the disk (each attempt is several gigabytes). A running build is
-    /// never touched; failures are ignored because this is housekeeping.
-    pub fn prune(&self, keep: Option<&str>) {
-        let Ok(root) = root() else { return };
-        let Ok(entries) = fs::read_dir(root) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let name = entry.file_name().to_string_lossy().to_string();
-            if !build_dir_name(&name) || path.is_symlink() {
-                continue;
-            }
-            if keep.is_some_and(|digest| name.contains(digest)) {
-                continue;
-            }
-            if self.running.load(Ordering::Acquire) {
-                return;
-            }
-            let _ = fs::remove_dir_all(&path);
-        }
-    }
-
     pub fn clear(&self) -> Result<(), String> {
         if self.running() {
             return Err("Сначала отмените сборку".into());
         }
-        for entry in fs::read_dir(root()?).map_err(|e| e.to_string())? {
-            let p = entry.map_err(|e| e.to_string())?.path();
-            if p.file_name()
-                .is_some_and(|n| build_dir_name(&n.to_string_lossy()))
-                && !p.is_symlink()
-            {
-                fs::remove_dir_all(p).map_err(|e| e.to_string())?;
-            }
-        }
+        prune_builds(&root()?)?;
         // Общий кеш относится к тем же сборкам: «очистить» обязан вернуть место,
         // иначе он переживал бы любую чистку и рос бесконтрольно.
         #[cfg(not(windows))]
@@ -568,6 +538,18 @@ fn short_hash(value: &str) -> bool {
         && value
             .bytes()
             .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+}
+// The caller owns update.lock and has invalidated any old prepared plan.
+fn prune_builds(root: &Path) -> Result<(), String> {
+    for entry in fs::read_dir(root).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        if entry.file_type().map_err(|e| e.to_string())?.is_dir()
+            && build_dir_name(&entry.file_name().to_string_lossy())
+        {
+            fs::remove_dir_all(entry.path()).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
 }
 fn build_dir_name(name: &str) -> bool {
     name.strip_prefix("build-")
@@ -804,22 +786,15 @@ mod tests {
         assert!(!build_dir_name("build-"));
         assert!(!build_dir_name("build-not-a-hash"));
         assert!(!build_dir_name("previous-app.json"));
-        let keep = "b".repeat(64);
-        let entries = [
-            format!("build-{keep}"),
-            format!("build-{}", "c".repeat(64)),
-            "build-not-a-hash".to_string(),
-            "active.json".to_string(),
-        ];
-        let removed: Vec<&String> = entries
-            .iter()
-            .filter(|name| build_dir_name(name) && !name.contains(&keep))
-            .collect();
-        assert_eq!(
-            removed.len(),
-            1,
-            "only the other digest is pruned: {removed:?}"
-        );
+        let fixture = tempfile::tempdir().unwrap();
+        let a = fixture.path().join(format!("build-{}", "b".repeat(64)));
+        let b = fixture.path().join(format!("build-{}", "c".repeat(16)));
+        let keep = fixture.path().join("target-cache");
+        for p in [&a, &b, &keep] {
+            fs::create_dir(p).unwrap();
+        }
+        prune_builds(fixture.path()).unwrap();
+        assert!(!a.exists() && !b.exists() && keep.is_dir());
     }
 
     #[test]

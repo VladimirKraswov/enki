@@ -188,6 +188,9 @@ pub fn run() {
                 if let Err(error) = supervisor.ensure(&handle) {
                     eprintln!("Enki Runtime: {error}");
                 }
+                if let Err(error) = updates::rotate_legacy_backups() {
+                    eprintln!("Could not rotate Enki data backups: {error}");
+                }
                 // Retire old PID-named bundles only after Runtime startup was
                 // attempted; cleanup itself also checks that no process still
                 // references any candidate bundle.

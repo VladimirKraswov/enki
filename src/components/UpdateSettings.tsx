@@ -13,7 +13,7 @@ export function UpdateSettings(){
   const [busy,setBusy]=useState(''),[notice,setNotice]=useState('');
   const [backups,setBackups]=useState<{id:string;version:string}[]>([]),[selected,setSelected]=useState('');
   const call=<T,>(action:string,extra:Record<string,unknown>={})=>invoke<T>('app_update',{action,channel:null,data:null,backupId:null,...extra});
-  const refresh=()=>call<typeof backups>('backups').then(setBackups);
+  const refresh=()=>call<typeof backups>('backups').then(items=>{setBackups(items);setSelected(id=>items.some(item=>item.id===id)?id:(items[0]?.id??''));});
   useEffect(()=>{void invoke<{available:boolean;reason?:string}>('hub_update',{action:'prerequisites',channel:null,data:null,digest:null}).then(setPrerequisites).catch(()=>setPrerequisites({available:false,reason:'Не удалось проверить инструменты сборки.'}));void refresh().catch(e=>setNotice(String(e)));void updates.refresh().catch(()=>{});},[]);
   const maintain=async(action:'backup'|'restore')=>{
     setBusy(action);setNotice('');try{await maintenance.run(async()=>{
@@ -77,6 +77,7 @@ export function UpdateSettings(){
       <button className="btn" disabled={disabled} onClick={()=>void managePrevious('delete_previous')}>Удалить запись резервной копии</button>
     </>:<p className="muted">Резервной копии приложения пока нет. Она появится после первого обновления.</p>}
     <h2>Резервная копия данных</h2>
+    <p className="muted">Хранится одна копия. Новая заменяет предыдущую после завершения записи. Перед восстановлением Enki сохраняет текущее состояние вместо выбранной копии.</p>
     <button className="btn" disabled={disabled||running} onClick={()=>void maintain('backup')}>Создать резервную копию</button>
     <SettingField label="Копия"><select value={selected} onChange={e=>setSelected(e.target.value)} disabled={disabled}><option value="">Выберите копию</option>{backups.map(b=><option key={b.id} value={b.id}>{new Date(Number(b.id.slice(7))).toLocaleString()} · {b.version}</option>)}</select></SettingField>
     <button className="btn" disabled={disabled||running||!selected} onClick={()=>void maintain('restore')}>Восстановить и перезапустить</button>

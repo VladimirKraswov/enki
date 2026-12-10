@@ -74,7 +74,10 @@ if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.ur
         let executable=program, argv=args;
         if(program==='npm') {if(!npm)throw Error('Run through npm run release:local');executable=process.execPath;argv=[npm,...args];}
         if(program==='node')executable=process.execPath;
-        const result=spawnSync(executable,argv,{cwd:root,stdio:'inherit',env:{...process.env,...secretEnv},timeout:40*60_000});
+        // Release gates run on many revisions and do not benefit from retaining
+        // an unbounded per-revision debug incremental cache on the operator Mac.
+        const env={...process.env,...(program==='cargo'?{CARGO_INCREMENTAL:'0'}:{}),...secretEnv};
+        const result=spawnSync(executable,argv,{cwd:root,stdio:'inherit',env,timeout:40*60_000});
         if(result.error||result.status!==0)throw Error(`Release gate failed: ${program} ${args[0]}`);
       };
       const clean=spawnSync('git',['status','--porcelain'],{cwd:root,encoding:'utf8'});
