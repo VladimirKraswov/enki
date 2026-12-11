@@ -1,6 +1,35 @@
 //! A personal Chrome window, deliberately not a managed context or MCP tool.
 use super::main_window;
 
+/// Native, user-operated browser surface. No URL, page data or profile API is exposed to tools.
+#[tauri::command]
+pub async fn browser_personal_panel(window: tauri::Window) -> Result<(), String> {
+    main_window(&window)?;
+    #[cfg(target_os = "macos")]
+    {
+        extern "C" {
+            fn enki_open_surface(window: *mut std::ffi::c_void) -> i32;
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        let host = window.clone();
+        window
+            .run_on_main_thread(move || {
+                let opened = host
+                    .ns_window()
+                    .is_ok_and(|ptr| unsafe { enki_open_surface(ptr) != 0 });
+                let _ = tx.send(opened);
+            })
+            .map_err(|e| e.to_string())?;
+        if tauri::async_runtime::spawn_blocking(move || rx.recv().unwrap_or(false))
+            .await
+            .unwrap_or(false)
+        {
+            return Ok(());
+        }
+    }
+    Err("Не удалось открыть личную панель на этой системе.".into())
+}
+
 #[cfg(target_os = "macos")]
 mod mac {
     use super::super::{files, root_dir, support_dir};

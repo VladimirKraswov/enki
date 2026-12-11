@@ -70,7 +70,8 @@ export function BrowserSettings({ onDirtyChange }: { onDirtyChange?: (dirty: boo
     <section className="setting-group" aria-label="Менеджер паролей"><h2>Менеджер паролей</h2>
       <p className="settings-intro">В личном окне Chromium предложит сохранить пароль и подставит его при следующем входе на сайт. Пароли и входы этого окна не передаются в панель чата; инструменты браузера агента к нему не подключаются.</p>
       <div className="settings-actions">
-        <button className="btn primary" disabled={!personalSupported || !status?.installed || personalBusy || configuring} onClick={() => void openPersonal(false)}>Открыть личный браузер</button>
+        {personalSupported && <button className="btn primary" onClick={() => { setPersonalError(""); void browserNative("browser_personal_panel").then(() => store.setUi({settingsOpen:false,browserOpen:false})).catch(e=>setPersonalError(message(e))); }}>Личный браузер справа</button>}
+        <button className="btn" disabled={!personalSupported || !status?.installed || personalBusy || configuring} onClick={() => void openPersonal(false)}>Открыть личный браузер</button>
         <button className="btn" disabled={!personalSupported || !status?.installed || personalBusy || configuring} onClick={() => void openPersonal(true)}>Управлять паролями</button>
       </div>
       {!personalSupported && <p className="settings-muted">Личный браузер с паролями недоступен в этой версии приложения.</p>}

@@ -243,6 +243,7 @@ pub fn run() {
             browser::browser_start,
             browser::browser_open,
             browser::personal::browser_personal_open,
+            browser::personal::browser_personal_panel,
             browser::browser_view,
             browser::browser_presence,
             browser::browser_session,

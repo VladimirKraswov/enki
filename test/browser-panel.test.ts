@@ -8,7 +8,7 @@ vi.mock("../src/browser/integration", () => ({ browserNative: fake.invoke }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: async (_name: string, handler: (event: {payload:any}) => void) => {
   fake.monitorEvent = handler; return () => { fake.monitorEvent = undefined; };
 } }));
-vi.mock("../src/native/platform", () => ({ isNative: () => fake.native }));
+vi.mock("../src/native/platform", () => ({ isNative: () => fake.native, platform: () => 'macos' }));
 vi.mock("../src/state/store", () => ({ useAppState: () => fake.state, useAppSelector: (select: (state: any) => unknown) => select(fake.state), store: {
   get state() { return fake.state; }, engineIdFor: () => "opencode", currentHost: () => fake.host, setUi: fake.setUi, setBrowserSettings: fake.setBrowserSettings, setLayout: fake.setLayout,
 } }));

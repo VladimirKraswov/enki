@@ -4,6 +4,13 @@ mod artifact;
 mod build_runtime_resources;
 mod native_fingerprint;
 fn main() {
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        cc::Build::new()
+            .file("src/browser/personal_surface.m")
+            .flag("-fobjc-arc")
+            .compile("personal_surface");
+        println!("cargo:rustc-link-lib=framework=WebKit");
+    }
     let lock: serde_json::Value = serde_json::from_slice(
         &std::fs::read("resources/agent/runtime-lock.json").expect("pinned runtime lock"),
     )

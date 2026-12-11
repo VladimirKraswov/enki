@@ -8,7 +8,7 @@ import { browserPoint, parseFrame, frameForSession, olderBrowserFrame, browserCh
 import { BrowserPixels } from "../browser/pixels";
 import { InputQueue, TEXT_LIMIT_BYTES, WHEEL_LIMIT, textBytes } from "../browser/inputQueue";
 import { fileChooserOpen, subscribeFileChooser } from "../attachments/composerBridge";
-import { isNative } from "../native/platform";
+import { isNative, platform } from "../native/platform";
 import { isLocalComputer } from "../state/computer";
 import { store, useAppSelector } from "../state/store";
 import type { AppState } from "../state/types";
@@ -372,7 +372,7 @@ export function BrowserPanel() {
         <button role="tab" aria-selected={tab.active} disabled={locked} title={tab.title || "Новая вкладка"} onClick={() => input("select", { index: tab.index })}><Icon name="browser" size={14}/><span>{tab.title || "Новая вкладка"}</span></button>
         <button aria-label={`Закрыть вкладку ${tab.title || tab.index + 1}`} disabled={locked} onClick={() => input("close", { index: tab.index })}><Icon name="close" size={12}/></button>
       </div>)}{!frame?.tabs.length && <span className="browser-empty-tab">Браузер</span>}<button className="icon-btn" aria-label="Новая вкладка браузера" disabled={!local || locked} onClick={() => input("new")}><Icon name="plus" size={16}/></button></div>
-      <div className="browser-window-actions"><button className="icon-btn" aria-label="Вынести браузер в окно наблюдения" title="Отдельное окно только для наблюдения" disabled={!local || detaching || resizing || changingMode || working || scrolling} onClick={() => void detach()}><Icon name="popout" size={16}/></button><button className="icon-btn" aria-label={expanded ? "Свернуть браузер" : "Развернуть браузер"} aria-pressed={expanded} onClick={() => setExpanded(!expanded)}><Icon name="expand" size={15}/></button><button className="icon-btn" aria-label="Закрыть панель браузера" onClick={() => { presentations.set(presentationKey(), "hidden"); store.setUi({ browserOpen: false }); }}><Icon name="panel" size={16}/></button></div>
+      <div className="browser-window-actions">{isNative() && platform() === "macos" && <button className="icon-btn" title="Личный браузер справа" aria-label="Личный браузер справа" onClick={() => { void browserNative("browser_personal_panel").then(() => store.setUi({ browserOpen:false })).catch(e => setError(String(e))); }}><Icon name="browser" size={16}/></button>}<button className="icon-btn" aria-label="Вынести браузер в окно наблюдения" title="Отдельное окно только для наблюдения" disabled={!local || detaching || resizing || changingMode || working || scrolling} onClick={() => void detach()}><Icon name="popout" size={16}/></button><button className="icon-btn" aria-label={expanded ? "Свернуть браузер" : "Развернуть браузер"} aria-pressed={expanded} onClick={() => setExpanded(!expanded)}><Icon name="expand" size={15}/></button><button className="icon-btn" aria-label="Закрыть панель браузера" onClick={() => { presentations.set(presentationKey(), "hidden"); store.setUi({ browserOpen: false }); }}><Icon name="panel" size={16}/></button></div>
     </header>
     {!local ? <p role="status">Браузер доступен только на этом компьютере, когда управление включено.</p> : <>
       <form className="browser-address" onSubmit={e => { e.preventDefault(); input("navigate", { url: address }); }}>
