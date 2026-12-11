@@ -11,6 +11,7 @@ import type { Broker, CapabilitiesScope } from "../control/broker.ts";
 import { Dispatcher } from "../execution/dispatcher.ts";
 import { ToolJournal } from "../execution/tools.ts";
 import { enkiExtensions } from "../extensions/enki.ts";
+import { localAgentExtension } from '../extensions/local-agent.ts';
 import { hubExchangeExtension } from "../extensions/hub-exchange.ts";
 import { hubRemoteExtension } from "../extensions/hub-remote.ts";
 import type { ServerStatus } from "../../../shared/pi-extension.ts";
@@ -485,6 +486,7 @@ export class Runtime {
             this.mcpReports.set(record.id, snapshot);
             this.journal.append(record.directory, record.id, { type: "mcp.status", properties: { sessionID: record.id, servers: snapshot.servers, ...(error ? { error } : {}) } });
           } }),
+        localAgentExtension(this, record.id),
         hubExchangeExtension(this.config.broker, record.id, () => this.registry.live(record.id)?.activeGoal()),
         // Cross-device control is a Workshop capability. Registering it in
         // every normal chat would add its schema to every context budget.
