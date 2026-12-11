@@ -31,7 +31,7 @@ const UPDATE_PARAMS = Type.Object({
   wait: Type.Optional(Type.Object({ operation: Type.String({ minLength: 1, maxLength: 220, description: 'Точный прежний ID задания или путь частичной загрузки, без секретов' }), minutes: Type.Integer({ minimum: 1, maximum: 60 }) }, { additionalProperties: false })),
   blocker: Type.Optional(Type.String({ minLength: 1, maxLength: 220 })),
   steps: Type.Array(Type.Object({
-    id: Type.Optional(Type.String({ pattern: '^G[1-8]$' })),
+    id: Type.Optional(Type.String({ pattern: '^G[1-8]$', description: 'В новом плане опусти id; для сохранённого этапа скопируй id из get_goal.' })),
     title: Type.String({ minLength: 1, maxLength: 200 }),
     complete: Type.Boolean(),
     evidence: Type.String({ maxLength: 220 }),
@@ -117,13 +117,17 @@ export class FinishGoal {
       if (this.steps.length > 0 && (next.length !== this.steps.length || this.steps.some(step => !next.some(row => row.id === step.id && row.title === step.title)))) {
         throw new Error('Передайте все существующие этапы с прежними ID и заголовками.');
       }
-      if (!this.steps.length && next.some(row => row.id)) throw new Error('Для нового плана не задавайте ID: их назначит Enki.');
+      if (!this.steps.length && next.some((row, i) => row.id !== undefined && row.id !== `G${i + 1}`)) throw new Error('Для нового плана опустите ID: Enki назначает G1, G2 и далее по порядку.');
     }
     if (input.state === 'done' && (next.some(row => !row.complete) || this.hasPendingHub())) {
       throw new Error('Цель не закрыта: остались незавершённые этапы или неподтверждённые команды Hub.');
     }
-    if (input.wait && (input.state !== 'continue' || !input.wait.operation.trim() || next.every(s => s.complete) || !this.canWake(Date.now() + input.wait.minutes * 60_000))) throw new Error('Ожидание требует открытого этапа, прежнего ID и оставшегося бюджета (24 часа, 96 пробуждений).');
-    this.wait = input.wait ? { ...input.wait, operation: input.wait.operation.trim() } : undefined;
+    // A terminal report can carry a stale copy of the previous wait. It never authorizes a wake.
+    const wait = input.state === 'continue' ? input.wait : undefined;
+    if (wait && !wait.operation.trim()) throw new Error('Для ожидания нужен ID исходной операции или путь. Если ждать нечего, опустите wait.');
+    if (wait && next.every(s => s.complete)) throw new Error('Все этапы закрыты: проверьте результат и отправьте done без wait.');
+    if (wait && !this.canWake(Date.now() + wait.minutes * 60_000)) throw new Error('Исчерпан бюджет ожидания (24 часа, 96 пробуждений).');
+    this.wait = wait ? { ...wait, operation: wait.operation.trim() } : undefined;
     if (next.length) this.steps = next.map((row, i) => ({ ...row, id: row.id ?? `G${i + 1}` }));
     this.reportState = input.state;
     this.blocker = input.state === 'blocked' ? blocker : undefined;

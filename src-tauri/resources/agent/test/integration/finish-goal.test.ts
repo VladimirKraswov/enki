@@ -77,6 +77,19 @@ it('continues using the tool report rather than the prose, on the same goal and 
   expect((await owner.waitReceipt('after-goal', ['completed', 'failed'])).state).toBe('completed');
 });
 
+it('accepts canonical first-plan IDs without allowing substitution, and never arms a terminal wait', () => {
+  const goal = new FinishGoal();
+  const ref = { goalId:goal.id, revision:0 };
+  const steps = ['A','B'].map((title,i) => ({ title,id:`G${i+1}`,complete:true,evidence:'checked' }));
+  const wait = { operation:'fixture',minutes:1 };
+  expect(() => goal.report({...ref,state:'continue',steps:[steps[1],steps[0]],wait})).toThrow();
+  expect(() => goal.report({...ref,state:'done',steps:[steps[0],{...steps[1],complete:false}],wait})).toThrow();
+  expect(goal.view().revision).toBe(0);
+  expect(goal.report({...ref,state:'done',steps,wait})).toMatchObject({state:'done',revision:1,wait:undefined});
+  const blocked = new FinishGoal();
+  expect(blocked.report({goalId:blocked.id,revision:0,state:'blocked',blocker:'choose',steps:[],wait})).toMatchObject({state:'blocked',wait:undefined});
+});
+
 it('rejects stale or substituted plans and cannot close with pending Hub work', () => {
   const goal = new FinishGoal(0, 'Проверить');
   const steps = [{ title: 'Подготовка', complete: true, evidence: 'Файл проверен' }, { title: 'Проверка', complete: true, evidence: 'Тест прошёл' }];
