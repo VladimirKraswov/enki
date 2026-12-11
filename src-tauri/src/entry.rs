@@ -6,6 +6,16 @@ pub fn run_cli() {
             eprintln!("enki-build-job: {error}");
             std::process::exit(2);
         }
+    } else if std::env::args().nth(1).as_deref() == Some("--pi-branch-index") {
+        if crate::pi_branch_index::cli().is_err() {
+            eprintln!("Некорректный индекс истории Pi.");
+            std::process::exit(1);
+        }
+    } else if std::env::args().nth(1).as_deref() == Some("--session-snapshot") {
+        if crate::session_snapshot::cli().is_err() {
+            eprintln!("Не удалось создать снимок сессий.");
+            std::process::exit(1);
+        }
     } else if std::env::args().nth(1).as_deref() == Some("--image-state-lock") {
         if let Err(error) = crate::image_context::state_lock_cli() {
             eprintln!("{error}");

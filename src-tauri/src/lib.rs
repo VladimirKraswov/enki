@@ -25,10 +25,12 @@ mod media_helper;
 mod migration;
 mod model_credentials;
 mod paths;
+mod pi_branch_index;
 mod pricing;
 mod process;
 pub mod runtime;
 mod runtime_ui;
+mod session_snapshot;
 mod sound;
 mod storage_info;
 mod storage_location;
@@ -106,6 +108,7 @@ pub fn run() {
             tray::show(app);
         }))
         .manage(hosts::Hosts::default())
+        .manage(attachments::Uploads::default())
         .manage(runtime::RuntimeSupervisor::default())
         .manage(runtime_ui::UiAuthority::default())
         .manage(lifecycle::Lifecycle::default())
@@ -229,6 +232,8 @@ pub fn run() {
             updates::app_update,
             hub_updates::hub_update,
             tray::runtime_quit_ready,
+            attachments::archive_chunk,
+            attachments::archive_discard,
             attachments::stage_archive,
             attachments::archive_access,
             hub::hub_config,

@@ -13,6 +13,9 @@
 // fails closed. Originals and legacy import archives are never touched.
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
+import { execFile } from 'node:child_process';
+import { sessionIoHelper } from './session-io-helper.ts';
+import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 import path from "node:path";
 import { DATA_LAYOUT, SESSION_LAYOUT } from "./paths.ts";
 import { syncOwnedDirectory as syncDirectory, syncOwnedFile as fsyncFile } from "./owned-sync.ts";
@@ -26,8 +29,8 @@ const NOFOLLOW = fs.constants.O_NOFOLLOW ?? 0;
 const UNEXPECTED_ENTRY = "Хранилище сессий содержит неожиданный элемент; копия обновления не создана.";
 const UNEXPECTED_FILE = "Хранилище сессий содержит неожиданный файл; копия обновления не создана.";
 
-function sha256File(file: string): string {
-  const fd = fs.openSync(file, fs.constants.O_RDONLY | NOFOLLOW), hash = createHash("sha256"), buffer = Buffer.alloc(1024 * 1024);
+function sha256File(file: string, buffer: Buffer): string {
+  const fd = fs.openSync(file, fs.constants.O_RDONLY | NOFOLLOW), hash = createHash("sha256");
   try { for (;;) { const read = fs.readSync(fd, buffer); if (!read) break; hash.update(buffer.subarray(0, read)); } } finally { fs.closeSync(fd); }
   return hash.digest("hex");
 }
@@ -93,7 +96,7 @@ function parents(root: string, files: string[]): string[] {
  * Throws (never a partial success) on unexpected entries or limits. */
 export function snapshotSessions(data: string, id: string): SessionSnapshot {
   const live = path.join(data, DATA_LAYOUT.sessions), directory = backupDirectory(data, id), target = path.join(directory, DATA_LAYOUT.sessions);
-  const files = liveSessionFiles(live), entries: Entry[] = []; let bytes = 0;
+  const files = liveSessionFiles(live), entries: Entry[] = [], buffer = Buffer.allocUnsafe(1024 * 1024); let bytes = 0;
   fs.mkdirSync(target, { mode: 0o700 });
   for (const relative of files) {
     const parts = relative.split("/"), copy = path.join(target, ...parts);
@@ -101,8 +104,44 @@ export function snapshotSessions(data: string, id: string): SessionSnapshot {
     fs.copyFileSync(path.join(live, ...parts), copy, fs.constants.COPYFILE_EXCL); fs.chmodSync(copy, 0o600); fsyncFile(copy);
     const size = fs.statSync(copy).size; bytes += size;
     if (entries.length >= SNAPSHOT_LIMITS.files || bytes > SNAPSHOT_LIMITS.bytes) throw new Error("Сессии превышают предел копии обновления.");
-    entries.push({ path: relative, sha256: sha256File(copy), bytes: size });
+    entries.push({ path: relative, sha256: sha256File(copy, buffer), bytes: size });
   }
+  return finishSnapshot(directory,target,files,entries,bytes);
+}
+
+/** Desktop copy holds the caller's fence while filesystem I/O runs outside the JS runtime. */
+export async function snapshotSessionsForUpdate(data: string, id: string): Promise<SessionSnapshot> {
+  const helper = sessionIoHelper();
+  if (!helper) return portableSnapshotWorker(data,id); // no desktop executable on a standalone host
+  const directory=backupDirectory(data,id),target=path.join(directory,DATA_LAYOUT.sessions);
+  const files=liveSessionFiles(path.join(data,DATA_LAYOUT.sessions));
+  if (files.length>SNAPSHOT_LIMITS.files) throw new Error('Слишком много файлов сессий.');
+  fs.mkdirSync(target,{mode:0o700});
+  const output=await new Promise<string>((resolve,reject)=>{
+    const child=execFile(helper,['--session-snapshot',data,id],{encoding:'utf8',maxBuffer:SNAPSHOT_LIMITS.manifest,timeout:30*60_000,windowsHide:true},(err,stdout)=>err?reject(new Error('Не удалось создать снимок сессий.')):resolve(stdout));
+    child.stdin!.on('error',()=>{/* exit status is authoritative */});child.stdin!.end(JSON.stringify(files));
+  });
+  const entries:Entry[]=JSON.parse(output);
+  if(!Array.isArray(entries)||entries.length!==files.length||!entries.every((e,i)=>e?.path===files[i]&&Number.isSafeInteger(e.bytes)&&e.bytes>=0&&/^[a-f0-9]{64}$/.test(e.sha256))) throw new Error('Неверный ответ при копировании сессий.');
+  const bytes=entries.reduce((sum,e)=>sum+e.bytes,0);if(bytes>SNAPSHOT_LIMITS.bytes)throw new Error('Слишком большой снимок сессий.');
+  return finishSnapshot(directory,target,files,entries,bytes);
+}
+// daemon-control.js already contains this SDK-free module in the verified runtime bundle.
+// Tests using source modules run the same module directly with pinned Node's TS support.
+function portableSnapshotWorker(data: string,id: string): Promise<SessionSnapshot> {
+  const entry=import.meta.url.endsWith('.ts') ? new URL(import.meta.url) : new URL('./daemon-control.js',import.meta.url);
+  return new Promise((resolve,reject)=>{
+    const worker=new Worker(entry,{execArgv:[],workerData:{kind:'enki-session-copy-v1',data,id}});
+    let receipt: SessionSnapshot | undefined;
+    worker.once('message',(value:unknown)=>{if(validSnapshot(value))receipt=value;});
+    worker.once('error',reject);
+    worker.once('exit',code=>{if(code===0 && receipt)resolve(receipt);else reject(new Error('Не удалось завершить копирование сессий.'));});
+  });
+}
+if (!isMainThread && workerData?.kind==='enki-session-copy-v1') {
+  parentPort!.postMessage(snapshotSessions(workerData.data,workerData.id));
+}
+function finishSnapshot(directory:string,target:string,files:string[],entries:Entry[],bytes:number): SessionSnapshot {
   for (const dir of parents(target, files)) syncDirectory(dir);
   // Schema 1 stays byte-compatible for shard-only stores; nested Pi CLI paths need 2.
   const schema = files.some(file => !validSessionPath(file, 1)) ? 2 : 1;
@@ -141,13 +180,14 @@ export function verifySessionSnapshot(data: string, id: string, expected: Sessio
   const parsed = JSON.parse(text.toString("utf8")) as { schema?: unknown; files?: unknown };
   if ((parsed?.schema !== 1 && parsed?.schema !== 2) || !Array.isArray(parsed.files) || Object.keys(parsed).length !== 2) throw new Error("Paired session manifest is invalid");
   const schema: 1 | 2 = parsed.schema === 2 ? 2 : 1, entries = parsed.files as Entry[], seen = new Set<string>(), root = path.join(directory, DATA_LAYOUT.sessions); let bytes = 0;
+  const buffer = Buffer.allocUnsafe(1024 * 1024);
   for (const entry of entries) {
     if (!entry || typeof entry !== "object" || Array.isArray(entry)) throw new Error("Paired session manifest is invalid");
     if (Object.keys(entry).sort().join() !== "bytes,path,sha256" || typeof entry.path !== "string" || !validSessionPath(entry.path, schema) || seen.has(entry.path)
       || typeof entry.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(entry.sha256) || !Number.isSafeInteger(entry.bytes) || entry.bytes < 0) throw new Error("Paired session manifest is invalid");
     seen.add(entry.path); bytes += entry.bytes;
     const copy = path.join(root, ...entry.path.split("/"));
-    if (!fs.lstatSync(copy).isFile() || fs.statSync(copy).size !== entry.bytes || sha256File(copy) !== entry.sha256) throw new Error("Paired session snapshot integrity failed");
+    if (!fs.lstatSync(copy).isFile() || fs.statSync(copy).size !== entry.bytes || sha256File(copy, buffer) !== entry.sha256) throw new Error("Paired session snapshot integrity failed");
   }
   if (entries.length !== expected.files || bytes !== expected.bytes) throw new Error("Paired session snapshot does not match its receipt");
   for (const file of copiedFiles(root)) if (!seen.has(file)) throw new Error("Paired session snapshot has unlisted files");
@@ -163,11 +203,12 @@ export function restoreSessionSnapshot(data: string, id: string, expected: Sessi
   const staging = path.join(data, `.restore-sessions-${randomUUID()}`), live = path.join(data, DATA_LAYOUT.sessions);
   fs.mkdirSync(staging, { mode: 0o700 });
   try {
+    const buffer = Buffer.allocUnsafe(1024 * 1024);
     for (const entry of entries) {
       const parts = entry.path.split("/"), copy = path.join(staging, ...parts);
       fs.mkdirSync(path.dirname(copy), { recursive: true, mode: 0o700 });
       fs.copyFileSync(path.join(source, ...parts), copy, fs.constants.COPYFILE_EXCL); fs.chmodSync(copy, 0o600); fsyncFile(copy);
-      if (sha256File(copy) !== entry.sha256) throw new Error("Paired session snapshot changed during restoration");
+      if (sha256File(copy, buffer) !== entry.sha256) throw new Error("Paired session snapshot changed during restoration");
     }
     for (const dir of parents(staging, entries.map(entry => entry.path))) syncDirectory(dir);
     fs.mkdirSync(preserved, { recursive: true, mode: 0o700 });

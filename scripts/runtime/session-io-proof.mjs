@@ -1,0 +1,16 @@
+// Run with pinned Node (--experimental-transform-types) and the candidate desktop executable.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';import os from 'node:os';import path from 'node:path';import {randomUUID} from 'node:crypto';
+import { snapshotSessions,snapshotSessionsForUpdate,verifySessionSnapshot,restoreSessionSnapshot } from '../../src-tauri/resources/agent/src/platform/update-snapshot.ts';
+import { validatePiBytes } from '../../src-tauri/resources/agent/src/legacy/pi-jsonl.ts';
+const helper=process.argv[2];assert.ok(helper&&path.isAbsolute(helper));const root=fs.mkdtempSync(path.join(os.tmpdir(),'enki-session-io-'));
+try {
+const timestamp='2025-01-01T00:00:00Z',rows=[{type:'session',version:3,id:'fixture',cwd:'/fixture',timestamp}];
+for(let i=0;i<20000;i++) rows.push({...((i>2000)?{type:'compaction',firstKeptEntryId:'n0',summary:'fixture',tokensBefore:10}:{type:'session_info'}),id:`n${i}`,parentId:i?`n${i-1}`:null,timestamp});
+const raw=Buffer.from(rows.map(x=>JSON.stringify(x)).join('\n'));let start=performance.now();assert.ok(!process.argv.includes('--session-io-helper'));const reference=validatePiBytes(raw);const slow=performance.now()-start;
+process.argv.push('--session-io-helper',helper);start=performance.now();assert.deepEqual(validatePiBytes(raw),reference);console.log('Pi reference/native ms',slow.toFixed(1),(performance.now()-start).toFixed(1));
+rows.at(-1).parentId=null;assert.throws(()=>validatePiBytes(Buffer.from(rows.map(x=>JSON.stringify(x)).join('\n'))),e=>e.code==='compaction_not_ancestor'&&e.line===20001);
+const ids=[randomUUID(),randomUUID(),randomUUID()];for(const id of ids)fs.mkdirSync(path.join(root,'update-backups',id),{recursive:true});const relative='0123456789abcdef/a.jsonl',live=path.join(root,'sessions',relative);fs.mkdirSync(path.dirname(live),{recursive:true});fs.writeFileSync(live,raw);const extra=path.join(root,'sessions','pi-cli','pi-legacy-'+'0'.repeat(48));fs.mkdirSync(extra,{recursive:true});fs.writeFileSync(path.join(extra,'session.jsonl'),raw);
+const first=snapshotSessions(root,ids[0]);process.argv.splice(-2);const portable=await snapshotSessionsForUpdate(root,ids[2]);assert.deepEqual(portable,first);process.argv.push('--session-io-helper',helper);let tick=0;const timer=setInterval(()=>tick++,1);let second;try{second=await snapshotSessionsForUpdate(root,ids[1]);}finally{clearInterval(timer);}assert.deepEqual(second,first);assert.ok(tick>0);assert.deepEqual(fs.readFileSync(path.join(root,'update-backups',ids[0],'sessions.json')),fs.readFileSync(path.join(root,'update-backups',ids[1],'sessions.json')));assert.equal(verifySessionSnapshot(root,ids[1],second).length,2);
+fs.writeFileSync(live,'new live data');restoreSessionSnapshot(root,ids[1],second,path.join(root,'preserved'));assert.deepEqual(fs.readFileSync(live),raw);assert.equal(fs.readFileSync(path.join(root,'preserved','sessions',relative),'utf8'),'new live data');fs.appendFileSync(path.join(root,'update-backups',ids[1],'sessions',relative),'bad');assert.throws(()=>verifySessionSnapshot(root,ids[1],second),/integrity/);console.log('snapshot manifest byte-identical; heartbeat ticks',tick,'; restore, preserved live data and corruption rejection passed');
+}finally{fs.rmSync(root,{recursive:true,force:true});}

@@ -126,10 +126,30 @@ pub fn output_with_input_timeout(
     max_bytes: u64,
     input: Option<Vec<u8>>,
 ) -> Result<Output, RunError> {
+    run_with_stdin(command, limit, max_bytes, input, None)
+}
+
+pub fn output_with_file_timeout(
+    command: &mut Command,
+    limit: Duration,
+    max_bytes: u64,
+    file: std::fs::File,
+) -> Result<Output, RunError> {
+    run_with_stdin(command, limit, max_bytes, None, Some(file))
+}
+fn run_with_stdin(
+    command: &mut Command,
+    limit: Duration,
+    max_bytes: u64,
+    input: Option<Vec<u8>>,
+    file: Option<std::fs::File>,
+) -> Result<Output, RunError> {
     own_process_group(command);
     hide_console(command);
     let mut child = command
-        .stdin(if input.is_some() {
+        .stdin(if let Some(file) = file {
+            Stdio::from(file)
+        } else if input.is_some() {
             Stdio::piped()
         } else {
             Stdio::null()

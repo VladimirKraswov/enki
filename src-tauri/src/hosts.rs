@@ -114,12 +114,22 @@ fn ssh_probe(target: &str) -> Result<Command, String> {
     Ok(command)
 }
 
+fn archive_receiver(id: &str, size: usize) -> Result<String, String> {
+    if !crate::attachments::validate_id(id) {
+        return Err("Некорректное вложение.".into());
+    }
+    Ok(format!(
+        r#"set -e; umask 077; root="$HOME/.local/share/enki/attachments"; test ! -L "$root"; mkdir -p -- "$root"; d="$root/{id}"; mkdir -- "$d"; trap 'rm -f -- "$d/archive.zip.part"; rmdir -- "$d" 2>/dev/null || :' 0; trap 'exit 1' HUP INT TERM; cat > "$d/archive.zip.part"; test "$(wc -c < "$d/archive.zip.part")" -eq {size}; mv -- "$d/archive.zip.part" "$d/archive.zip"; printf '%s\n' "$d/archive.zip""#
+    ))
+}
+
 pub(crate) fn upload_archive(
     hosts: &Hosts,
     target: &str,
     endpoint: &str,
     id: &str,
-    bytes: &[u8],
+    file: std::fs::File,
+    size: usize,
 ) -> Result<String, String> {
     if !crate::attachments::validate_id(id) {
         return Err("Некорректное вложение.".into());
@@ -136,17 +146,14 @@ pub(crate) fn upload_archive(
     }
     let mut command = ssh_probe(target)?;
     // Only validated UUID and numeric byte count are interpolated; original names never reach a shell.
-    let script = format!("umask 077; root=\"$HOME/.local/share/enki/attachments\"; test ! -L \"$root\" && mkdir -p -- \"$root\" && d=\"$root/{id}\" && mkdir -- \"$d\" && cat > \"$d/archive.zip.part\" && test \"$(wc -c < \"$d/archive.zip.part\")\" -eq {} && mv -- \"$d/archive.zip.part\" \"$d/archive.zip\" && printf '%s\\n' \"$d/archive.zip\"", bytes.len());
+    let script = archive_receiver(id, size)?;
     command.arg(target).arg(script);
-    let output = crate::process::output_with_input_timeout(
-        &mut command,
-        Duration::from_secs(60),
-        8192,
-        Some(bytes.to_vec()),
-    )
-    .map_err(|_| {
-        "Не удалось передать архив через SSH. Повторите после проверки подключения.".to_string()
-    })?;
+    let output =
+        crate::process::output_with_file_timeout(&mut command, Duration::from_secs(60), 8192, file)
+            .map_err(|_| {
+                "Не удалось передать архив через SSH. Повторите после проверки подключения."
+                    .to_string()
+            })?;
     if !output.status.success() {
         return Err("SSH не подтвердил сохранение архива.".into());
     }
@@ -471,6 +478,34 @@ async fn open_tunnel(target: &str, port: u16, state: &Hosts) -> Result<String, S
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    #[test]
+    fn archive_receiver_keeps_complete_bytes_and_discards_a_short_transfer() {
+        use std::io::{Seek, Write};
+        let home = tempfile::tempdir().unwrap();
+        let id = "12345678-1234-4321-8123-123456789abc";
+        let dir = home.path().join(".local/share/enki/attachments").join(id);
+        let send = |size| {
+            let mut f = tempfile::tempfile().unwrap();
+            f.write_all(b"PK\x03\x04test").unwrap();
+            f.rewind().unwrap();
+            let mut cmd = Command::new("/bin/sh");
+            cmd.env("HOME", home.path())
+                .args(["-c", &archive_receiver(id, size).unwrap()]);
+            crate::process::output_with_file_timeout(&mut cmd, Duration::from_secs(5), 8192, f)
+                .unwrap()
+                .status
+                .success()
+        };
+        assert!(!send(9));
+        assert!(!dir.exists());
+        assert!(send(8));
+        assert!(!send(8));
+        assert_eq!(
+            std::fs::read(dir.join("archive.zip")).unwrap(),
+            b"PK\x03\x04test"
+        );
+    }
     #[test]
     fn ssh_targets_are_arguments_not_commands() {
         for ok in ["vm-v100", "user@192.168.31.2", "user@[::1]"] {

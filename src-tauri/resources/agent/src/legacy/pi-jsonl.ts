@@ -3,7 +3,9 @@
 // deliberately not a reader for an owner's original transcript.
 import { createHash } from "node:crypto";
 import path from "node:path";
-import { TextDecoder } from "node:util";
+import { isUtf8 } from "node:buffer";
+import { spawnSync } from 'node:child_process';
+import { sessionIoHelper } from '../platform/session-io-helper.ts';
 
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 export type ObjectValue = { [key: string]: Json };
@@ -127,18 +129,24 @@ function entryShape(entry: ObjectValue, version: number, line: number): void {
 /** Checks every nonempty physical line, not just the selected SDK leaf. */
 export function validatePiBytes(bytes: Uint8Array, expected: { id?: string; cwd?: string } = {}): PiDocument {
   if (!bytes.byteLength || bytes.byteLength > MAX_TRANSCRIPT_BYTES) fail("transcript_size", 1);
-  let raw: string;
-  try { raw = new TextDecoder("utf-8", { fatal: true }).decode(bytes); } catch { fail("invalid_utf8", 1); }
-  const records: Array<{ value: ObjectValue; line: number }> = [];
-  for (const [offset, line] of raw.split("\n").entries()) {
+  if (!isUtf8(bytes)) fail("invalid_utf8", 1);
+  const buffer = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let first: {value: ObjectValue; line: number} | undefined;
+  const entries: ObjectValue[] = [], lines: number[] = [];
+  // Strip one leading BOM, as TextDecoder did, never a BOM on a later line.
+  let start = buffer[0] === 0xef && buffer[1] === 0xbb && buffer[2] === 0xbf ? 3 : 0;
+  for (let offset = 0; start < buffer.length; offset++) {
+    const newline = buffer.indexOf(10, start), end = newline < 0 ? buffer.length : newline;
+    const length = end - start, line = buffer.toString('utf8', start, end);
+    start = end + 1;
     if (!line.trim()) continue;
-    if (Buffer.byteLength(line) > MAX_LINE_BYTES) fail("line_size", offset + 1);
+    if (length > MAX_LINE_BYTES) fail("line_size", offset + 1);
     let value: unknown;
     try { value = JSON.parse(line); } catch { fail("malformed_json", offset + 1); }
     if (!object(value)) fail("nonobject_json", offset + 1);
-    records.push({ value, line: offset + 1 });
+    if (!first) first={value,line:offset+1};
+    else {entries.push(value);lines.push(offset+1);}
   }
-  const first = records.shift();
   if (!first || first.value.type !== "session") fail("missing_header", 1);
   const header = first.value, version = header.version ?? 1;
   if (version !== 1 && version !== 2 && version !== 3) fail("unsupported_version", first.line);
@@ -146,24 +154,36 @@ export function validatePiBytes(bytes: Uint8Array, expected: { id?: string; cwd?
   if (header.parentSession !== undefined && (!text(header.parentSession) || !absoluteDirectory(header.parentSession))) fail("invalid_parent_session", first.line);
   if (expected.id !== undefined && header.id !== expected.id) fail("session_identity_mismatch", first.line);
   if (expected.cwd !== undefined && header.cwd !== expected.cwd) fail("directory_identity_mismatch", first.line);
-  const entries: ObjectValue[] = [], positions = new Map<string, number>();
+  const positions = new Map<string, number>();
   const counts: Record<string, number> = {};
-  for (const [index, record] of records.entries()) {
-    const entry = record.value;
-    entryShape(entry, version, record.line);
+  for (const [index, entry] of entries.entries()) {
+    const line = lines[index];
+    entryShape(entry, version, line);
     if (version >= 2) {
-      if (!validPiId(entry.id) || !(entry.parentId === null || validPiId(entry.parentId))) fail("invalid_entry_identity", record.line);
-      if (entry.id === header.id || positions.has(entry.id)) fail("duplicate_entry_id", record.line);
-      if (entry.parentId !== null && !positions.has(entry.parentId)) fail("missing_or_forward_parent", record.line);
+      if (!validPiId(entry.id) || !(entry.parentId === null || validPiId(entry.parentId))) fail("invalid_entry_identity", line);
+      if (entry.id === header.id || positions.has(entry.id)) fail("duplicate_entry_id", line);
+      if (entry.parentId !== null && !positions.has(entry.parentId)) fail("missing_or_forward_parent", line);
       positions.set(entry.id, index);
-    } else if (entry.id !== undefined || entry.parentId !== undefined) fail("unexpected_v1_identity", record.line);
+    } else if (entry.id !== undefined || entry.parentId !== undefined) fail("unexpected_v1_identity", line);
     counts[String(entry.type)] = (counts[String(entry.type)] ?? 0) + 1;
-    entries.push(entry);
   }
+  const helper=sessionIoHelper();
+  let walked = 0, intervals: Buffer | undefined;
   function ancestor(reference: string, current: number): boolean {
     if (version === 1) return false;
+    const ref = positions.get(reference); if (ref === undefined || ref >= current) return false;
+    if (!intervals && walked > Math.max(250_000,entries.length*8) && helper && entries.length>=12_000 && entries.length<=1_048_576) {
+      // Only parent offsets cross this boundary. No JSON, paths, tool data or message text.
+      const parents=Buffer.allocUnsafe(4*entries.length);
+      for (const [i,e] of entries.entries()) parents.writeUInt32LE(e.parentId===null?0:positions.get(String(e.parentId))!+1,4*i);
+      const r=spawnSync(helper,['--pi-branch-index'],{input:parents,maxBuffer:8*entries.length+1024,timeout:30_000,windowsHide:true});
+      if(r.status!==0||r.stdout.length!==8*entries.length)throw new Error('Не удалось проверить ветви истории Pi.');
+      intervals=r.stdout;
+    }
+    if(intervals){const point=intervals.readUInt32LE(8*current);return intervals.readUInt32LE(8*ref)<point&&point<intervals.readUInt32LE(8*ref+4);}
     let cursor = entries[current].parentId;
     while (typeof cursor === "string") {
+      walked++;
       if (cursor === reference) return true;
       const index = positions.get(cursor);
       if (index === undefined) return false;
@@ -171,8 +191,16 @@ export function validatePiBytes(bytes: Uint8Array, expected: { id?: string; cwd?
     }
     return false;
   }
+  const calls = new Map<string, Map<string, number[]>>();
   for (const [index, entry] of entries.entries()) {
-    const line = records[index].line;
+    const line = lines[index];
+    if (entry.type === 'message' && object(entry.message) && entry.message.role === 'assistant' && Array.isArray(entry.message.content)) {
+      for (const block of entry.message.content) if (object(block) && block.type === 'toolCall' && typeof block.id === 'string' && typeof block.name === 'string') {
+        let names = calls.get(block.id); if (!names) calls.set(block.id, names = new Map());
+        let indices = names.get(block.name); if (!indices) names.set(block.name, indices = []);
+        indices.push(index);
+      }
+    }
     if (entry.type === "compaction") {
       if (version === 1) { if (Number(entry.firstKeptEntryIndex) > index) fail("compaction_not_ancestor", line); }
       else if (!ancestor(String(entry.firstKeptEntryId), index)) fail("compaction_not_ancestor", line);
@@ -181,10 +209,8 @@ export function validatePiBytes(bytes: Uint8Array, expected: { id?: string; cwd?
     if (entry.type === "branch_summary" && (positions.get(String(entry.fromId)) ?? Infinity) >= index) fail("branch_target_missing", line);
     if (object(entry.message) && entry.message.role === "toolResult") {
       const result = entry.message;
-      const found = entries.some((candidate, before) => before < index && (version === 1 || ancestor(String(candidate.id), index))
-        && candidate.type === "message" && object(candidate.message) && candidate.message.role === "assistant"
-        && Array.isArray(candidate.message.content) && candidate.message.content.some(block => object(block)
-          && block.type === "toolCall" && block.id === result.toolCallId && block.name === result.toolName));
+      const candidates = calls.get(String(result.toolCallId))?.get(String(result.toolName));
+      const found = candidates?.some(before => version === 1 || ancestor(String(entries[before].id), index));
       if (!found) fail("tool_result_not_on_branch", line);
     }
   }

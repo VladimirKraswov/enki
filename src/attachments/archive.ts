@@ -6,7 +6,7 @@ import { isNative } from '../native/platform';
 export interface ArchiveReference {
   version: 1; name: string; path: string; url: string; size: number; sha256: string; remote: boolean;
 }
-export type ArchiveStager = (file: DraftAttachment) => Promise<ArchiveReference>;
+export type ArchiveStager = (file: DraftAttachment, signal?: AbortSignal) => Promise<ArchiveReference>;
 export function archiveReference(value: unknown): ArchiveReference | undefined {
   if (!value || typeof value !== 'object') return;
   const v = value as Record<string, unknown>;
@@ -24,16 +24,27 @@ export function archiveReference(value: unknown): ArchiveReference | undefined {
   } catch { return; }
   return {version:1,name:v.name,path:v.path,url:v.url,size:v.size,sha256:v.sha256,remote:v.remote};
 }
-export async function stageArchive(file: DraftAttachment, context: {serverHome: string; sshTarget?: string; endpoint: string}): Promise<ArchiveReference> {
+export async function stageArchive(file: DraftAttachment, context: {serverHome: string; sshTarget?: string; endpoint: string}, signal?: AbortSignal): Promise<ArchiveReference> {
   if (!isNative()) throw Error('Для передачи ZIP откройте установленное приложение.');
-  const bytes = new Uint8Array(await file.blob.arrayBuffer());
-  if (bytes.length > MAX_ATTACHMENT_BYTES) throw Error('Архив больше 50 МБ.');
-  let binary = '';
-  for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
+  const size = file.blob.size;
+  if (size > MAX_ATTACHMENT_BYTES || size < 4) throw Error('Нужен ZIP-архив размером до 50 МБ.');
   const {invoke} = await import('@tauri-apps/api/core');
-  const result = archiveReference(await invoke('stage_archive', {id: crypto.randomUUID(), name: file.name,
-    data: btoa(binary), serverHome: context.serverHome, sshTarget: context.sshTarget ?? null, endpoint: context.endpoint}));
-  if (!result || result.size !== bytes.length || result.name !== file.name) throw Error('Не удалось подтвердить сохранение архива.');
+  const id = crypto.randomUUID(), chunk = 2 * 1024 * 1024;
+  let result: ArchiveReference | undefined;
+  try {
+    for (let offset = 0; offset < size; offset += chunk) {
+      signal?.throwIfAborted();
+      const bytes = await file.blob.slice(offset, offset + chunk).arrayBuffer();
+      signal?.throwIfAborted();
+      await invoke('archive_chunk', bytes, {headers: {'x-archive-id':id, 'x-archive-offset':String(offset)}});
+    }
+    signal?.throwIfAborted();
+    result = archiveReference(await invoke('stage_archive', {meta:{id, size, name:file.name, serverHome:context.serverHome, endpoint:context.endpoint, sshTarget:context.sshTarget ?? null}}));
+  } catch (error) {
+    await invoke('archive_discard', {id}).catch(() => {});
+    throw error;
+  }
+  if (!result || result.size !== size || result.name !== file.name) throw Error('Не удалось подтвердить сохранение архива.');
   return result;
 }
 const marker = /<arvela-attachment-v1>([^\n]{1,32768})<\/arvela-attachment-v1>/g;

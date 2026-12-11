@@ -37,7 +37,7 @@ import { findGit, GitService } from "../platform/git.ts";
 import { ownedSessionPath, runtimePaths, sessionDirFor, SESSION_LAYOUT, validDirectory, type RuntimePaths } from "../platform/paths.ts";
 import { PtyService, type PtyModule } from "../platform/pty.ts";
 import { openOwnedFileForSync } from "../platform/owned-sync.ts";
-import { snapshotSessions, syncDirectory, type SessionSnapshot } from "../platform/update-snapshot.ts";
+import { snapshotSessionsForUpdate, syncDirectory, type SessionSnapshot } from "../platform/update-snapshot.ts";
 import { resolveLocalPackage } from "../plugin-ui/local-packages.ts";
 import { shutdownPluginUi, type NativeUiScope } from "../plugin-ui/runtime.ts";
 import { isReadOnlyOrigin, SCHEMA_VERSION, SDK_VERSION, type MessageDTO, type ModelRef, type PromptPart, type ScheduleDTO, type SessionStatusDTO } from "../protocol.ts";
@@ -892,7 +892,7 @@ export class Runtime {
     finally { fs.closeSync(fd); }
     // Same held fence and confirmed idle: SDK sessions append synchronously, so
     // no turn can extend a JSONL file while it is copied. Paired with the DB.
-    const sessions = snapshotSessions(this.paths.data, id);
+    const sessions = await snapshotSessionsForUpdate(this.paths.data, id);
     if (!this.maintenance.isHeld() || this.draining) throw new Error("Обслуживание прервано до завершения резервной копии.");
     const receipt: UpdateBackup = { id, relativePath: `update-backups/${id}/state.sqlite`, sha256, bytes,
       schema: SCHEMA_VERSION, runtimeVersion: this.config.version, sdk: SDK_VERSION, createdAt: Date.now(), sessions };

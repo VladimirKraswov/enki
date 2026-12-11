@@ -2799,8 +2799,8 @@ class Store {
   private archiveStager(backend: AgentBackend): ArchiveStager {
     const host = this.currentHost(), endpoint = backend.endpoint;
     let paths: ReturnType<AgentBackend['paths']> | undefined;
-    return async file => stageArchive(file, {serverHome: (await (paths ??= backend.paths())).home,
-      sshTarget: host?.target, endpoint});
+    return async (file, signal) => stageArchive(file, {serverHome: (await (paths ??= backend.paths())).home,
+      sshTarget: host?.target, endpoint}, signal);
   }
 
   /**

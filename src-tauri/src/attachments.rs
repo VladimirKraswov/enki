@@ -1,7 +1,12 @@
 //! Original ZIP bytes, stored privately for either agent's own file tools.
-use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
+use std::{
+    collections::HashMap,
+    io::{Read, Seek},
+    sync::Mutex,
+    time::{Duration, Instant},
+};
 use std::{fs, io::Write, path::Path};
 use tauri::State;
 use tauri_plugin_fs::FsExt;
@@ -34,7 +39,7 @@ fn validate_zip(bytes: &[u8]) -> Result<(), String> {
     }
     Ok(())
 }
-fn save_local(root: &Path, id: &str, bytes: &[u8]) -> Result<String, String> {
+fn save_local(root: &Path, id: &str, mut bytes: impl Read) -> Result<String, String> {
     if !validate_id(id) {
         return Err("Некорректный идентификатор вложения.".into());
     }
@@ -43,35 +48,25 @@ fn save_local(root: &Path, id: &str, bytes: &[u8]) -> Result<String, String> {
     }
     fs::create_dir_all(root).map_err(|e| e.to_string())?;
     let directory = root.join(id);
-    fs::create_dir(&directory).map_err(|e| e.to_string())?;
+    let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
     {
-        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-        fs::set_permissions(&directory, fs::Permissions::from_mode(0o700))
-            .map_err(|e| e.to_string())?;
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(directory.join("archive.zip.part"))
-            .map_err(|e| e.to_string())?;
-        file.write_all(bytes)
-            .and_then(|_| file.sync_all())
-            .map_err(|e| e.to_string())?;
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
     }
-    #[cfg(not(unix))]
-    {
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(directory.join("archive.zip.part"))
-            .map_err(|e| e.to_string())?;
-        file.write_all(bytes)
-            .and_then(|_| file.sync_all())
-            .map_err(|e| e.to_string())?;
-    }
+    builder.create(&directory).map_err(|e| e.to_string())?;
     let file = directory.join("archive.zip");
-    fs::rename(directory.join("archive.zip.part"), &file).map_err(|e| e.to_string())?;
+    let mut write = || -> std::io::Result<()> {
+        let mut staged = tempfile::NamedTempFile::new_in(&directory)?;
+        std::io::copy(&mut bytes, staged.as_file_mut())?;
+        staged.as_file().sync_all()?;
+        staged.persist_noclobber(&file)?;
+        Ok(())
+    };
+    if let Err(e) = write() {
+        let _ = fs::remove_dir(&directory);
+        return Err(e.to_string());
+    }
     Ok(fs::canonicalize(file)
         .map_err(|e| e.to_string())?
         .to_string_lossy()
@@ -126,44 +121,138 @@ pub fn archive_access(
     Ok(file.to_string_lossy().into_owned())
 }
 
+struct Upload {
+    file: fs::File,
+    size: usize,
+    hash: Sha256,
+    touched: Instant,
+}
+#[derive(Default)]
+pub struct Uploads(Mutex<HashMap<String, Upload>>);
+impl Uploads {
+    fn append(&self, id: &str, offset: usize, bytes: &[u8]) -> Result<(), String> {
+        if !validate_id(id)
+            || bytes.is_empty()
+            || bytes.len() > 2 * 1024 * 1024
+            || offset > MAX_BYTES - bytes.len()
+        {
+            return Err("Некорректная часть архива.".into());
+        }
+        let mut map = self.0.lock().map_err(|e| e.to_string())?;
+        map.retain(|_, v| v.touched.elapsed() < Duration::from_secs(300));
+        if offset == 0 {
+            validate_zip(bytes)?;
+            if map.len() >= 4 || map.contains_key(id) {
+                return Err("Передача архива уже выполняется.".into());
+            }
+            map.insert(
+                id.into(),
+                Upload {
+                    file: tempfile::tempfile().map_err(|e| e.to_string())?,
+                    size: 0,
+                    hash: Sha256::new(),
+                    touched: Instant::now(),
+                },
+            );
+        }
+        let up = map
+            .get_mut(id)
+            .filter(|u| u.size == offset)
+            .ok_or("Нарушен порядок частей архива.")?;
+        if let Err(e) = up.file.write_all(bytes) {
+            map.remove(id);
+            return Err(e.to_string());
+        }
+        up.hash.update(bytes);
+        up.size += bytes.len();
+        up.touched = Instant::now();
+        Ok(())
+    }
+}
 #[tauri::command]
-pub async fn stage_archive(
+pub async fn archive_chunk(
+    request: tauri::ipc::Request<'_>,
+    uploads: State<'_, Uploads>,
+) -> Result<(), String> {
+    let headers = request.headers();
+    let id = headers
+        .get("x-archive-id")
+        .and_then(|v| v.to_str().ok())
+        .ok_or("Нет идентификатора архива.")?;
+    let offset = headers
+        .get("x-archive-offset")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.parse().ok())
+        .ok_or("Нет смещения архива.")?;
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("Нужны бинарные данные.".into());
+    };
+    uploads.append(id, offset, bytes)
+}
+#[tauri::command]
+pub fn archive_discard(id: String, uploads: State<'_, Uploads>) -> Result<(), String> {
+    uploads.0.lock().map_err(|e| e.to_string())?.remove(&id);
+    Ok(())
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ArchiveMeta {
     id: String,
     name: String,
-    data: String,
+    size: usize,
     server_home: String,
     ssh_target: Option<String>,
     endpoint: String,
+}
+#[tauri::command]
+pub async fn stage_archive(
+    meta: ArchiveMeta,
+    uploads: State<'_, Uploads>,
     hosts: State<'_, crate::hosts::Hosts>,
 ) -> Result<ArchiveReference, String> {
+    let ArchiveMeta {
+        id,
+        name,
+        size,
+        server_home,
+        ssh_target,
+        endpoint,
+    } = meta;
     if !validate_id(&id)
         || name.len() > 1024
         || name.chars().any(char::is_control)
         || !name.to_lowercase().ends_with(".zip")
-        || data.len() > MAX_BYTES.div_ceil(3) * 4
+        || !(4..=MAX_BYTES).contains(&size)
     {
         return Err("Некорректное ZIP-вложение.".into());
     }
+    let mut upload = uploads
+        .0
+        .lock()
+        .map_err(|e| e.to_string())?
+        .remove(&id)
+        .filter(|u| u.size == size)
+        .ok_or("Архив передан не полностью.")?;
     let handles = hosts.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let bytes = STANDARD.decode(data).map_err(|_| "Не удалось прочитать ZIP-вложение.")?;
-        validate_zip(&bytes)?;
+        upload.file.rewind().map_err(|e|e.to_string())?;
         let remote = ssh_target.is_some();
         let path = if let Some(target) = ssh_target {
-            crate::hosts::upload_archive(&handles, &target, &endpoint, &id, &bytes)?
+            crate::hosts::upload_archive(&handles, &target, &endpoint, &id, upload.file, size)?
         } else {
             let home = crate::paths::user_home()?;
             if fs::canonicalize(home).map_err(|e| e.to_string())? != fs::canonicalize(server_home).map_err(|e| e.to_string())? {
                 return Err("Сервер находится на другой машине. Подключитесь через SSH для передачи архива.".into());
             }
-            save_local(&crate::paths::app_data_dir()?.join("attachments"), &id, &bytes)?
+            save_local(&crate::paths::app_data_dir()?.join("attachments"), &id, upload.file)?
         };
         let url = if remote {
             let mut url = url::Url::parse("file:///").map_err(|e| e.to_string())?;
             url.set_path(&path); url
         } else { url::Url::from_file_path(&path).map_err(|_| "Некорректный путь вложения.")? };
-        Ok(ArchiveReference { version: 1, name, path, url: url.to_string(), size: bytes.len(),
-            sha256: format!("{:x}", Sha256::digest(&bytes)), remote })
+        Ok(ArchiveReference { version: 1, name, path, url: url.to_string(), size,
+            sha256: format!("{:x}", upload.hash.finalize()), remote })
     }).await.map_err(|e| e.to_string())?
 }
 
@@ -177,14 +266,14 @@ mod tests {
         let id = "12345678-1234-1234-1234-123456789abc";
         let bytes = include_bytes!("../../test/fixtures/source-archive.zip");
         validate_zip(bytes).unwrap();
-        let path = save_local(&root, id, bytes).unwrap();
+        let path = save_local(&root, id, bytes.as_slice()).unwrap();
         assert_eq!(fs::read(&path).unwrap(), bytes);
         assert!(!root.join(id).join("src/example.ts").exists());
         let url = url::Url::from_file_path(&path).unwrap().to_string();
         assert_eq!(owned_archive(&root, id, &url).unwrap(), Path::new(&path));
         assert!(owned_archive(&root, id, "file:///etc/passwd").is_err());
-        assert!(save_local(&root, id, b"other bytes").is_err());
-        assert!(save_local(&root, "../../outside", bytes).is_err());
+        assert!(save_local(&root, id, b"other bytes".as_slice()).is_err());
+        assert!(save_local(&root, "../../outside", bytes.as_slice()).is_err());
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -194,6 +283,21 @@ mod tests {
             );
         }
         fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn ordered_chunks_preserve_digest_and_reject_replay() {
+        let uploads = Uploads::default();
+        let id = "12345678-1234-1234-1234-123456789abc";
+        uploads.append(id, 0, b"PK\x03\x04").unwrap();
+        assert!(uploads.append(id, 0, b"PK\x03\x04").is_err());
+        assert!(uploads.append(id, 3, b"bad").is_err());
+        uploads.append(id, 4, b"payload").unwrap();
+        let mut u = uploads.0.lock().unwrap().remove(id).unwrap();
+        u.file.rewind().unwrap();
+        let mut buf = Vec::new();
+        u.file.read_to_end(&mut buf).unwrap();
+        assert_eq!(buf, b"PK\x03\x04payload");
+        assert_eq!(u.hash.finalize(), Sha256::digest(&buf));
     }
     #[test]
     fn refuses_non_zip_and_linked_archive_storage() {
@@ -206,7 +310,7 @@ mod tests {
             assert!(save_local(
                 &root,
                 "12345678-1234-1234-1234-123456789abc",
-                b"PK\x05\x06data"
+                b"PK\x05\x06data".as_slice()
             )
             .is_err());
             fs::remove_file(root).unwrap();

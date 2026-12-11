@@ -25,6 +25,9 @@ export function fileKind(file: Pick<DraftAttachment, "name" | "mime">): "text" |
 }
 
 function base64(bytes: Uint8Array): string {
+  // The model wire format requires base64; current WebViews encode directly from bytes.
+  const native = (bytes as Uint8Array & {toBase64?: () => string}).toBase64;
+  if (native) return native.call(bytes);
   let value = "";
   for (let i = 0; i < bytes.length; i += 8192) value += String.fromCharCode(...bytes.subarray(i, i + 8192));
   return btoa(value);
@@ -103,7 +106,7 @@ export async function prepareAttachments(
     if (kind === "unsupported") throw new Error(`Формат файла «${file.name}» не поддерживается. Выберите ZIP, изображение, PDF, аудио, видео или текстовый файл.`);
     if (kind === 'archive') {
       if (!stage) throw Error('Для передачи ZIP откройте установленное приложение.');
-      parts.push(archivePart(await stage(file)));
+      parts.push(archivePart(await stage(file, signal)));
       continue;
     }
     if (kind === "text") {

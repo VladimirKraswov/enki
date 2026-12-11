@@ -486,6 +486,9 @@ fn command(artifact: &Artifact) -> Result<Command, String> {
     // Bound the long-lived agent host separately from tools/tests it starts.
     command.arg("--max-old-space-size=1536");
     command.arg(&artifact.entry);
+    command
+        .arg("--session-io-helper")
+        .arg(std::env::current_exe().map_err(|e| e.to_string())?);
     command.args(["--data"]).arg(data_dir()?);
     if crate::paths::profile_override()?.is_none() {
         let home = crate::paths::user_home()?;
