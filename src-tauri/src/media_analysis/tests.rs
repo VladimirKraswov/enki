@@ -104,13 +104,27 @@ fn live_browser_and_mac_recordings() {
             cancel: &cancel,
         };
         if let Some(index) = primary(&probe, "video") {
-            let frames = work.frames(index, Mode::Auto, 4).unwrap();
+            let frames = work.frames(index, Mode::Auto, 4, 5.0).unwrap();
             assert_eq!(
                 frames.iter().map(|frame| frame.at_ms).collect::<Vec<_>>(),
                 [0, 3000],
                 "{name}"
             );
             assert!(frames[1].data.starts_with("data:image/jpeg;base64,/9j/"));
+            if name == "Browser.mp4" {
+                let second = tempfile::tempdir().unwrap();
+                let overview = Pipeline {
+                    tmp: second.path(),
+                    ffmpeg: work.ffmpeg.clone(),
+                    ..work
+                }
+                .frames(index, Mode::Overview, 4, 5.0)
+                .unwrap();
+                assert_eq!(
+                    overview.iter().map(|frame| frame.at_ms).collect::<Vec<_>>(),
+                    [0, 1250, 2500, 3750]
+                );
+            }
         }
         if let Some(index) = primary(&probe, "audio") {
             work.decode_audio(index, 5.0).unwrap();
@@ -160,7 +174,7 @@ fn live_hevc_screen_ocr_and_russian_speech() {
         cancel: &cancel,
     };
     let frames = work
-        .frames(primary(&probe, "video").unwrap(), Mode::Auto, 4)
+        .frames(primary(&probe, "video").unwrap(), Mode::Auto, 4, 5.0)
         .unwrap();
     assert_eq!(frames.len(), 1);
     assert_eq!(frames[0].at_ms, 0);

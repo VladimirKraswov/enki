@@ -46,6 +46,22 @@ it("shows local speaker and frame evidence without attaching the original or sen
   expect(node.textContent).toContain("Ничего не отправлено");
 });
 
+it('pages long results, finds OCR and attaches only the chosen frame without trimming the transcript', async () => {
+  const speech = Array.from({length: 61}, (_,i)=>({startMs:i*1000,endMs:i*1000+500,text:`Строка ${i}`}));
+  const frames = ['Начало','ИТОГО'].map((text,i)=>({atMs:(i+1)*1000,text,data:'data:image/jpeg;base64,/9j/'}));
+  fake.native.mockImplementation(async cmd=>cmd==='media_analysis_run'?{name:'long.mp4',durationMs:61000,video:true,audio:true,speechProcessed:true,notes:[],speech,frames}:null);
+  await act(async()=>root.render(createElement(MediaAnalysis,{initialPath:'/tmp/long.mp4',scope:'scope-A',canAttach:()=>true,close:vi.fn()})));
+  await act(async()=>pick('Разобрать локально').click());
+  const rows=()=>node.querySelectorAll('.media-analysis-timeline li');
+  expect(rows()).toHaveLength(30);await act(async()=>pick('Далее').click());expect(rows()[0].textContent).toContain('Строка 28');
+  const search=node.querySelector<HTMLInputElement>('input[type=search]')!;
+  await act(async()=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(search,'итого');search.dispatchEvent(new Event('input',{bubbles:true}));});
+  expect(rows()).toHaveLength(1);expect(rows()[0].textContent).toContain('ИТОГО');
+  await act(async()=>rows()[0].querySelector('input')!.click());await act(async()=>pick('Добавить разбор в черновик').click());
+  const [scope,files]=fake.add.mock.calls[0];expect(scope).toBe('scope-A');expect(files.map((f:File)=>f.name)).toEqual(['long.mp4.разбор.txt','кадр-02.jpg']);
+  const reader=new FileReader();const text=await new Promise<string>(resolve=>{reader.onload=()=>resolve(String(reader.result));reader.readAsText(files[0]);});expect(text).toContain('Строка 60');expect(text).not.toContain('кадр-01.jpg');expect(text).toContain('кадр-02.jpg');
+});
+
 it("does not attach to a different chat", async () => {
   await act(async () => root.render(createElement(MediaAnalysis, {initialPath:"/tmp/recording.mov", scope:"scope-A", canAttach: () => false, close:vi.fn()})));
   await act(async () => pick("Разобрать локально").click());

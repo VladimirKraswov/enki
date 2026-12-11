@@ -59,6 +59,7 @@ enum Mode {
     Auto,
     Audio,
     Screen,
+    Overview,
 }
 
 #[derive(Deserialize)]
@@ -294,14 +295,25 @@ impl Pipeline<'_> {
         ffmpeg_input(&mut command, self.path);
         command
     }
-    fn frames(&self, stream: u32, mode: Mode, max_frames: u8) -> Result<Vec<Frame>, String> {
+    fn frames(
+        &self,
+        stream: u32,
+        mode: Mode,
+        max_frames: u8,
+        duration: f64,
+    ) -> Result<Vec<Frame>, String> {
         let change = if matches!(mode, Mode::Auto) {
             "0.16"
         } else {
             "0.07"
         };
         // Preserve source PTS through the detector; export only distinct sampled views.
-        let filter = format!("select='isnan(prev_selected_t)+gte(t-prev_selected_t,0.5)',scale=1440:1440:force_original_aspect_ratio=decrease,select='isnan(prev_selected_t)+gte(t-prev_selected_t,2)*gt(scene,{change})',showinfo");
+        let filter = if matches!(mode, Mode::Overview) {
+            let period = duration / f64::from(max_frames);
+            format!("select='isnan(prev_selected_t)+gt(floor(t/{period}),floor(prev_selected_t/{period}))',scale=1440:1440:force_original_aspect_ratio=decrease,showinfo")
+        } else {
+            format!("select='isnan(prev_selected_t)+gte(t-prev_selected_t,0.5)',scale=1440:1440:force_original_aspect_ratio=decrease,select='isnan(prev_selected_t)+gte(t-prev_selected_t,2)*gt(scene,{change})',showinfo")
+        };
         let output = run(
             self.command("info").args([
                 "-map",
@@ -607,8 +619,12 @@ fn analyze(
         }
     }
     if let Some(stream) = video.filter(|_| !matches!(options.mode, Mode::Audio)) {
-        progress("Ищу изменения изображения…");
-        match work.frames(stream, options.mode, options.max_frames) {
+        progress(if matches!(options.mode, Mode::Overview) {
+            "Собираю обзор по всей записи…"
+        } else {
+            "Ищу изменения изображения…"
+        });
+        match work.frames(stream, options.mode, options.max_frames, duration) {
             Ok(mut frames) => {
                 if matches!(options.mode, Mode::Auto)
                     && audio.is_some()
@@ -618,7 +634,9 @@ fn analyze(
                     frames.clear();
                     analysis.notes.push("На выборке не обнаружено заметных изменений или читаемого текста. Чтобы сохранить статичный экран, выберите «Звук и экран».".into());
                 }
-                if frames.len() == usize::from(options.max_frames) {
+                if !matches!(options.mode, Mode::Overview)
+                    && frames.len() == usize::from(options.max_frames)
+                {
                     analysis.notes.push("Достигнут лимит кадров; более поздние изменения могли не попасть в результат.".into());
                 }
                 analysis.frames = frames;
