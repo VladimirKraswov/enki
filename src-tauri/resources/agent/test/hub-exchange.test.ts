@@ -26,6 +26,17 @@ it('submits a new project with no existing folder or session; a conflicting requ
  expect(f.requests.filter(r=>r.path==='remote/command')).toHaveLength(1);
 });
 
+it('accepts padded discovery arguments and creates only the explicitly targeted new chat', async () => {
+  const f = fixture();
+  const empty = { requestId:'', recipient:'', recipientSession:'', recipientAgent:'', text:'', directory:'', projectQuery:'', sessionTitle:'', projectName:'', model:'', id:'', after:0, code:'', level:'warning' as const, operation:'', detail:'', mode:'acquire' as const };
+  await f.tool.execute('status', { ...empty, action:'status' });
+  expect(f.requests.at(-1)?.path).toBe('workshop/status');
+  await expect(f.tool.execute('find', { ...empty, action:'resolve-target', projectQuery:'fixture' })).rejects.toThrow('устройство');
+  await f.tool.execute('new-chat', { ...empty, action:'create-session', recipient:'mac2', directory:'/fixture', text:'work' });
+  expect(f.requests.filter(r => r.path === 'remote/command')).toHaveLength(1);
+  expect(f.requests.at(-1)).toMatchObject({body:{id:'new-chat', device:'mac2', session:null, payload:{directory:'/fixture',prompt:'work'}}});
+});
+
 it('one goal does not send the same remote operation twice even with different request IDs', async () => {
   const goal = new FinishGoal();
   const f = fixture(goal);
