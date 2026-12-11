@@ -8,7 +8,7 @@ import { ClientRelayBroker } from "../control/broker.ts";
 import { InteractionInputError } from "../interaction/broker.ts";
 import { addUiRoutes } from "./ui-routes.ts";
 import type { Runtime } from "../core/runtime.ts";
-import { validSettings } from "../core/runtime.ts";
+import { validSettings } from "../core/settings.ts";
 import { PiConfigError } from "../legacy/pi-agent.ts";
 import { legacyPiDigest, type PiCliMeta } from "../legacy/pi-cli.ts";
 import { validPiId } from "../legacy/pi-jsonl.ts";

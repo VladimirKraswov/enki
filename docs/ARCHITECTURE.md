@@ -1,4 +1,17 @@
-# Architecture
+# Архитектура Enki
+
+## Карта ответственности
+
+| Задача | Где менять | Что не должно измениться случайно |
+|---|---|---|
+| Показать состояние чата и принять ввод | `src/components`, `src/state`, `src/agent/runtime` | UI не исполняет поручение и не повторяет запрос при потере ответа. Политика освобождения памяти в `src/state/transcriptRetention.ts` выбирает записи; только `store.ts` меняет состояние. Файлы истории не удаляются. |
+| Запустить или отменить ход | `src-tauri/resources/agent/src/execution/dispatcher.ts`, `sessions/worker.ts` | Одна квитанция на команду. Pi выполняет ход; `sessions/run-outcome.ts` классифицирует события именно этого хода, а не последний ответ из истории. |
+| Изменить настройки Runtime | `core/settings.ts` под `src-tauri/resources/agent/src` | HTTP и удалённое управление проверяют настройки одинаково. Модуль проверки не создаёт Runtime. |
+| Дождаться процесса или делегировать | `schedule/`, `policy/finish-goal.ts`, `extensions/local-agent.ts` в Runtime | Таймер доставляет через диспетчер в сохранённый чат. Локальный исполнитель — отдельная видимая сессия. Hub не подставляется вместо локального исполнителя или наоборот. |
+| Обновить приложение | `src-tauri/src/updates.rs`, `updates/backups.rs`, `hub_updates/` | Проверка подписей, ожидание простоя и установка отделены от ротации снимков. Снимок данных — не предыдущая `.app`. |
+| Изменить инфраструктуру | `services/` и её собственные тесты/процедуры | Выпуск клиента не развёртывает изменения на сервере Hub, модели или ASR. |
+
+**Пример пути поручения.** Composer → клиент `AgentBackend` → Runtime HTTP → диспетчер с журналом команд → `SessionWorker` → Pi SDK. События возвращаются в UI через SSE. Для `/finish` уже начатая внешняя работа может перевести цель в ожидание: `schedule/goal-wakes.ts` привязывает следующее пробуждение к той же цели; `schedule/scheduler.ts` принимает решение о доставке, `schedule/store.ts` владеет запросами SQLite и уведомлениями об изменении, `schedule/validation.ts` проверяет сохранённую запись. Сохранённый текст таймера сам по себе не разрешает повторное исполнение после рестарта. См. [режим цели](AGENT-CONTROL.md), [таймеры](SCHEDULES.md) и [делегирование](WORKSHOP-EXCHANGE.md).
 
 ## Separation
 
@@ -58,9 +71,7 @@ are distinct states: only preparation can be safely cancelled or retried.
 Workspace identity is the stable SSH/local workspace key, not an ephemeral
 forwarding URL; delayed dictation and attachments use that identity.
 
-`npm run check:architecture` checks TypeScript runtime imports for cycles and
-rejects dependencies from API/agent/util/attachment layers back into UI, control
-or the store facade. Type-only imports do not introduce runtime coupling. CI also
+`npm run check:architecture` строит граф исполняемых относительных импортов и реэкспортов в **обоих** деревьях: `src/` и `src-tauri/resources/agent/src/`. Проверяются циклы, обратные зависимости нижних слоёв UI и импорты реализации через границу UI/Runtime. Общий код допускается по явному списку контрактов и чистых политик; таким модулям запрещены зависимости от реализации и исполняемых npm/Node-пакетов. Импорты только типов не входят в этот граф. Проверка не анализирует Rust, IPC в рантайме или вычисляемые пути динамического импорта. CI also
 enforces `cargo clippy --all-targets -- -D warnings`. A narrow documented lint
 exception preserves the released ASR IPC argument names. These checks complement
 behavioral tests; they do not prove correctness or replace platform acceptance.

@@ -1,7 +1,6 @@
 # Context, access, queue and dictation
 
-Every chat runs in the single bundled **Enki Runtime** (pinned Pi SDK
-0.85.1). Context, compaction, model transitions, the queue and timers are owned by
+Every chat runs in the bundled **Enki Runtime** with the [pinned Pi SDK](RUNTIME.md). Context, compaction, model transitions, the queue and timers are owned by
 that runtime; the window only displays state and forwards explicit user intent.
 
 ## Ответы на вопросы агента

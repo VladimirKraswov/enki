@@ -1,9 +1,9 @@
 // Runtime Scheduler against an owned host: the dispatch invariants formerly
 // tested on the window-owned TaskScheduler (test/schedules.test.ts,
 // schedule-wakeups, scheduler-delivery-storage, schedule-preflight) now belong
-// here. No SDK, network or model is involved. Written, NOT RUN.
+// here. No SDK, network or model is involved.
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CommandReceipt, ScheduleDTO } from "../src/protocol.ts";
 import { scheduleWakeReminder } from "../src/policy/prompt.ts";
 import { MAX_ATTEMPTS, RETRY_MS, Scheduler, TASK_LIMIT, validSchedule, type NewSchedule, type SchedulerHost } from "../src/schedule/scheduler.ts";
@@ -322,6 +322,25 @@ describe("durable storage and restart", () => {
     expect(validSchedule({ ...good, minutes: 10081 })).toBe(false);
     expect(validSchedule({ ...good, extra: 1, state: "unknown" })).toBe(false);
     expect(() => scheduler.add(input({ prompt: " ".repeat(5) }), 0)).toThrow();
+  });
+
+  it('reads one consistent list and uses the primary key for an individual edit', () => {
+    const ours = scheduler.add(input(), 0);
+    scheduler.add(input({sessionID:'other'}), 0);
+    db.run('INSERT INTO schedules(id,session_id,directory,body) VALUES(?,?,?,?)', 'damaged', 'other', '/p', '{');
+    const scans = vi.spyOn(db, 'all');
+    expect(scheduler.list({sessionID:'s1'})).toEqual({tasks:[ours], skipped:1});
+    expect(scans).toHaveBeenCalledTimes(1);
+    scans.mockClear();
+    expect(scheduler.update(ours.id, {title:'renamed'})).toMatchObject({id:ours.id,title:'renamed',nextAt:ours.nextAt});
+    expect(scans).not.toHaveBeenCalled();
+  });
+
+  it("never dispatches a body stored under another timer's id", () => {
+    const good = scheduler.add(input({mode:'once',runAt:1}),0);
+    db.run('UPDATE schedules SET body=? WHERE id=?', JSON.stringify({...good,id:'different'}), good.id);
+    expect(scheduler.list()).toEqual({tasks:[],skipped:1});
+    scheduler.tick(2); expect(submitted).toHaveLength(0);
   });
 
   it("a retried create with the same request key is idempotent; a changed payload is refused", () => {

@@ -3,7 +3,7 @@
 Исполняющее ядро одно: **Enki Runtime** в
 `src-tauri/resources/agent/`. Оно встраивает Pi SDK через API `AgentSession` и
 `ModelRuntime`; отдельно установленный Pi CLI не нужен. Текущие закрепления —
-SDK **0.85.1** и Node **24.22.1**; источник истины —
+SDK **1.8.0** и Node **24.22.1**; источник истины —
 `scripts/runtime/sdk-contract.mjs`, `runtime-lock.json` и проверенные lockfiles.
 Их обновляют совместно по [SDK-UPGRADE.md](SDK-UPGRADE.md).
 

@@ -11,7 +11,16 @@ function walk(directory) {
     else if (/\.tsx?$/.test(name) && !name.endsWith('.d.ts')) sources.push(name);
   }
 }
-walk(path.join(root, 'src'));
+const uiRoot = path.join(root, 'src');
+const runtimeRoot = path.join(root, 'src-tauri/resources/agent/src');
+walk(uiRoot);
+walk(runtimeRoot);
+const known = new Set(sources);
+// Shared wire contracts and pure policies bundled by both programs. They must
+// stay leaves: importing another implementation module would smuggle it into UI.
+const shared = new Set(['protocol', 'plugin-ui/protocol', 'inference-progress',
+  'context-budget', 'policy/image-reference', 'remote/transfer-model', 'skills/standard-lessons']
+  .map(name => path.join(runtimeRoot, name + '.ts')));
 const relative = file => path.relative(root, file).split(path.sep).join('/');
 const graph = new Map();
 const violations = [];
@@ -32,10 +41,12 @@ for (const file of sources) {
     } else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
       specifier = node.arguments[0];
     }
+    if (shared.has(file) && specifier && ts.isStringLiteral(specifier) && !specifier.text.startsWith('.'))
+      violations.push(`Shared contract imports runtime package: ${relative(file)} -> ${specifier.text}`);
     if (specifier && ts.isStringLiteral(specifier) && specifier.text.startsWith('.')) {
       const base = path.resolve(path.dirname(file), specifier.text);
       const resolved = [base, `${base}.ts`, `${base}.tsx`, path.join(base, 'index.ts')]
-        .find(candidate => sources.includes(candidate));
+        .find(candidate => known.has(candidate));
       if (resolved) edges.push(resolved);
     }
     ts.forEachChild(node, visit);
@@ -55,6 +66,12 @@ function cycles(file, stack = []) {
 }
 for (const file of sources) cycles(file);
 for (const [file, dependencies] of graph) {
+  for (const dependency of dependencies) {
+    if (shared.has(file) && !shared.has(dependency))
+      violations.push(`Shared contract imports implementation: ${relative(file)} -> ${relative(dependency)}`);
+    if (!shared.has(dependency) && file.startsWith(uiRoot + path.sep) !== dependency.startsWith(uiRoot + path.sep))
+      violations.push(`UI and Runtime must communicate through their protocol: ${relative(file)} -> ${relative(dependency)}`);
+  }
   if (/^src\/(api|agent|util|attachments)\//.test(relative(file))) {
     for (const dependency of dependencies) {
       if (/^src\/(components|control|state\/store)(\/|\.)/.test(relative(dependency)))

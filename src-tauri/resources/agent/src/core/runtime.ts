@@ -16,7 +16,8 @@ import { hubExchangeExtension } from "../extensions/hub-exchange.ts";
 import { hubRemoteExtension } from "../extensions/hub-remote.ts";
 import type { ServerStatus } from "../../../shared/pi-extension.ts";
 import { InteractionBroker } from "../interaction/broker.ts";
-import type { DefaultPolicy } from "../interaction/access.ts";
+import { DEFAULT_SETTINGS, EFFECTIVE_DISCOVERY, validSettings, type ResourcePathStatus, type RuntimeSettings } from "./settings.ts";
+export { validSettings, type ResourcePathStatus, type RuntimeSettings } from "./settings.ts";
 import { continueLegacy, recoverLegacyContinuations } from "../legacy/continue.ts";
 import { OpenCodeArchiveReader } from "../legacy/opencode-reader.ts";
 import { OpenCodeImporter } from "../legacy/opencode-import.ts";
@@ -56,57 +57,6 @@ import { CommandLedger } from "../store/commands.ts";
 import { acquireWriterLock, Database, text } from "../store/db.ts";
 import { EventJournal } from "../store/events.ts";
 import { CatalogueAccess } from "../models/access.ts";
-
-export interface RuntimeSettings {
-  defaultPolicy: DefaultPolicy;
-  /** Explicit extension files loaded in addition to Enki's own (no ambient discovery). */
-  extensionPaths: string[];
-  /** Explicit skill files/directories of THIS host (owner-chosen; never discovered). */
-  skillPaths?: string[];
-  /** Explicit prompt-template files/directories of THIS host (owner-chosen; never discovered). */
-  promptPaths?: string[];
-  /** Explicit LOCAL Pi package folders of THIS host (owner-chosen; never
-   * discovered, downloaded or installed). Their extensions are trusted code
-   * because the owner configured them; see plugin-ui/local-packages.ts. */
-  packagePaths?: string[];
-  /** Wire-compatible field. Owner ~/.pi/agent resources are never loaded
-   * implicitly, so the effective (and stored) value is always false. */
-  useUserPiResources: boolean;
-  /** Wire-compatible field. Ambient agentDir/project discovery is always off
-   * (ResourceSpec is explicit), so the effective value is always true. */
-  noDiscoveredExtensions: boolean;
-  gitProgram: string | null;
-  compaction: { enabled: boolean; reserveTokens?: number; keepRecentTokens?: number; triggerRatio?: number };
-  /** Explicit SDK retry policy override; absent means the imported/default
-   * policy. Tests use { enabled: false } for a deterministic failure path. */
-  retry?: { enabled?: boolean; maxRetries?: number; baseDelayMs?: number };
-  /** The managed browser is opt-in in Enki's settings; its tools load only when on. */
-  browserEnabled: boolean;
-  /** Persisted LSP switch: when off, the configured language servers are not loaded. */
-  lspEnabled: boolean;
-}
-
-/** The only resource-discovery policy the runtime implements (see resources()). */
-const EFFECTIVE_DISCOVERY = Object.freeze({ useUserPiResources: false, noDiscoveredExtensions: true });
-const DEFAULT_SETTINGS: RuntimeSettings = {
-  defaultPolicy: "ask", extensionPaths: [], skillPaths: [], promptPaths: [], packagePaths: [], useUserPiResources: false, noDiscoveredExtensions: true, gitProgram: null,
-  compaction: { enabled: true }, browserEnabled: false, lspEnabled: true,
-};
-
-/** At most 64 absolute host paths without NUL (optional lists may be absent). */
-const explicitPaths = (value: unknown, optional = false): boolean => (optional && value === undefined)
-  || (Array.isArray(value) && value.length <= 64 && value.every((p) => typeof p === "string" && path.isAbsolute(p) && !p.includes("\0")));
-
-export interface ResourcePathStatus { path: string; present: boolean }
-
-export function validSettings(value: unknown): value is RuntimeSettings {
-  if (!value || typeof value !== "object") return false;
-  const s = value as RuntimeSettings;
-  return ["ask", "read", "full"].includes(s.defaultPolicy) && explicitPaths(s.extensionPaths)
-    && explicitPaths(s.skillPaths, true) && explicitPaths(s.promptPaths, true) && explicitPaths(s.packagePaths, true) && typeof s.useUserPiResources === "boolean"
-    && typeof s.noDiscoveredExtensions === "boolean" && (s.gitProgram === null || (typeof s.gitProgram === "string" && path.isAbsolute(s.gitProgram)))
-    && !!s.compaction && typeof s.compaction.enabled === "boolean" && typeof s.browserEnabled === "boolean" && typeof s.lspEnabled === "boolean";
-}
 
 export interface RuntimeConfig {
   /** Host lifecycle cancellation during initialization. */

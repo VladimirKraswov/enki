@@ -1,8 +1,8 @@
 // LAN remote-control client. This is a transport adapter over the existing
 // Runtime, not another agent loop: Hub stores snapshots/commands, this Runtime
 // executes them through its dispatcher, queue and interaction broker.
-import type { Runtime, RuntimeSettings } from "./core/runtime.ts";
-import { validSettings } from "./core/runtime.ts";
+import type { Runtime } from "./core/runtime.ts";
+import { validSettings, type RuntimeSettings } from "./core/settings.ts";
 import { findModel, refreshCatalog } from "./sdk/adapter.ts";
 import { sessionDTO, type SessionRecord } from "./sessions/catalog.ts";
 import path from "node:path";

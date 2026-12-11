@@ -104,10 +104,8 @@ import {
   type Prefs,
 } from "./prefs";
 
-/** Loaded inactive chat transcripts kept in WebView memory (see evictInactiveTranscripts). */
-export const RETAINED_TRANSCRIPTS = 12;
-/** Idle slots of other chats that were only streamed (never history-loaded). */
-export const RETAINED_STREAM_SLOTS = 12;
+import { transcriptVictims } from "./transcriptRetention";
+export { RETAINED_TRANSCRIPTS, RETAINED_STREAM_SLOTS } from "./transcriptRetention";
 /** Chats whose last shared-MCP status is kept (the open chat reports again on use). */
 export const MCP_STATUS_LIMIT = 64;
 
@@ -1883,29 +1881,7 @@ class Store {
    * permission/question; drafts, queues and statuses live elsewhere.
    */
   private evictInactiveTranscripts(): void {
-    const { chat, statuses, activeSessionId } = this.state;
-    const excess = this.historyLoaded.size - RETAINED_TRANSCRIPTS;
-    // Slots of other chats built only from live events (background runs, timers)
-    // are bounded too; their history reloads authoritatively when opened.
-    const streamOnly = Object.keys(chat.sessions).filter((id) => !this.historyLoaded.has(id));
-    if (excess <= 0 && streamOnly.length <= RETAINED_STREAM_SLOTS) return;
-    const waiting = new Set([...Object.values(chat.permissions), ...Object.values(chat.questions)].map((item) => item.sessionID));
-    const held = (id: string) => {
-      const status = this.activityStatus(id)?.type ?? statuses[id]?.type;
-      return id === activeSessionId || status === "busy" || status === "retry" || status === "waiting" || waiting.has(id);
-    };
-    const victims: string[] = [];
-    for (const id of this.historyLoaded) {
-      if (victims.length >= excess) break;
-      if (held(id)) continue;
-      victims.push(id);
-    }
-    // Attention (error/failed outcome) and a pending dispatch measurement stay visible.
-    const releasable = streamOnly.filter((id) => {
-      const slot = chat.sessions[id];
-      return !held(id) && !slot.lastError && !slot.pendingTiming && slot.lastOutcome?.state !== "failed";
-    }).sort((a, b) => chat.sessions[a].lastEventAt - chat.sessions[b].lastEventAt);
-    victims.push(...releasable.slice(0, Math.max(0, releasable.length - RETAINED_STREAM_SLOTS)));
+    const victims = transcriptVictims(this.state, this.historyLoaded, id => this.activityStatus(id)?.type);
     if (!victims.length) return;
     for (const id of victims) this.historyLoaded.delete(id);
     this.mutate((s) => {
