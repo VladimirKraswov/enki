@@ -121,6 +121,22 @@ pub fn launch(plan: Plan) -> Result<(), String> {
 /// retire those obsolete copies and leave the canonical rollback untouched.
 #[cfg(target_os = "macos")]
 pub fn cleanup_legacy_previous() -> Result<usize, String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let bundle = exe
+        .ancestors()
+        .find(|p| p.extension().is_some_and(|x| x == "app"))
+        .ok_or("Enki application bundle not found")?;
+    let parent = bundle.parent().ok_or("Application parent not found")?;
+    let mut candidates = Vec::new();
+    for entry in fs::read_dir(parent).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        if entry.file_name().to_str().is_some_and(legacy_previous_name) {
+            candidates.push(entry.path());
+        }
+    }
+    if candidates.is_empty() {
+        return Ok(0);
+    }
     let backup = previous_status()?;
     if backup["available"] != true {
         return Ok(0);
@@ -133,12 +149,6 @@ pub fn cleanup_legacy_previous() -> Result<usize, String> {
             "Не удаляю старые копии: единственная резервная версия не прошла проверку".into(),
         );
     }
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let bundle = exe
-        .ancestors()
-        .find(|p| p.extension().is_some_and(|x| x == "app"))
-        .ok_or("Enki application bundle not found")?;
-    let parent = bundle.parent().ok_or("Application parent not found")?;
     // Some capability helpers may still be executing from a legacy bundle
     // while the new desktop/runtime is starting. A failed process listing is
     // deliberately fatal to cleanup: retain the old files rather than risk
@@ -152,14 +162,7 @@ pub fn cleanup_legacy_previous() -> Result<usize, String> {
     }
     let processes = String::from_utf8_lossy(&processes.stdout);
     let mut removed = 0;
-    for entry in fs::read_dir(parent).map_err(|e| e.to_string())? {
-        let entry = entry.map_err(|e| e.to_string())?;
-        let name = entry.file_name();
-        let Some(name) = name.to_str() else { continue };
-        if !legacy_previous_name(name) {
-            continue;
-        }
-        let path = entry.path();
+    for path in candidates {
         if process_listing_references_bundle(&processes, &path) {
             eprintln!(
                 "Keeping legacy Enki bundle while a process still references it: {}",
@@ -295,6 +298,16 @@ pub fn rollback_plan() -> Result<Plan, String> {
         parent: std::process::id(),
     })
 }
+// On Unix a finished helper can unlink its own executable. Keep the log and
+// plan for diagnosis; never remove the directory or another executable.
+#[cfg(unix)]
+fn retire_own_helper(base: &Path, plan: &Path, parent: u32, exe: &Path) -> std::io::Result<()> {
+    let dir = base.join(format!("apply-{parent}"));
+    if plan == dir.join("plan.json") && exe == dir.join("apply") && !dir.is_symlink() {
+        fs::remove_file(exe)?;
+    }
+    Ok(())
+}
 pub fn cli() -> Result<(), String> {
     let file = PathBuf::from(std::env::args_os().nth(2).ok_or("Missing update plan")?);
     let base = fs::canonicalize(root()?).map_err(|e| e.to_string())?;
@@ -319,6 +332,12 @@ pub fn cli() -> Result<(), String> {
     // Reopen the application that actually exists after this phase.
     reopen(applied.reopen_path(&plan.target))?;
     if applied.installed() {
+        #[cfg(unix)]
+        if let Ok(exe) = std::env::current_exe() {
+            if let Err(e) = retire_own_helper(&base, &file, plan.parent, &exe) {
+                eprintln!("Cannot retire completed update helper: {e}");
+            }
+        }
         if let Some(build) = plan.artifact.ancestors().find(|p| {
             p.parent() == Some(base.as_path())
                 && p.file_name().is_some_and(|n| {
@@ -1163,6 +1182,24 @@ mod tests {
         assert!(!dir.join(".Enki-update-1.app").exists());
         let _ = fs::remove_dir_all(dir);
     }
+    #[cfg(unix)]
+    #[test]
+    fn retires_only_own_committed_helper_and_keeps_diagnostics() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("apply-42");
+        fs::create_dir(&dir).unwrap();
+        let plan = dir.join("plan.json");
+        let exe = dir.join("apply");
+        fs::write(&plan, b"plan").unwrap();
+        fs::write(&exe, b"binary").unwrap();
+        retire_own_helper(tmp.path(), &plan, 43, &exe).unwrap();
+        assert!(exe.exists());
+        retire_own_helper(tmp.path(), &plan, 42, &plan).unwrap();
+        assert!(exe.exists() && plan.exists());
+        retire_own_helper(tmp.path(), &plan, 42, &exe).unwrap();
+        assert!(!exe.exists() && plan.exists());
+    }
+
     #[cfg(target_os = "macos")]
     #[test]
     fn legacy_rollback_cleanup_matches_only_the_old_pid_bundle_names() {

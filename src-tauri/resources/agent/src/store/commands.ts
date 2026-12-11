@@ -25,6 +25,8 @@ function member<T extends string>(values: readonly T[], value: string, field: st
   return found;
 }
 
+const RECEIPT_COLUMNS = "id,kind,session_id,state,entry_id,error,created,updated";
+
 function receiptOf(row: Row): CommandReceipt {
   return {
     id: text(row, "id"),
@@ -47,13 +49,13 @@ export class CommandLedger {
   constructor(private readonly db: Database, private readonly journal: EventJournal) {}
 
   get(id: string): CommandReceipt | null {
-    const row = this.db.get("SELECT * FROM commands WHERE id=?", id);
+    const row = this.db.get(`SELECT ${RECEIPT_COLUMNS} FROM commands WHERE id=?`, id);
     return row ? receiptOf(row) : null;
   }
 
   /** Complete durable input. Schema-1 rows honestly have no recoverable input. */
   getRequest(id: string): CommandRequest | null {
-    const row = this.db.get("SELECT * FROM commands WHERE id=?", id);
+    const row = this.db.get("SELECT id,kind,session_id,directory,payload FROM commands WHERE id=?", id);
     const payload = optionalText(row, "payload");
     if (!row || payload === null) return null;
     const request = validateCommand({
@@ -67,7 +69,7 @@ export class CommandLedger {
   begin(request: CommandRequest, source?: { source?: string; sourceId?: string | null }): BeginResult {
     const hash = payloadHash(request);
     return this.db.transaction((): BeginResult => {
-      const existing = this.db.get("SELECT * FROM commands WHERE id=?", request.id);
+      const existing = this.db.get(`SELECT payload_hash,${RECEIPT_COLUMNS} FROM commands WHERE id=?`, request.id);
       if (existing) {
         if (text(existing, "payload_hash") !== hash) return { kind: "conflict" };
         return { kind: "duplicate", receipt: { ...receiptOf(existing), duplicate: true } };
@@ -75,7 +77,7 @@ export class CommandLedger {
       const now = Date.now();
       this.db.run("INSERT INTO commands(id,kind,session_id,directory,payload_hash,payload,state,source,source_id,created,updated) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
         request.id, request.kind, request.sessionID, request.directory, hash, canonicalJson(request.payload), "accepted", source?.source ?? null, source?.sourceId ?? null, now, now);
-      const receipt = receiptOf(this.db.get("SELECT * FROM commands WHERE id=?", request.id)!);
+      const receipt = receiptOf(this.db.get(`SELECT ${RECEIPT_COLUMNS} FROM commands WHERE id=?`, request.id)!);
       this.publish(request.directory, receipt);
       return { kind: "new", receipt };
     });
@@ -84,13 +86,13 @@ export class CommandLedger {
   /** Monotonic transitions only; a terminal receipt is never reopened. */
   update(id: string, state: CommandState, patch: { entryId?: string | null; error?: string | null } = {}): CommandReceipt | null {
     return this.db.transaction(() => {
-      const row = this.db.get("SELECT * FROM commands WHERE id=?", id);
+      const row = this.db.get(`SELECT directory,${RECEIPT_COLUMNS} FROM commands WHERE id=?`, id);
       if (!row) return null;
       const current = member(STATES, text(row, "state"), "state");
       if (TERMINAL.includes(current) && current !== state) return receiptOf(row);
       this.db.run("UPDATE commands SET state=?, entry_id=COALESCE(?,entry_id), error=COALESCE(?,error), updated=? WHERE id=?",
         state, patch.entryId ?? null, patch.error?.slice(0, 2000) ?? null, Date.now(), id);
-      const receipt = receiptOf(this.db.get("SELECT * FROM commands WHERE id=?", id)!);
+      const receipt = receiptOf(this.db.get(`SELECT ${RECEIPT_COLUMNS} FROM commands WHERE id=?`, id)!);
       this.publish(text(row, "directory"), receipt);
       return receipt;
     });
@@ -104,16 +106,16 @@ export class CommandLedger {
   /** The durable user entry id is attached once, even to a finished receipt. */
   recordEntry(id: string, entryId: string): void {
     this.db.transaction(() => {
-      const row = this.db.get("SELECT * FROM commands WHERE id=? AND entry_id IS NULL", id);
+      const row = this.db.get("SELECT directory FROM commands WHERE id=? AND entry_id IS NULL", id);
       if (!row) return;
       this.db.run("UPDATE commands SET entry_id=?, updated=? WHERE id=?", entryId, Date.now(), id);
-      this.publish(text(row, "directory"), receiptOf(this.db.get("SELECT * FROM commands WHERE id=?", id)!));
+      this.publish(text(row, "directory"), receiptOf(this.db.get(`SELECT ${RECEIPT_COLUMNS} FROM commands WHERE id=?`, id)!));
     });
   }
 
   /** Commands still open for one session, oldest first. */
   open(sessionID: string): CommandReceipt[] {
-    return this.db.all("SELECT * FROM commands WHERE session_id=? AND state IN ('accepted','dispatching','running') ORDER BY created", sessionID).map(receiptOf);
+    return this.db.all(`SELECT ${RECEIPT_COLUMNS} FROM commands WHERE session_id=? AND state IN ('accepted','dispatching','running') ORDER BY created`, sessionID).map(receiptOf);
   }
 
   /**
@@ -122,8 +124,8 @@ export class CommandLedger {
    * replayed automatically.
    */
   recoverAfterRestart(): { cancelled: CommandReceipt[]; uncertain: CommandReceipt[] } {
-    const cancelled = this.db.all("SELECT * FROM commands WHERE state='accepted'").map(receiptOf);
-    const uncertain = this.db.all("SELECT * FROM commands WHERE state IN ('dispatching','running')").map(receiptOf);
+    const cancelled = this.db.all(`SELECT ${RECEIPT_COLUMNS} FROM commands WHERE state='accepted'`).map(receiptOf);
+    const uncertain = this.db.all(`SELECT ${RECEIPT_COLUMNS} FROM commands WHERE state IN ('dispatching','running')`).map(receiptOf);
     for (const receipt of cancelled) this.update(receipt.id, "cancelled", { error: "Enki Runtime перезапустилась до выполнения. Запрос не выполнялся." });
     for (const receipt of uncertain) this.update(receipt.id, "uncertain", { error: "Enki Runtime остановилась во время выполнения. Результат не подтверждён; повторной отправки не было." });
     return { cancelled, uncertain };

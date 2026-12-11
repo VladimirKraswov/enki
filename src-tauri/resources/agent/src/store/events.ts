@@ -18,7 +18,7 @@ const TRANSIENT_LIMIT = 20_000;
 const TRANSIENT_BYTES = 8 * 1024 * 1024;
 const DURABLE_RETAIN = 200_000;
 
-interface TransientEntry { envelope: EventEnvelope; size: number; key: string | null; dead: boolean }
+interface TransientEntry { envelope: EventEnvelope; size: number; key: string | null }
 
 /**
  * Cumulative transient snapshots (reasoning text, partial tool output, SDK
@@ -58,12 +58,9 @@ export function matches(filter: EventFilter, envelope: EventEnvelope): boolean {
 export class EventJournal {
   private next: number;
   private reserved: number;
-  private transient: TransientEntry[] = [];
-  /** Ring index: entries of `transient` before it are consumed (evicted); see
-   * retain(). Distinct from the public `head` getter (highest emitted seq) —
-   * an own field of the same name would shadow that getter at runtime. */
-  private ringStart = 0;
-  private live = 0;
+  // Insertion order is eviction order. Delete replaced entries immediately:
+  // a dead prefix must not pin megabytes of superseded tool output.
+  private readonly transient = new Map<number, TransientEntry>();
   private bytes = 0;
   private readonly latest = new Map<string, TransientEntry>();
   /** Highest seq of a transient event dropped by the budget, per directory ("" = runtime-wide). */
@@ -130,31 +127,26 @@ export class EventJournal {
   /** Bounded by count AND serialized size; superseded snapshots are dropped. */
   private retain(envelope: EventEnvelope, size: number): void {
     const key = transientKey(envelope.sessionID, envelope.event);
-    const entry: TransientEntry = { envelope, size, key, dead: false };
+    const entry: TransientEntry = { envelope, size, key };
     if (key) {
       const previous = this.latest.get(key);
-      if (previous && !previous.dead) { previous.dead = true; this.live--; this.bytes -= previous.size; }
+      if (previous) { this.transient.delete(previous.envelope.seq); this.bytes -= previous.size; }
       this.latest.set(key, entry);
     }
-    this.transient.push(entry); this.live++; this.bytes += size;
-    while ((this.live > TRANSIENT_LIMIT || this.bytes > TRANSIENT_BYTES) && this.ringStart < this.transient.length) {
-      const oldest = this.transient[this.ringStart++];
-      if (oldest.dead) continue;
-      oldest.dead = true; this.live--; this.bytes -= oldest.size;
+    this.transient.set(envelope.seq, entry); this.bytes += size;
+    while (this.transient.size > TRANSIENT_LIMIT || this.bytes > TRANSIENT_BYTES) {
+      const oldest = this.transient.values().next().value!;
+      this.transient.delete(oldest.envelope.seq); this.bytes -= oldest.size;
       if (oldest.key && this.latest.get(oldest.key) === oldest) this.latest.delete(oldest.key);
       // A client whose cursor predates this event can no longer replay it.
       const scope = oldest.envelope.directory ?? "";
       this.evicted.set(scope, Math.max(this.evicted.get(scope) ?? 0, oldest.envelope.seq));
     }
-    // Compact consumed/superseded entries in amortized O(1) per append.
-    if (this.transient.length - this.ringStart > 2 * this.live + 64 || this.ringStart > 4096) {
-      this.transient = this.transient.slice(this.ringStart).filter((item) => !item.dead);
-      this.ringStart = 0;
-    }
+
   }
 
   /** Retained transient characters/events (diagnostics and tests). */
-  transientStats(): { events: number; bytes: number } { return { events: this.live, bytes: this.bytes }; }
+  transientStats(): { events: number; bytes: number } { return { events: this.transient.size, bytes: this.bytes }; }
 
   /** A budget-evicted transient event after `cursor` would be missing from replay. */
   private transientGap(filter: EventFilter, cursor: number): boolean {
@@ -183,7 +175,10 @@ export class EventJournal {
       directory: optionalText(row, "directory"), sessionID: optionalText(row, "session_id"),
       event: JSON.parse(text(row, "payload")) as ServerEventDTO,
     }));
-    const transient = this.transient.flatMap((entry) => !entry.dead && entry.envelope.seq > cursor && matches(filter, entry.envelope) ? [entry.envelope] : []);
+    const transient: EventEnvelope[] = [];
+    for (const { envelope } of this.transient.values()) {
+      if (envelope.seq > cursor && matches(filter, envelope)) transient.push(envelope);
+    }
     return [...durable, ...transient].sort((a, b) => a.seq - b.seq).slice(0, bound);
   }
 

@@ -1,5 +1,5 @@
 import path from "node:path";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { PromptQueue } from "../src/queue/queue.ts";
 import { AttachmentStore } from "../src/store/attachments.ts";
 import { CommandLedger } from "../src/store/commands.ts";
@@ -18,6 +18,18 @@ const begin = (id = "fix", sessionID = "s1", directory = "/p") => ledger.begin({
   payload: { parts: [{ type: "text", text: "Только бэкап системы" }, { type: "text", text: "private marker", synthetic: true },
     { type: "file", filename: "source.png", mime: "image/png", url: "data:image/png;base64,private" }],
   model: { providerID: "p", modelID: "m" }, source: "queue", sourceId: "old-removed-queue-row" } });
+
+it('does not materialize input payloads for receipt reads and transitions', () => {
+  queue.close();
+  const reads = vi.spyOn(db, 'get'), lists = vi.spyOn(db, 'all');
+  begin(); expect(begin().kind).toBe('duplicate'); ledger.update('fix','running');
+  expect(ledger.open('s1')).toEqual([ledger.get('fix')]);
+  ledger.recordEntry('fix','entry'); ledger.recoverAfterRestart();
+  expect(ledger.get('fix')).toMatchObject({state:'uncertain',entryId:'entry'});
+  const rows = [...reads.mock.results.map(r=>r.value), ...lists.mock.results.flatMap(r=>r.value)];
+  expect(rows.filter(row => row && Object.hasOwn(row,'payload'))).toHaveLength(0);
+  expect(ledger.getRequest('fix')?.kind).toBe('steer');
+});
 
 it("keeps an accepted correction visible from its durable ledger after its queue row disappeared", () => {
   begin(); ledger.update("fix", "running");
