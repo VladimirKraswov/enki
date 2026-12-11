@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createView, projectFrame } from '../view.mjs';
+import { createView, projectFrame, pointerPixelProof } from '../view.mjs';
 import { EventEmitter } from 'node:events';
 
 function fixture() {
@@ -74,6 +74,21 @@ test('changes away from a focused checkbox do not block it; a changed target sti
   a.setBytes(image(176,116)); // now the actual target changed
   await assert.rejects(view.manual('desktop/click',{x:180,y:120,expected:elsewhere}),/под указателем изменилось/);
   assert.deepEqual(calls,[[180,120]]);
+});
+
+test('proof reuses only exact image and rectangle, never the previous decision', async () => {
+  let count=0;
+  const proof=pointerPixelProof(async()=>({decode(bytes) {
+    count++; const data=Buffer.alloc(80*80*3); data[(40*80+40)*3]=bytes[0];
+    return {width:80,height:80,data};
+  }}));
+  const img=n=>Buffer.from([n]).toString('base64');
+  const compare=(a,b,x)=>proof(img(a),img(b),{width:80,height:80},{x,y:x},'desktop/click');
+  assert.equal(await compare(1,2,10),true); assert.equal(count,2);
+  assert.equal(await compare(2,3,10),true); assert.equal(count,3);
+  assert.equal(await compare(2,3,40),false); assert.equal(count,5);
+  assert.equal(await compare(2,3,40),false); assert.equal(count,5);
+  assert.equal(await proof(img(2),img(3),{width:81,height:80},{x:40,y:40},'desktop/click'),false);
 });
 
 test('polling one tab does not keep the other tab encoding', async () => {

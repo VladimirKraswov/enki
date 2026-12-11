@@ -8,6 +8,44 @@ export function projectFrame(frame, knownImage) {
   return { ...metadata, imageUnchanged: true };
 }
 
+// Cache exact RGB rectangles, not an authorization to click. Every input still
+// obtains fresh pixels and checks geometry/scroll/page after comparison.
+export function pointerPixelProof(load = async () => (await import('jpeg-js')).default) {
+  let previous = [];
+  return async (before, after, seen, args, method) => {
+    try {
+      const jpeg = await load();
+      const { width, height } = seen;
+      const endX = method === 'desktop/drag' ? args.endX : args.x;
+      const endY = method === 'desktop/drag' ? args.endY : args.y;
+      const left = Math.max(0, Math.floor(Math.min(args.x, endX)) - 16);
+      const right = Math.min(width, Math.ceil(Math.max(args.x, endX)) + 17);
+      const top = Math.max(0, Math.floor(Math.min(args.y, endY)) - 16);
+      const bottom = Math.min(height, Math.ceil(Math.max(args.y, endY)) + 17);
+      if (!(right > left && bottom > top)) return false;
+      const region = `${width}:${height}:${left}:${right}:${top}:${bottom}`;
+      const next = [];
+      function pixels(image) {
+        const hit = previous.find(item => item.region === region && item.image === image);
+        if (hit) { next.push(hit); return hit.rgb; }
+        const frame = jpeg.decode(Buffer.from(image, 'base64'), {maxResolutionInMP:3, maxMemoryUsageInMB:48, useTArray:true, formatAsRGBA:false});
+        if (frame.width !== width || frame.height !== height || frame.data.length !== width*height*3) throw new Error('Geometry changed');
+        const stride = (right-left)*3;
+        const rgb = Buffer.allocUnsafe(stride*(bottom-top));
+        for (let y=top; y<bottom; y++) {
+          const offset = (y*width+left)*3;
+          rgb.set(frame.data.subarray(offset,offset+stride), (y-top)*stride);
+        }
+        if (image.length <= 512*1024 && rgb.length <= 32*1024) next.push({region,image,rgb});
+        return rgb;
+      }
+      const equal = pixels(before).equals(pixels(after));
+      previous = next;
+      return equal;
+    } catch { return false; }
+  };
+}
+
 export function createView(getContext, { castIdleMs = 6000 } = {}) {
   let active;
   let cursor;
@@ -288,27 +326,7 @@ const castEpochs = new WeakMap();
     recent.push({ frame, at: Date.now() });
     recentFrames.set(page, recent.slice(-4));
   }
-  async function samePointerPixels(before, after, seen, args, method) {
-    try {
-      const { default: jpeg } = await import('jpeg-js');
-      const options = {maxResolutionInMP: 3, maxMemoryUsageInMB: 48, useTArray: true};
-      const a = jpeg.decode(Buffer.from(before, 'base64'), options);
-      const b = jpeg.decode(Buffer.from(after, 'base64'), options);
-      if (a.width !== b.width || a.height !== b.height || a.width !== seen.width || a.height !== seen.height) return false;
-      const margin = 16;
-      const endX = method === 'desktop/drag' ? args.endX : args.x;
-      const endY = method === 'desktop/drag' ? args.endY : args.y;
-      const left = Math.max(0, Math.floor(Math.min(args.x, endX)) - margin);
-      const right = Math.min(a.width, Math.ceil(Math.max(args.x, endX)) + margin + 1);
-      const top = Math.max(0, Math.floor(Math.min(args.y, endY)) - margin);
-      const bottom = Math.min(a.height, Math.ceil(Math.max(args.y, endY)) + margin + 1);
-      for (let y = top; y < bottom; y++) {
-        const start = (y * a.width + left) * 4, end = (y * a.width + right) * 4;
-        for (let i = start; i < end; i++) if (a.data[i] !== b.data[i]) return false;
-      }
-      return true;
-    } catch { return false; } // unavailable or malformed pixel proof: fail closed
-  }
+  const samePointerPixels = pointerPixelProof();
   const framePaints = new WeakMap();
   const pixels = new WeakMap();
   function keyFor(page, image, size) {
