@@ -449,7 +449,8 @@ const server = http.createServer(async (req, res) => {
     });
     reply(res, 200, { result });
     }); } finally { owned.busy--; }
-  } catch {
+  } catch (error) {
+    if (error?.code === 'STALE_POINTER_PAINT') return reply(res, 409, {error:'stale-pointer-paint'});
     // Tool payloads and error details can contain passwords/page content. Never
     // write them to process logs or native errors. MCP tool errors stay in results.
     reply(res, 400, { error: 'Browser request failed; check its tool arguments, workspace and browser state' });

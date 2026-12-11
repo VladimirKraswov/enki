@@ -91,6 +91,18 @@ test('proof reuses only exact image and rectangle, never the previous decision',
   assert.equal(await proof(img(2),img(3),{width:81,height:80},{x:40,y:40},'desktop/click'),false);
 });
 
+test('a connected cast without paints does not freeze the fallback screenshot', async () => {
+  const {context,page,view}=fixture(); const p=page('https://dialog.test/');
+  context.newCDPSession=async()=>Object.assign(new EventEmitter(),{send:async()=>{},detach:async()=>{}});
+  await view.resize(320,240); await view.page();
+  const first=await view.frame(context); p.setBytes('modal opened');
+  const modal=await view.frame(context); assert.notEqual(modal.imageKey,first.imageKey);
+  let clicks=0; p.mouse={click:async()=>{clicks++; p.setBytes('modal closed');}};
+  await view.manual('desktop/click',{x:100,y:20,expected:modal});
+  const after=await view.frame(context); assert.notEqual(after.imageKey,modal.imageKey); assert.equal(clicks,1);
+  p.emit('close');
+});
+
 test('polling one tab does not keep the other tab encoding', async () => {
   const {context,page} = fixture(); const a=page('https://a.test/'); const b=page('https://b.test/');
   const stopped=[];

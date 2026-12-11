@@ -357,11 +357,13 @@ const castEpochs = new WeakMap();
     const matchingCast = warm && warm.width === size.width && warm.height === size.height;
     const paint = matchingCast ? warm.paint : undefined;
     const streaming = paint?.revision === capturedRevision && paint.url === capturedUrl ? paint : undefined;
-    const waiting = !streaming && matchingCast && lastFrame?.geometryRevision === capturedGeometry
-      && lastFrame.url === capturedUrl && Date.now() - changedAt < CAST_PAINT_GRACE_MS;
+    const waiting = !streaming && matchingCast && paint && lastFrame?.geometryRevision === capturedGeometry
+      && lastFrame.url === capturedUrl && paint.scrollRevision !== capturedScroll && Date.now() - changedAt < CAST_PAINT_GRACE_MS;
     const intermediate = waiting && paint?.geometryRevision === capturedGeometry && paint.url === capturedUrl ? paint : undefined;
     const source = streaming || intermediate;
-    const verified = matchingCast && lastFrame?.revision === capturedRevision && lastFrame.url === capturedUrl
+    // An attached CDP session is not evidence of a delivered paint. Without
+    // one, keep sampling real viewport pixels, not our own last screenshot.
+    const verified = matchingCast && paint && lastFrame?.revision === capturedRevision && lastFrame.url === capturedUrl
       && lastFrame.width === size.width && lastFrame.height === size.height ? lastFrame : undefined;
     if (!matchingCast) startCast(current, size);
     const capture = (async () => {
@@ -412,18 +414,24 @@ const castEpochs = new WeakMap();
     const last = lastFrames.get(current);
     const recent = recentFrames.get(current)?.find(item => item.frame.imageKey === expected.imageKey && Date.now() - item.at <= 1500);
     const seen = last?.imageKey === expected.imageKey ? last : recent?.frame;
-    const changed = () => new Error('Изображение под указателем изменилось. Повторите действие по свежему кадру.');
+    const changed = () => Object.assign(new Error('Изображение под указателем изменилось. Повторите действие по свежему кадру.'), {code:'STALE_POINTER_PAINT'});
     if (!seen || seen.geometryRevision !== geometryRevision || seen.scrollRevision !== scrollRevision) throw changed();
     const latest = casts.get(current)?.paint;
     let image;
-    if (framePaints.has(seen) && latest?.revision === revision && latest.url === current.url()) image = latest.image;
+    if (framePaints.has(seen) && latest?.revision === revision && latest.url === current.url() && Date.now() - latest.at < 1500) image = latest.image;
     else {
       const { width, height } = seen;
       image = (await current.screenshot({ type: 'jpeg', quality: 65, timeout: 1000, scale: 'css', clip: { x: 0, y: 0, width, height } })).toString('base64');
     }
     // A caret or animation elsewhere must not block a checkbox or selection.
     // Geometry and the full pointer region still have to match exactly.
-    if (image !== seen.image && !await samePointerPixels(seen.image, image, seen, args, method)) throw changed();
+    if (image !== seen.image && !await samePointerPixels(seen.image, image, seen, args, method)) {
+      // A stalled cast cannot repair a rejected pointer by showing the same
+      // bitmap indefinitely. Refresh pixels only; never replay the input.
+      const cast = casts.get(current);
+      if (cast && cast.paint === latest) cast.paint = undefined;
+      throw changed();
+    }
     if (framePaints.has(seen) && image === latest?.image && casts.get(current)?.paint?.image !== image) throw changed();
     assertCurrent(expected, method);
   }
@@ -469,6 +477,11 @@ const castEpochs = new WeakMap();
         finally { await current.mouse.up(); }
         cursor = { ...cursor, x: args.endX, y: args.endY };
       }
+      // The page may close a modal without navigating. Discard pre-input
+      // paint, including captures that were still in flight during dispatch.
+      const cast = casts.get(current);
+      if (cast) cast.paint = undefined;
+      revision++; markChange();
     } else if (method === 'desktop/wheel') {
       const dx = args.dx === undefined ? 0 : args.dx;
       if (![dx, args.dy].every(n => Number.isFinite(n) && Math.abs(n) <= 2000)) throw new Error('Invalid wheel');

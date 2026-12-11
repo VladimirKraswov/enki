@@ -126,6 +126,9 @@ fn request_to(ready: &Ready, endpoint: Endpoint, body: Option<&Value>) -> Result
             "Браузер не отвечает. Перезапустите его в настройках Desktop."
         }
     })?;
+    if response.status().as_u16() == 409 && endpoint == Endpoint::Rpc {
+        return Err("Изображение под указателем изменилось. Нажатие не отправлено. Проверьте новый кадр и нажмите ещё раз.".into());
+    }
     if !response.status().is_success() {
         return Err("Браузер отклонил запрос. Проверьте URL и состояние окна.".into());
     }
