@@ -354,10 +354,7 @@ const server = http.createServer(async (req, res) => {
         return currentSession().view.manual(request.method, request);
       }
       if (request.method === 'desktop/type') {
-        if (typeof request.text !== 'string' || Buffer.byteLength(request.text) > 16384) throw new Error('Invalid text');
-        currentSession().view.changed();
-        await (await currentSession().view.page()).keyboard.insertText(request.text);
-        return { typed: true };
+        return currentSession().view.manual(request.method, request);
       }
       if (request.method === 'desktop/reload' || request.method === 'desktop/forward') {
         const page = await currentSession().view.page();

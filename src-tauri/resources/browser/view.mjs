@@ -456,6 +456,11 @@ const castEpochs = new WeakMap();
   }
   // Trusted desktop input does not need the agent's accessibility snapshot.
   // The daemon still validates chat/frame and serializes this with agent actions.
+  function inputChangedPaint(current) {
+    const cast = casts.get(current);
+    if (cast) cast.paint = undefined;
+    revision++; markChange();
+  }
   async function manual(method, args) {
     const current = await page();
     const point = (x, y) => {
@@ -479,9 +484,7 @@ const castEpochs = new WeakMap();
       }
       // The page may close a modal without navigating. Discard pre-input
       // paint, including captures that were still in flight during dispatch.
-      const cast = casts.get(current);
-      if (cast) cast.paint = undefined;
-      revision++; markChange();
+      inputChangedPaint(current);
     } else if (method === 'desktop/wheel') {
       const dx = args.dx === undefined ? 0 : args.dx;
       if (![dx, args.dy].every(n => Number.isFinite(n) && Math.abs(n) <= 2000)) throw new Error('Invalid wheel');
@@ -492,6 +495,13 @@ const castEpochs = new WeakMap();
       if (!['Enter','Tab','Backspace','Delete','Escape','ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End','PageUp','PageDown','ControlOrMeta+a'].includes(args.key)) throw new Error('Invalid key');
       observationEpoch++;
       await current.keyboard.press(args.key);
+      inputChangedPaint(current);
+    } else if (method === 'desktop/type') {
+      if (typeof args.text !== 'string' || Buffer.byteLength(args.text) > 16384) throw new Error('Invalid text');
+      observationEpoch++;
+      await current.keyboard.insertText(args.text);
+      inputChangedPaint(current);
+      return { typed: true };
     } else if (method === 'desktop/dialog') {
       const pending = blocked.get(current);
       if (!pending?.dialog) throw new Error('No blocking dialog');

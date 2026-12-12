@@ -39,6 +39,25 @@ it("projects only pixels and labels; close hides the panel without stopping the 
   expect(fake.setUi).toHaveBeenCalledWith({ browserOpen: false });
   expect(fake.invoke.mock.calls.some(([name]) => name === "browser_stop")).toBe(false);
 });
+it('does not type or submit into the old field after a failed focus click', async () => {
+  let reject!: (e:Error)=>void, first=true;
+  fake.invoke.mockImplementation(async (name,{action}={})=>{
+    if(name==='browser_view')return {...frame,pageId:'p',revision:1};
+    if(name==='browser_input' && action==='click' && first){first=false;await new Promise<void>((_,no)=>{reject=no;});}
+    return {applied:true};
+  });
+  await mount();const screen=document.querySelector<HTMLElement>('[role=application]')!,img=document.querySelector('img')!;
+  vi.spyOn(img,'getBoundingClientRect').mockReturnValue({left:0,top:0,width:1280,height:800} as DOMRect);
+  const key=(key:string)=>screen.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));
+  const calls=()=>fake.invoke.mock.calls.filter(c=>c[0]==='browser_input').map(c=>c[1].action);
+  await act(async()=>img.dispatchEvent(new Event('load')));
+  await act(async()=>{pointerClick(screen,90,20);key('x');key('Enter');});
+  await act(async()=>reject(new Error('Нажатие не подтверждено')));
+  await act(async()=>key('y'));expect(calls()).toEqual(['click']);
+  await act(async()=>pointerClick(screen,90,20));await act(async()=>key('z'));
+  expect(calls()).toEqual(['click','click','text']);
+});
+
 it("manual tab selection goes through the native validated gateway", async () => {
   await mount(); await act(async () => document.querySelector<HTMLButtonElement>('[role="tab"]')!.click());
   expect(fake.invoke).toHaveBeenCalledWith("browser_input", { action: "select", args: { index: 0, scopeKey: "fixture-key" } });

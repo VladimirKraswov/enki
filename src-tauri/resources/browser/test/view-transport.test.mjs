@@ -103,6 +103,19 @@ test('a connected cast without paints does not freeze the fallback screenshot', 
   p.emit('close');
 });
 
+test('a stopped cast cannot keep pre-keyboard pixels after a confirmed Enter', async () => {
+  const {context,page,view}=fixture();const p=page('https://keyboard.test/');
+  const cdp=Object.assign(new EventEmitter(),{send:async()=>{},detach:async()=>{}});
+  context.newCDPSession=async()=>cdp;
+  await view.resize(320,240);await view.page();await view.frame(context);
+  cdp.emit('Page.screencastFrame',{data:Buffer.from('form').toString('base64'),sessionId:1});
+  const seen=await view.frame(context);assert.equal(Buffer.from(seen.image,'base64').toString(),'form');
+  p.keyboard={press:async key=>{assert.equal(key,'Enter');p.setBytes('submitted');}};
+  await view.manual('desktop/key',{key:'Enter',expected:seen});
+  assert.equal(Buffer.from((await view.frame(context)).image,'base64').toString(),'submitted');
+  p.emit('close');
+});
+
 test('polling one tab does not keep the other tab encoding', async () => {
   const {context,page} = fixture(); const a=page('https://a.test/'); const b=page('https://b.test/');
   const stopped=[];

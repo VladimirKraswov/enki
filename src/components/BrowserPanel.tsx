@@ -79,17 +79,26 @@ export function BrowserPanel() {
   const generation = useRef(0);
   const local = isNative() && isLocalComputer(app.endpoint, !!store.currentHost()) && browserEnabled({ browser:app.browser });
   // User actions share the daemon's tool queue. A failed action is never replayed.
+  const focusUncertain = useRef(false);
   const queue = useRef<InputQueue | null>(null);
   queue.current ??= new InputQueue(async ({ action, args }) => {
     if (!alive.current || !browserEnabled(store.state.prefs) || !isLocalComputer(store.state.prefs.endpoint, !!store.currentHost())) return;
     const epoch = generation.current;
     const current = () => alive.current && epoch === generation.current;
+    // Check at dispatch, not enqueue: a preceding focus click can fail after
+    // the user has already typed or pressed Enter. Never replay these keys.
+    if (focusUncertain.current && ["text", "key", "copy"].includes(action)) {
+      setError("Ввод не отправлен: предыдущее нажатие не подтверждено. Нажмите на нужное поле ещё раз.");
+      return;
+    }
+    const pointing = action === "click" || action === "drag";
     const wheel = action === "wheel";
     if (wheel) wheelInFlight.current = true;
     else setWorking(true);
     try {
       const result = await browserNative<{text?:string; scrollRevision?:number; navigationFailure?:string; challengeId?:string}>("browser_input", { action, args });
       if (current()) {
+        if (pointing) focusUncertain.current = false;
         if (action === "navigate" && result?.navigationFailure === "http-auth-required" && result.challengeId && typeof args.scopeKey === "string") {
           const url = safeExternalUrl(String(args.url ?? "").trim());
           if (url && /^https?:/.test(url)) { setAuthError(""); setAuth({url,id:result.challengeId,scopeKey:args.scopeKey}); setAddress(url); }
@@ -101,6 +110,7 @@ export function BrowserPanel() {
       }
     }
     catch (e) { if (current()) {
+      if (pointing) focusUncertain.current = true;
       setError(e instanceof Error ? e.message : String(e));
       if (wheel) { scrollPending.current = null; setScrolling(false); }
     } }
@@ -119,6 +129,7 @@ export function BrowserPanel() {
   useEffect(() => {
     generation.current++;
     alive.current = local;
+    focusUncertain.current = false;
     latestFrame.current = undefined; setFrame(undefined); setWorking(false); setError(""); setAuth(undefined); setFrameError("");
     editingAddress.current = false; scrollPending.current = null; setScrolling(false);
     wheelInFlight.current = false; interactiveUntil.current = 0;
@@ -128,6 +139,7 @@ export function BrowserPanel() {
     let signature: string | undefined;
     const resetInput = () => {
       generation.current++;
+      focusUncertain.current = false;
       gesture.current = undefined;
       wheelInFlight.current = false;
       scrollPending.current = null;
