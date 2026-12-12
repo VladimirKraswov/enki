@@ -14,7 +14,6 @@ const RETRY_WAITS = [30_000, 120_000];
 export class McpRecoveryBudget {
   private attempts = new Map<string, { count: number; nextAt: number }>();
 
-  hasAttempted(key: string): boolean { return this.attempts.has(key); }
 
   /** Сколько ждать следующей автоматической попытки: 0 — прямо сейчас,
    * Infinity — попыток больше нет. */

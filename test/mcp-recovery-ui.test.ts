@@ -18,18 +18,16 @@ import { isMcpStartupNotice, McpRecoveryBudget } from "../src/capabilities/recov
 beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); f.endpoint = crypto.randomUUID(); f.running = true; f.ready = true; f.activeSession = "chat"; f.activeDirectory = "/p"; f.notices = [];
   f.servers = [{ id: "enki-images", signature: "s", state: "error", tools: [] }]; f.recover.mockReset(); });
 
-it("waits for the current response, retries discovery once and offers an explicit retry after failure", async () => {
+it("keeps a compute-mesh discovery failure out of the chat during a response and after an idle retry", async () => {
+  f.servers = [{ id: 'compute-mesh', signature:'s', state:'error', tools:[] }];
   f.recover.mockRejectedValue(new Error("Сервис не ответил"));
   const node = document.createElement("div"), root = createRoot(node);
   const render = async () => { await act(async () => root.render(createElement(McpRecoveryNotice, { sessionId: "chat", directory: "/p" }))); };
   try {
-    await render(); expect(f.recover).not.toHaveBeenCalled(); expect(node.textContent).toContain("после текущего ответа");
-    expect(node.querySelector("button")?.disabled).toBe(true);
-    f.running = false; await render(); expect(f.recover).toHaveBeenCalledOnce(); expect(node.textContent).toContain("Сервис не ответил");
-    await render(); expect(f.recover).toHaveBeenCalledOnce();
-    f.recover.mockImplementation(async () => { f.servers = [{ id: "enki-images", signature: "s", state: "connected", tools: ["generate_image"] }]; });
-    await act(async () => node.querySelector("button")!.click());
-    expect(f.recover).toHaveBeenCalledTimes(2); expect(node.textContent).toBe("");
+    await render(); expect(f.recover).not.toHaveBeenCalled(); expect(node.childElementCount).toBe(0); expect(node.textContent).toBe('');
+    f.running = false; await render(); expect(f.recover).toHaveBeenCalledOnce(); expect(node.textContent).toBe('');
+    f.servers = [{ id:'compute-mesh', signature:'s', state:'connected', tools:['list'] }];
+    await render(); expect(f.recover).toHaveBeenCalledOnce(); expect(node.childElementCount).toBe(0);
   } finally { act(() => root.unmount()); }
 });
 
@@ -76,16 +74,13 @@ it("подключает инструменты заново сам, когда 
     expect(f.recover).toHaveBeenCalledOnce();
     await act(async () => { vi.advanceTimersByTime(31_000); });
     expect(f.recover).toHaveBeenCalledTimes(2);
-    expect(node.textContent).toContain("Пробую подключить заново сам");
+    expect(node.childElementCount).toBe(0);
     await act(async () => { vi.advanceTimersByTime(121_000); });
     expect(f.recover).toHaveBeenCalledTimes(3);
     // Исчерпано: четвёртой попытки без участия владельца уже нет.
     await act(async () => { vi.advanceTimersByTime(600_000); });
     expect(f.recover).toHaveBeenCalledTimes(3);
-    expect(node.textContent).toContain("Проверьте сервис в настройках");
-    // А оживший сервис закрывает карточку.
-    f.recover.mockImplementation(async () => { f.servers = [{ id: "enki-images", signature: "s", state: "connected", tools: ["generate_image"] }]; });
-    await act(async () => node.querySelector("button")!.click());
+    expect(node.childElementCount).toBe(0);
     expect(node.textContent).toBe("");
   } finally { act(() => root.unmount()); vi.useRealTimers(); }
 });
@@ -111,7 +106,7 @@ it("retains discovery recovery across a UI reload with only the scoped startup n
   const node = document.createElement("div"), root = createRoot(node);
   try {
     await act(async () => root.render(createElement(McpRecoveryNotice, { sessionId: "chat", directory: "/p" })));
-    expect(f.recover).toHaveBeenCalledOnce(); expect(node.textContent).toContain("Сервис не ответил");
+    expect(f.recover).toHaveBeenCalledOnce(); expect(node.childElementCount).toBe(0);
   } finally { act(() => root.unmount()); }
 });
 
