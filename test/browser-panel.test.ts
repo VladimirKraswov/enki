@@ -12,6 +12,7 @@ vi.mock("../src/native/platform", () => ({ isNative: () => fake.native, platform
 vi.mock("../src/state/store", () => ({ useAppState: () => fake.state, useAppSelector: (select: (state: any) => unknown) => select(fake.state), store: {
   get state() { return fake.state; }, engineIdFor: () => "opencode", currentHost: () => fake.host, setUi: fake.setUi, setBrowserSettings: fake.setBrowserSettings, setLayout: fake.setLayout,
 } }));
+import { attachmentDrafts, attachmentScope } from '../src/attachments/drafts';
 import { BrowserPanel } from "../src/components/BrowserPanel";
 import { BrowserPresence } from "../src/components/BrowserPresence";
 import { openFileInput } from "../src/attachments/composerBridge";
@@ -56,6 +57,21 @@ it('does not type or submit into the old field after a failed focus click', asyn
   await act(async()=>key('y'));expect(calls()).toEqual(['click']);
   await act(async()=>pointerClick(screen,90,20));await act(async()=>key('z'));
   expect(calls()).toEqual(['click','click','text']);
+});
+
+it('shares only the painted image to the original draft, never a foreign chat or pending pixels', async () => {
+  const add=vi.spyOn(attachmentDrafts,'add').mockResolvedValue(undefined);
+  try {
+    await mount();const button=[...document.querySelectorAll('button')].find(b=>b.textContent==='Кадр в чат')!;
+    await act(async()=>button.click()); expect(add).not.toHaveBeenCalled();
+    await act(async()=>document.querySelector('img')!.dispatchEvent(new Event('load')));
+    fake.state.activeSessionId='other';await act(async()=>button.click());expect(add).not.toHaveBeenCalled();
+    fake.state.activeSessionId='ses_test';await act(async()=>button.click());
+    expect(add).toHaveBeenCalledTimes(1);const [scope,[file]]=add.mock.calls[0];
+    expect(scope).toBe(attachmentScope(fake.state.prefs.workspaceKey,'/test','ses_test'));
+    expect([file.name,file.type,file.size]).toEqual(['кадр-браузера.jpg','image/jpeg',3]);
+    expect(fake.invoke.mock.calls.every(([name])=>name==='browser_view')).toBe(true);
+  } finally {add.mockRestore();}
 });
 
 it("manual tab selection goes through the native validated gateway", async () => {

@@ -7,7 +7,8 @@ import { browserEnabled } from "../browser/preferences";
 import { browserPoint, parseFrame, frameForSession, olderBrowserFrame, browserChrome, browserInputTarget, compatiblePointerFrame, type BrowserFrame } from "../browser/view";
 import { BrowserPixels } from "../browser/pixels";
 import { InputQueue, TEXT_LIMIT_BYTES, WHEEL_LIMIT, textBytes } from "../browser/inputQueue";
-import { fileChooserOpen, subscribeFileChooser } from "../attachments/composerBridge";
+import { attachmentDrafts, attachmentScope } from "../attachments/drafts";
+import { focusComposer, fileChooserOpen, subscribeFileChooser } from "../attachments/composerBridge";
 import { isNative, platform } from "../native/platform";
 import { isLocalComputer } from "../state/computer";
 import { store, useAppSelector } from "../state/store";
@@ -342,6 +343,30 @@ export function BrowserPanel() {
       if (alive.current && epoch === generation.current) setDetaching(false);
     }
   }
+  const sharing = useRef(false);
+  const [addingFrame, setAddingFrame] = useState(false);
+  async function attachDisplayedFrame() {
+    if (sharing.current) return;
+    const current = store.state, seen = pixels.current?.frame, latest = latestFrame.current;
+    if (!local || store.currentHost() || current.ui.sending || !seen?.image || !seen.scopeKey || !latest || frameIssue.current ||
+        seen.stale || latest.stale || seen.scopeKey !== latest.scopeKey || seen.instanceId !== latest.instanceId || seen.pageId !== latest.pageId || seen.url !== latest.url ||
+        !frameForSession(seen, store.engineIdFor(), current.activeSessionId) || seen.scope?.directory !== (current.directory ?? '') ||
+        current.prefs.endpoint !== app.endpoint || current.prefs.workspaceKey !== app.workspaceKey) {
+      setError("Кадр не добавлен. Дождитесь страницы в исходном чате."); return;
+    }
+    const scope = attachmentScope(app.workspaceKey ?? app.endpoint, current.directory, current.activeSessionId);
+    const epoch = generation.current;
+    sharing.current = true; setAddingFrame(true); setError("");
+    try {
+      const file = new File([Uint8Array.from(atob(seen.image), char => char.charCodeAt(0))], 'кадр-браузера.jpg', {type:'image/jpeg'});
+      await attachmentDrafts.add(scope, [file]);
+      if (epoch === generation.current && alive.current && store.state.activeSessionId === current.activeSessionId && store.state.directory === current.directory && store.state.prefs.workspaceKey === current.prefs.workspaceKey && store.state.prefs.endpoint === current.prefs.endpoint) {
+        store.setUi({ toast: 'Кадр добавлен в черновик. Напишите, на что обратить внимание.' });
+        focusComposer(scope);
+      }
+    } catch (e) { if (epoch === generation.current && alive.current) setError(`Не удалось добавить кадр: ${String(e)}`); }
+    finally { sharing.current = false; if (alive.current) setAddingFrame(false); }
+  }
   const locked = !frame?.scopeKey || !!frame?.busy || changingMode || detaching;
   const mode = frame?.mode ?? app.browser?.mode ?? "fast";
   const cursor = frame?.cursor;
@@ -472,7 +497,7 @@ export function BrowserPanel() {
         {!frame?.hasImage && <p>{app.open ? "Запускаю встроенный браузер…" : "Откройте браузер кнопкой в верхней панели или задайте адрес страницы."}</p>}
         {cursor && frame?.width && frame?.height && <div className={`browser-agent-cursor ${cursor.owner}`} style={{ left: cursor.x, top: cursor.y }} aria-label={cursor.owner === "agent" ? "Курсор агента" : "Курсор пользователя"}><span>➤</span><small>{cursor.owner === "agent" ? "Агент" : "Вы"}</small></div>}
       </div></div>
-      <footer><span className={`browser-status-dot${locked ? " busy" : ""}`}/><span role="status">{frame?.blocked?.kind === "crash" ? "Страница упала — переподключаю" : frame?.blocked?.kind === "dialog" ? "Жду решения по диалогу" : scrolling ? "Обновляю после прокрутки…" : resizing ? "Подстраиваю страницу…" : changingMode ? "Меняю режим…" : frame?.busy ? "Агент действует…" : working ? "Выполняю…" : frame?.stale ? "Страница не отвечает — показан последний кадр" : mode === "human" ? "Эмуляция · мышь и клавиатура" : "Быстрый · точные действия"}</span><span className="browser-viewport">{frame?.width && `${frame.width} × ${frame.height}`}</span></footer>
+      <footer><span className={`browser-status-dot${locked ? " busy" : ""}`}/><span role="status">{frame?.blocked?.kind === "crash" ? "Страница упала — переподключаю" : frame?.blocked?.kind === "dialog" ? "Жду решения по диалогу" : scrolling ? "Обновляю после прокрутки…" : resizing ? "Подстраиваю страницу…" : changingMode ? "Меняю режим…" : frame?.busy ? "Агент действует…" : working ? "Выполняю…" : frame?.stale ? "Страница не отвечает — показан последний кадр" : mode === "human" ? "Эмуляция · мышь и клавиатура" : "Быстрый · точные действия"}</span><button type="button" className="btn" title="Приложить изображение страницы к черновику этого чата, без отправки" disabled={addingFrame || !frame?.hasImage || !!frameError || !!frame.stale || !app.activeSessionId} onClick={() => void attachDisplayedFrame()}>{addingFrame ? 'Добавляю…' : 'Кадр в чат'}</button><span className="browser-viewport">{frame?.width && `${frame.width} × ${frame.height}`}</span></footer>
     </>}
   </section>;
 }
