@@ -691,7 +691,8 @@ body[data-session-dragging] .session-item { cursor: grabbing; }
 .execution-card:is([data-phase=question],[data-phase=permission],[data-phase=unknown]) { --work-tone: var(--warn); background: color-mix(in srgb, var(--warn) 6%, var(--bg)); }
 .execution-card[data-phase=unknown] { padding-bottom: var(--work-gap); }
 .work-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
-.work-head strong { flex: 1 0 100%; min-width: 0; font-weight: 600; }
+.work-head strong.status-line { flex: 1 0 100%; min-width: 0; font: inherit; font-weight: 600; color: var(--text); padding: 0; background: none; border: 0; }
+.work-head .tool-spinner { flex: none; }
 .work-caption { display: inline-flex; align-items: center; gap: 8px; color: color-mix(in srgb, var(--work-tone) 64%, var(--text)); font-weight: 600; }
 .execution-card time { margin-inline-start: auto; font-variant-numeric: tabular-nums; color: var(--text-dim); white-space: nowrap; }
 .work-head time { white-space: normal; }

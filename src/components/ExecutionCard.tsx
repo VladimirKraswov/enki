@@ -50,12 +50,14 @@ export function ExecutionCard({ phase, detail, children, work }: {
   const next = plan?.steps.find(s => !s.complete);
   const recent = !settled && !unknown && !attention ? work?.recent : undefined;
   const caption = attention ? 'Нужно ваше участие' : unknown ? 'Нет подтверждения' : settled ? 'Итог запроса' : phase.kind === 'retry' ? 'Переподключение' : phase.kind === 'waiting' ? 'Ожидание' : 'Сейчас';
-  const title = phase.kind === 'tool' && work?.current ? work.current : phase.kind === 'busy' ? 'Запрос в работе · нет данных о текущем действии' : phase.title;
+  const title = phase.kind === 'tool' && work?.current ? work.current : phase.kind === 'busy' ? 'Агент работает · нет данных о текущем действии' : phase.title;
   return <section className="execution-card" data-phase={phase.kind} aria-label="Состояние запроса">
     <div className="work-head">
-      <span className="work-caption">{(running || phase.kind === 'model') && <span className="tool-spinner" aria-hidden />}{caption}</span>
+      <span className="work-caption">{caption}</span>
       {phase.kind === 'tool' && work?.start && <Elapsed key={work.currentId} start={work.start} outputAt={work.outputAt} />}
-      <strong role={unknown ? 'alert' : 'status'}>{title}{detail && `: ${detail}`}</strong>
+      <strong className={`status-line${attention ? ' waiting-for-user' : ''}`} role={unknown ? 'alert' : 'status'}>
+        {(running || phase.kind === 'model') && <span className="tool-spinner" aria-hidden />}{title}{detail && `: ${detail}`}
+      </strong>
     </div>
     {attention && <p>Ответьте ниже, чтобы агент мог продолжить.</p>}
     {unknown && <><p>Проверьте связь; не отправляйте тот же запрос повторно, пока его состояние неизвестно.</p>{children}</>}
