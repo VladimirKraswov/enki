@@ -70,6 +70,20 @@ export class RemoteControl {
         if (rawModel !== undefined && rawModel !== null && !isModelRef(rawModel)) throw new Error("Некорректная модель.");
         const model = payload.modelPolicy === transferModelPolicy || !isModelRef(rawModel) ? handoffModel(record.model) : rawModel;
         if (payload.modelPolicy === transferModelPolicy || !isModelRef(rawModel)) this.verifyTransferModel(model);
+        // Distinct fields: older receivers reject missing text, never run a
+        // correction as a standalone prompt after a downgrade or stale view.
+        if (payload.steerText !== undefined || payload.queueText !== undefined) {
+          if (payload.text !== undefined || (payload.steerText !== undefined && payload.queueText !== undefined)) throw Error('Выберите один способ отправки.');
+          const value = text(payload.steerText ?? payload.queueText);
+          if (!value.trim() || !this.runtime.dispatcher.inFlight(record.id)) throw Error('Нет активного задания. Проверьте чат.');
+          const preview = this.runtime.registry.live(record.id)?.remotePreview();
+          if (!preview || preview.turn !== payload.turn) throw Error('Текущее задание изменилось. Проверьте чат.');
+          if (payload.steerText !== undefined) {
+            if (!preview.canSteer) throw Error('Уточнение сейчас недоступно.');
+            return { receipt: this.submit(command, 'steer', {parts:[{type:'text',text:value}],model:record.model ?? model}) };
+          }
+          return { queued:true, queue:this.runtime.queue.enqueue(record.id,record.directory,{id:command.id,text:value,parts:[],model}) };
+        }
         const value = text(payload.text);
         if (!value.trim()) throw new Error("Пустой запрос.");
         if (this.runtime.dispatcher.inFlight(record.id)) {

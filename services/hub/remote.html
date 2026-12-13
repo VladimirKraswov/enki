@@ -17,7 +17,7 @@
 </head>
 <body>
   <header class="topbar">
-    <div class="brand">Enki <span>Удалённо</span></div>
+    <div class="brand">Enki</div>
     <span id="connection" class="connection" role="status">Подключаюсь к Hub</span>
     <select id="device-select" aria-label="Компьютер"><option value="">Загрузка устройств…</option></select>
   </header>
@@ -25,9 +25,8 @@
   <main class="app">
     <section class="session-bar">
       <button id="session-picker" class="session-picker" data-action="sessions">
-        <span class="picker-eyebrow">Текущая сессия</span>
-        <strong id="session-title">Рабочее пространство</strong>
         <small id="session-path"></small>
+        <strong id="session-title">Рабочее пространство</strong>
       </button>
       <span id="session-status" class="status"></span>
       <button id="refresh-button" class="icon" data-action="refresh" aria-label="Обновить сейчас">↻</button>
@@ -43,14 +42,20 @@
         <button class="primary" data-action="new">Новое задание</button>
       </div>
     </div>
+    <div class="jump-wrap"><button type="button" id="jump" hidden>К последнему ↓</button></div>
+    <div id="activity" role="status" hidden></div>
     <div id="queue" class="queue"></div>
 
     <form id="composer" class="composer" hidden>
       <div class="composer-box">
-        <textarea id="prompt" rows="2" aria-label="Сообщение" placeholder="Сообщение агенту…"></textarea>
+        <div id="send-mode" hidden>
+          <button type="button" id="enqueue" aria-pressed="true">В очередь</button>
+          <button type="button" id="steer" aria-pressed="false">Уточнить сейчас</button>
+        </div>
+        <textarea id="prompt" rows="1" aria-label="Сообщение" placeholder="Сообщение агенту…"></textarea>
         <div class="composer-tools">
           <select id="model" aria-label="Модель"></select>
-          <button id="dictate" type="button" class="tool-button" aria-label="Надиктовать">🎙</button>
+          <button id="dictate" type="button" class="tool-button" aria-label="Надиктовать"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M8 22h8"/></svg></button>
           <button type="button" class="tool-button stop-button" data-action="stop">Стоп</button>
           <button type="submit" class="send-button" aria-label="Отправить">↑</button>
         </div>

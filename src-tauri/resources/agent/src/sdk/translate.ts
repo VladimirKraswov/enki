@@ -44,6 +44,12 @@ function role(message: SdkMessage | undefined): string {
 export class StreamTranslator {
   private seq = 0;
   private liveAssistant: string | null = null;
+  private preview = '';
+  private running = new Map<string,string>();
+  // Remote sees only assistant text and tool names, never partial arguments or thinking.
+  remotePreview() {
+    return { text: this.liveAssistant ? this.preview : '', tools: [...this.running.values()].slice(-4) };
+  }
   private liveUser: string | null = null;
   /** Content indexes of the live assistant whose reasoning part was created. */
   private thinking = new Set<number>();
@@ -77,6 +83,7 @@ export class StreamTranslator {
         this.liveUser = null;
         this.thinking.clear();
         this.tools.clear();
+        this.running.clear(); this.preview = '';
         this.hooks.onSettled?.();
         return [{ type: "session.idle", properties: { sessionID: this.sessionID } }];
       case "message_start":
@@ -88,12 +95,14 @@ export class StreamTranslator {
       case "entry_appended":
         return this.onEntry(event.entry);
       case "tool_execution_start":
+        this.running.set(event.toolCallId,event.toolName.slice(0,120));
         this.hooks.onToolStart?.(event.toolCallId, event.toolName);
         return this.onTool(event.toolCallId, event.toolName, "running", event.args, undefined, { start: Date.now() });
       case "tool_execution_update":
         return this.onTool(event.toolCallId, event.toolName, "running", event.args,
           livePartial(toolOutputText(blocksOf((event.partialResult ?? {}) as { content?: unknown }))));
       case "tool_execution_end": {
+        this.running.delete(event.toolCallId);
         this.hooks.onToolEnd?.(event.toolCallId, event.isError);
         const result = (event.result ?? {}) as { content?: unknown; details?: unknown };
         return this.onTool(event.toolCallId, event.toolName, event.isError ? "error" : "completed", undefined,
@@ -138,6 +147,7 @@ export class StreamTranslator {
     }
     if (kind !== "assistant") return [];
     const id = this.live("assistant");
+    this.preview = '';
     this.liveAssistant = id;
     this.thinking.clear();
     const assistant = message as SdkAssistantMessage;
@@ -151,6 +161,8 @@ export class StreamTranslator {
     const index = typeof delta.contentIndex === "number" ? delta.contentIndex : 0;
     switch (delta.type) {
       case "text_delta":
+        this.preview += delta.delta ?? '';
+        if (this.preview.length > 24000) this.preview = '…' + this.preview.slice(-23999);
         return [{ type: "message.part.delta", properties: { sessionID: this.sessionID, messageID, partID: partId(messageID, index), field: "text", delta: String(delta.delta ?? "") } }];
       case "thinking_delta": {
         // The first chunk creates the typed reasoning part; later chunks are

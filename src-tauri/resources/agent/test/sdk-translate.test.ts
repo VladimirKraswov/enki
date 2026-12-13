@@ -15,6 +15,19 @@ const history = (entries: unknown[]) => entriesToMessages(SID, entries as never)
 const parts = (events: ServerEventDTO[]) =>
   events.filter(e => e.type === "message.part.updated").map(e => (e.properties as { part: MessagePartDTO }).part);
 
+it('bounds mobile assistant preview, excludes reasoning and clears on settle',()=>{
+  const t = new StreamTranslator('mobile');
+  const send = (event:unknown) => t.translate(event as never);
+  send({type:'message_start',message:{role:'assistant',content:[]}});
+  send({type:'message_update',assistantMessageEvent:{type:'thinking_delta',delta:'hidden'}});
+  send({type:'message_update',assistantMessageEvent:{type:'text_delta',delta:'visible'}});
+  send({type:'tool_execution_start',toolCallId:'call',toolName:'read',args:{path:'hidden'}});
+  expect(t.remotePreview()).toEqual({text:'visible',tools:['read']});
+  send({type:'message_update',assistantMessageEvent:{type:'text_delta',delta:'x'.repeat(50000)}});
+  expect(t.remotePreview().text).toHaveLength(24000);
+  send({type:'agent_settled'});
+  expect(t.remotePreview()).toEqual({text:'',tools:[]});
+});
 describe("durable history", () => {
   it("maps a transcript with entry ids as message ids and tool results completing their call", () => {
     const out = history([

@@ -5,7 +5,7 @@ import { RemoteSynchronizer } from '/remote-sync.js';
 const $ = id => document.getElementById(id);
 const state = {
   devices: [], deviceId: null, sessionId: null, overview: null, detail: null,
-  signatures: {}, openTools: new Set(), busy: false, connected: false,
+  signatures: {}, openTools: new Set(), busy: new Set(), connected: false,
   sessionFilter: 'all', recorder: null, chunks: [], recordingTimer: null, toastTimer: null,
   selection: 0, syncing: false, syncAgain: false, syncTimer: null, installError: '',
   revision: 0, detailRevision: null, detailStale: false, longPoll: false,
@@ -39,11 +39,14 @@ function setConnection(connected, label) {
   const node = $('connection'); node.classList.toggle('online', connected);
   if (node.textContent !== label) node.textContent = label;
   renderAvailability(); renderFreshness();
+  if (!connected) { renderHeader(); renderActivity(); }
 }
 function renderAvailability() {
   const available = state.connected && !!currentDevice()?.online;
   $('new-nav').disabled = !state.connected || !state.devices.some(device => device.online && device.overview?.projects?.length);
   for (const control of $('composer').querySelectorAll('button:not(#dictate),select')) control.disabled = !available;
+  if (state.sendMode === 'steer') $('model').disabled = true;
+  if (!state.detail?.preview?.canSteer) $('steer').disabled = true;
 }
 const draftKey = (device, session) => 'enki.remote.draft.v2.' + JSON.stringify([device, session]);
 function currentDevice() { return state.devices.find(device => device.id === state.deviceId); }
@@ -125,6 +128,7 @@ async function loadOverview(signal) {
 function renderFreshness() {
   const device = currentDevice(), node = $('snapshot-status');
   const age = device?.updated ? Math.max(0, Math.floor((Date.now() - device.updated) / 1000)) : null;
+  node.classList.toggle('offline', !state.connected || !device?.online);
   node.textContent = !device ? 'Выберите компьютер' : age === null ? 'Компьютер ещё не передал данные'
     : !state.connected || !device.online ? `Нет связи с компьютером · сохранённые данные от ${formatTime(device.updated)}`
     : `Данные компьютера: ${age < 5 ? 'только что' : age + ' с назад'} · Enki ${device.overview?.version || 'неизвестной версии'}`;
@@ -157,22 +161,24 @@ function renderHeader() {
   $('session-path').title = session?.directory || '';
   renderFreshness();
   const status = session ? statusFor(session.id) : null;
+  renderActivity();
   const offline = !!session && (!state.connected || !currentDevice()?.online);
   document.querySelector('.stop-button').hidden = offline || !['busy', 'retry', 'waiting'].includes(status);
   $('session-status').textContent = session ? (offline ? 'Нет связи' : attention(session.id) ? 'Нужен ответ' : statusLabel(status)) : '';
   $('session-status').className = 'status' + (offline ? ' offline' : status === 'busy' || status === 'retry' || attention(session?.id) ? ' busy' : '');
   if (session) {
     const selected = session.model ? session.model.providerID + '\n' + session.model.id : '';
-    fillModels($('model'), state.overview, selected);
+    fillModels($('model'), state.overview, state.nextModel || selected);
   }
 }
 function clearConversation() {
   $('alerts').replaceChildren(); $('queue').replaceChildren(); $('messages').replaceChildren();
   $('prompt').value = ''; $('dictation-status').textContent = '';
+  $('jump').hidden = true; state.openTools.clear(); state.sendMode = null; renderActivity();
 }
 async function selectSession(id) {
   const selection = ++state.selection;
-  state.sessionId = id; state.detail = null;
+  state.sessionId = id; state.detail = null; state.nextModel = null;
   state.detailRevision = null; state.detailStale = false;
   delete state.signatures.detail; delete state.signatures.interactions; delete state.signatures.queue;
   if (id) localStorage.setItem('enki.remote.session', id);
@@ -198,7 +204,7 @@ async function selectSession(id) {
 async function loadDetail(signal) {
   if (!state.deviceId || !state.sessionId) return;
   const publishedRevision = currentDevice()?.detailRevision;
-  if (state.detail && publishedRevision && publishedRevision === state.detailRevision && !state.detailStale) return;
+  if (state.detail && publishedRevision && publishedRevision === state.detailRevision && !state.detailStale && Date.now() - state.detail.snapshotAt < 12000) return;
   const selection = state.selection, device = state.deviceId, session = state.sessionId;
   try {
     const data = await api(`session?device=${encodeURIComponent(device)}&session=${encodeURIComponent(session)}`, undefined, signal);
@@ -208,14 +214,20 @@ async function loadDetail(signal) {
       state.detailRevision = data.revision ?? publishedRevision;
       state.detail = { ...data.detail, snapshotAt: data.updated }; renderDetail();
     }
-  } catch (error) { /* retain the last confirmed view and retry next poll */ }
+  } catch (error) {
+    if (!signal?.aborted && selection === state.selection) { state.detailStale = true; renderDetail(); }
+  }
 }
 function renderDetail() {
   const detail = state.detail; if (!detail) return;
-  const messageSignature = JSON.stringify([state.deviceId, detail.session, detail.messages, detail.status, detail.info, detail.historyError]);
+  renderActivity();
+  const messageSignature = JSON.stringify([state.deviceId, detail.session, state.detailRevision || detail.messages, detail.preview, state.detailStale, detail.historyError]);
   if (state.signatures.detail !== messageSignature) {
-    state.signatures.detail = messageSignature; renderMessages(detail.messages || []);
-    if (detail.info?.model && !$('model').matches(':focus'))
+    state.signatures.detail = messageSignature;
+    const messages = [...(detail.messages || [])];
+    if (!state.detailStale && detail.preview?.text) messages.push({info:{id:'preview',role:'assistant'},parts:[{type:'text',text:detail.preview.text}]});
+    renderMessages(messages);
+    if (!state.nextModel && detail.info?.model && !$('model').matches(':focus'))
       fillModels($('model'), state.overview, detail.info.model.providerID + '\n' + detail.info.model.id);
   }
   const interactionSignature = JSON.stringify([detail.session, detail.questions, detail.permissions]);
@@ -225,10 +237,60 @@ function renderDetail() {
   const queueSignature = JSON.stringify([detail.session, detail.queue, state.detailStale]);
   if (state.signatures.queue !== queueSignature) { state.signatures.queue = queueSignature; renderQueue(detail.queue); }
 }
+function mode(value) {
+  state.sendMode = value;
+  state.targetTurn = value ? state.detail?.preview?.turn : null;
+  $('steer').setAttribute('aria-pressed',String(value === 'steer'));
+  $('model').disabled = value === 'steer' || !state.connected || !currentDevice()?.online;
+  $('enqueue').setAttribute('aria-pressed',String(value !== 'steer'));
+  $('prompt').placeholder = value === 'steer' ? 'Уточнение текущего задания…' : value ? 'Следующее задание…' : 'Сообщение агенту…';
+}
+$('steer').onclick = () => mode('steer');
+$('enqueue').onclick = () => mode('queue');
+function renderActivity() {
+  const session = currentSession(), status = state.overview?.statuses?.[session?.id];
+  const online = session && state.connected && currentDevice()?.online && !state.detailStale;
+  const active = online && ['busy','retry','waiting'].includes(status?.type);
+  const canChoose = active && state.overview?.capabilities?.liveChat && state.detail?.preview?.turn && !attention(session.id);
+  $('steer').disabled = !state.detail?.preview?.canSteer;
+  $('send-mode').hidden = !canChoose;
+  if (state.sendMode === 'steer') $('model').disabled = true;
+  if (canChoose && (!state.sendMode || (!$('prompt').value && state.targetTurn !== state.detail.preview.turn))) mode('queue');
+  if (!canChoose && !$('prompt').value) mode(null);
+  const tools = state.detail?.preview?.tools;
+  const line = active && !attention(session.id) ? (tools?.length ? 'В работе: ' + tools.join(' · ') :
+    status.inference?.task === 'compaction' ? 'Сжимает историю' : status.message || (status.type === 'busy' ? 'Выполняет задание' : statusLabel(status.type))) : '';
+  if ($('activity').textContent !== line) $('activity').textContent = line;
+  $('activity').hidden = !line;
+  $('alerts').hidden = $('queue').hidden = !online;
+}
+function jumpState() {
+  const list = $('messages');
+  $('jump').hidden = list.scrollHeight - list.scrollTop - list.clientHeight < 60;
+}
+$('messages').addEventListener('scroll',jumpState,{passive:true});
+$('jump').onclick = () => { $('messages').scrollTop = $('messages').scrollHeight; jumpState(); };
+// Safe text-only Markdown subset. No HTML, auto-loaded images or arbitrary URLs.
+function bubble(text, format) {
+  const node = el('div','bubble');
+  if (!format || text.length > 64000) { node.textContent = text; return node; }
+  const blocks = text.split('```');
+  blocks.forEach((block,i) => {
+    if (i % 2) { node.append(el('pre','',block.replace(/^[\w+-]*\n/,''))); return; }
+    for (const piece of block.split(/(\*\*[^*\n]{1,300}\*\*|`[^`\n]{1,300}`)/g)) {
+      if (piece.startsWith('**') && piece.endsWith('**') && piece.length>4) node.append(el('strong','',piece.slice(2,-2)));
+      else if (piece.startsWith('`') && piece.endsWith('`') && piece.length>2) node.append(el('code','',piece.slice(1,-1)));
+      else node.append(document.createTextNode(piece));
+    }
+  });
+  return node;
+}
 function renderMessages(messages) {
   const root = $('messages');
   const previousTop = root.scrollTop;
-  const nearBottom = root.scrollHeight - root.scrollTop - root.clientHeight < 220;
+  const nearBottom = !root.querySelector('article') || root.scrollHeight - root.scrollTop - root.clientHeight < 60;
+  const anchor = !nearBottom && [...root.children].find(n => n.getBoundingClientRect().bottom > root.getBoundingClientRect().top);
+  const before = anchor && anchor.getBoundingClientRect().top;
   const device = currentDevice();
   const warning = device && !device.online
     ? `Нет связи с ${device.name || 'компьютером'}. Показана последняя сохранённая история; очередь и статус скрыты до восстановления связи.`
@@ -241,27 +303,38 @@ function renderMessages(messages) {
     if (!state.sessionId) empty.append(button('Открыть проекты и чаты', openSessions, true));
     root.append(empty); return;
   }
-  root.replaceChildren();
-  if (warning) root.append(el('div', 'queue-item', warning));
-  for (const message of messages) {
+  const old = new Map([...root.querySelectorAll('article')].map(item=>[item.dataset.key,item]));
+  const rows = warning ? [el('div','queue-item',warning)] : [];
+  for (const [index,message] of messages.entries()) {
+    const key = String(message.info.id ?? index), cached = old.get(key), signature = JSON.stringify(message);
+    if (cached && cached.signature === signature) { rows.push(cached); continue; }
     const item = el('article', `message ${message.info.role}${message.info.error ? ' error' : ''}`);
     item.append(el('div', 'message-role', message.info.role === 'user' ? 'Вы' : message.info.modelID || 'Enki'));
     const texts = (message.parts || []).filter(part => part.type === 'text' && part.text);
-    if (texts.length) item.append(el('div', 'bubble', texts.map(part => part.text).join('\n\n')));
+    if (texts.length) item.append(bubble(texts.map(part => part.text).join('\n\n'), message.info.role === 'assistant'));
     for (const part of message.parts || []) {
       if (part.type === 'reasoning' && part.text) item.append(workDetails('Рассуждение', part.text, part.id));
       if (part.type === 'tool') {
         const status = part.state?.status || 'pending';
         const title = part.state?.title || part.tool || 'Инструмент';
         const output = [part.state?.error, part.state?.output].filter(Boolean).join('\n');
-        item.append(workDetails(`${title} · ${status}`, output || 'Нет текстового вывода', part.callID || part.id, status === 'error'));
+        const label = ({pending:'Ожидает',running:'В работе',completed:'Готово',error:'Ошибка'})[status] || status;
+        item.append(workDetails(`${title} · ${label}`, output || 'Нет текстового вывода', part.callID || part.id, status === 'error'));
       }
     }
+    const steps = [...item.querySelectorAll('details.work')];
+    if (steps.length > 2) {
+      const group = el('details','work'); group.append(el('summary','',`Действия · ${steps.length}`), ...steps); item.append(group);
+    }
     if (message.info.error) item.append(el('div', 'bubble', typeof message.info.error === 'string' ? message.info.error : JSON.stringify(message.info.error)));
-    root.append(item);
+    item.dataset.key = key; item.signature = signature; rows.push(item);
   }
+  const retained = new Set(rows);
+  for (const node of [...root.children]) if (!retained.has(node)) node.remove();
+  rows.forEach((row,i) => { if (root.children[i] !== row) root.insertBefore(row,root.children[i] || null); });
   if (nearBottom) root.scrollTop = root.scrollHeight;
-  else root.scrollTop = Math.min(previousTop, root.scrollHeight - root.clientHeight);
+  else root.scrollTop = previousTop + (anchor?.isConnected ? anchor.getBoundingClientRect().top - before : 0);
+  jumpState();
 }
 function workDetails(title, text, id, failed = false) {
   const detail = el('details', 'work'); detail.open = state.openTools.has(id);
@@ -312,21 +385,42 @@ function renderInteractions() {
 function renderQueue(queue) {
   const root = $('queue'); root.replaceChildren();
   if (state.detailStale) return;
+  if (queue?.items?.length && !queue.pausedReason && queue.armed) root.append(button('Приостановить очередь', () => void command('queue.pause', {})));
   for (const item of queue?.items || []) root.append(el('div', 'queue-item', `В очереди: ${item.text}`));
   for (const item of queue?.corrections || []) root.append(el('div', 'queue-item', `Уточнение: ${item.text} · ${item.state}`));
-  if (queue?.pausedReason) root.append(button('Возобновить очередь', () => void command('queue.resume', { model: selectModel() })));
+  if (queue?.pausedReason || (queue?.items?.length && queue.armed === false)) root.append(button('Возобновить очередь', () => void command('queue.resume', { model: selectModel() })));
 }
 
 async function command(kind, payload, session = state.sessionId) {
-  if (state.busy || !state.deviceId) return null;
+  const lock = JSON.stringify([state.deviceId,session,kind === 'stop']);
+  if (!state.deviceId) return null;
+  if (state.busy.has(lock)) { toast('Жду подтверждения предыдущей команды'); return null; }
+  if (session && state.detailStale && kind !== 'stop') { toast('Снимок чата устарел. Обновите данные.',true); requestSync(); return null; }
   if (!state.connected || !currentDevice()?.online) { toast('Нет связи с компьютером. Команда не отправлена.', true); return null; }
-  state.busy = true;
+  const id = crypto.randomUUID(), device = state.deviceId, selection = state.selection;
+  const notify = (message, error=false) => { if (selection === state.selection && device === state.deviceId) toast(message,error); };
+  state.busy.add(lock);
   try {
-    const result = await api('command', { id: crypto.randomUUID(), device: state.deviceId, session, kind, payload });
-    toast('Команда сохранена; ждём устройство…');
-    requestSync(); return result;
-  } catch (error) { toast(error.message, true); return null; }
-  finally { state.busy = false; }
+    const signal = AbortSignal.timeout(15000);
+    const result = await api('command', { id, device, session, kind, payload },signal);
+    if (result.id !== id) throw Error('Нет квитанции Hub');
+    notify('Hub принял команду. Жду компьютер…');
+    requestSync();
+    for (let i=0;i<12;i++) {
+      await new Promise(resolve=>setTimeout(resolve,i<3 ? 400 : 1000));
+      const ack = await api('command?id='+encodeURIComponent(id),undefined,signal);
+      if (ack.state === 'error' || ['failed','rejected','cancelled'].includes(ack.result?.receipt?.state)) {
+        notify(ack.result?.error || 'Компьютер отклонил команду. Проверьте чат.',true); return null;
+      }
+      if (ack.state === 'done') {
+        notify(ack.result?.queued ? 'Добавлено в очередь' : 'Компьютер принял команду');
+        requestSync(); return result;
+      }
+    }
+  } catch { /* never replay a mutation after an ambiguous response */ }
+  finally { state.busy.delete(lock); }
+  notify('Нет подтверждения. Проверьте историю и очередь перед повтором.',true);
+  return null;
 }
 
 function openSessions() {
@@ -454,7 +548,8 @@ function renderSettings() {
     input.checked = key === 'compaction' ? settings.compaction?.enabled !== false : !!settings[key];
     labelNode.append(input, document.createTextNode(label)); box.append(labelNode); grid.append(box); flags.push([key, input]);
   }
-  root.append(grid);
+  const advanced = el('details','work'); advanced.append(el('summary','','Параметры компьютера'),grid);
+  root.append(advanced);
   const actions = el('div', 'answers');
   actions.append(button('Сохранить настройки', () => void command('settings.update', { patch: {
     defaultPolicy: select.value, browserEnabled: flags[1][1].checked, lspEnabled: flags[2][1].checked,
@@ -462,7 +557,7 @@ function renderSettings() {
   } }, null), true));
   if (state.sessionId) actions.append(button('Сжать историю сессии', () => void command('compact', {})));
   actions.append(button('Обновить доступность моделей', () => void command('providers.refresh', {}, null)));
-  root.append(actions);
+  advanced.append(actions);
   const models = el('section', 'settings-section'); models.append(el('h3', '', 'Доступные модели'));
   const grouped = new Map();
   for (const model of availableModels()) {
@@ -473,7 +568,7 @@ function renderSettings() {
     const row = el('div', 'provider-row'); row.append(el('strong', '', provider), el('small', '', list.join(' · '))); models.append(row);
   }
   if (!grouped.size) models.append(el('p', 'muted', 'Нет доступных моделей.'));
-  root.append(models);
+  advanced.append(models);
   const updates = el('section', 'settings-section'); updates.append(el('h3', '', 'Обновление Enki'));
   const update = state.overview?.updates;
   updates.append(el('p', 'muted', update
@@ -541,13 +636,27 @@ $('composer').addEventListener('submit', async event => {
   const device = state.deviceId, session = state.sessionId, key = draftKey(device, session);
   const original = $('prompt').value, text = original.trim(), model = selectModel();
   if (!text || !model) return toast(!model ? 'Нет доступной модели' : 'Введите задание', true);
-  const result = await command('prompt', { text, model }, session);
+  if (state.sendMode && ($('send-mode').hidden || state.targetTurn !== state.detail?.preview?.turn)) {
+    mode(null); return toast('Статус изменился. Проверьте чат перед отправкой нового задания.',true);
+  }
+  const field = state.sendMode === 'steer' ? 'steerText' : state.sendMode === 'queue' ? 'queueText' : 'text';
+  const result = await command('prompt', { [field]:text, model, ...(state.sendMode ? {turn:state.targetTurn} : {}) }, session);
   if (result) {
-    if (state.deviceId === device && state.sessionId === session && $('prompt').value === original) { $('prompt').value = ''; resizeComposer(); }
+    if (state.deviceId === device && state.sessionId === session && $('prompt').value === original) { $('prompt').value = ''; mode(null); renderActivity(); resizeComposer(); }
     if (sessionStorage.getItem(key) === original) sessionStorage.removeItem(key);
   }
 });
-$('model').addEventListener('change', () => { const model = selectModel(); if (model && state.sessionId) void command('model.set', { model }); });
+$('model').addEventListener('change', async () => {
+  const model = selectModel(), selection = state.selection;
+  if (!model || !state.sessionId) return;
+  state.nextModel = $('model').value;
+  if (statusFor(state.sessionId) !== 'idle') { toast('Модель для следующего задания. Текущий ответ не прервётся.'); return; }
+  const result = await command('model.set',{model});
+  if (selection === state.selection) {
+    state.nextModel = null; delete $('model').dataset.signature;
+    if (!result) renderHeader();
+  }
+});
 function resizeComposer() { const area = $('prompt'); area.style.height = 'auto'; area.style.height = Math.min(180, area.scrollHeight) + 'px'; }
 $('prompt').addEventListener('input', () => { if (state.sessionId) sessionStorage.setItem(draftKey(state.deviceId, state.sessionId), $('prompt').value); resizeComposer(); });
 $('project-filter').addEventListener('change', renderSessionResults);
@@ -628,6 +737,11 @@ async function installApp() {
   openInstall();
 }
 if ('serviceWorker' in navigator) window.addEventListener('load', () => void registerRemoteWorker());
+function viewport() {
+  const v = window.visualViewport;
+  if (v && v.scale === 1) document.body.style.height = `${Math.round(v.height)}px`;
+}
+window.visualViewport?.addEventListener('resize',viewport); viewport();
 window.addEventListener('offline', () => setConnection(false, 'Нет сети'));
 window.addEventListener('online', requestSync);
 

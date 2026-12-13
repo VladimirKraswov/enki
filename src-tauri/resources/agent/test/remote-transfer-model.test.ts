@@ -10,6 +10,20 @@ const paid = {providerID: "cloud", modelID: "paid", variant: "high"};
 const signal = new AbortController().signal;
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) fs.rmSync(dir, {recursive: true, force: true}); });
+it('separates steering, queue and idle races on the watched chat',async()=>{
+  const f=fixture(paid,true,true), idle=fixture(paid);
+  const send=(payload:Record<string,string>)=>({id:'correction',kind:'prompt',session:'existing',payload:{turn:'active',...payload}});
+  await expect(f.execute(send({turn:'previous',steerText:'stale'}))).rejects.toThrow('изменилось');
+  expect(f.submit).not.toHaveBeenCalled();
+  await f.execute(send({steerText:'clarify'}));
+  expect(f.submit.mock.calls[0][0]).toMatchObject({kind:'steer',sessionID:'existing',payload:{model:paid,parts:[{type:'text',text:'clarify'}]}});
+  expect(f.enqueue).not.toHaveBeenCalled();
+  await f.execute({...send({queueText:'later'}),id:'next'});
+  expect(f.enqueue).toHaveBeenCalledWith('existing',f.directory,expect.objectContaining({id:'next',text:'later'}));
+  await expect(idle.execute(send({steerText:'late'}))).rejects.toThrow('Нет активного');
+  await expect(idle.execute(send({queueText:'late'}))).rejects.toThrow('Нет активного');
+  expect(idle.submit).not.toHaveBeenCalled();expect(idle.enqueue).not.toHaveBeenCalled();
+});
 function fixture(saved: typeof paid | null, available = true, busy = false) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "enki-transfer-")); dirs.push(directory);
   const base = {id: "existing", directory, title: "Existing", model: saved, origin: {kind: "pi"}, created: 1, updated: 10};
@@ -19,7 +33,7 @@ function fixture(saved: typeof paid | null, available = true, busy = false) {
     config: {dataDir: path.join(directory, "runtime")},
     catalog: {get: () => base, all: () => [{...base, model: paid}]}, configDefaults: () => ({model: paid}),
     modelRuntime: {getModel: (provider: string) => provider === paid.providerID || available ? {} : undefined},
-    registry: {create}, dispatcher: {submit, inFlight: () => busy}, queue: {enqueue},
+    registry: {create,live:()=>({remotePreview:()=>({turn:'active',canSteer:busy})})}, dispatcher: {submit, inFlight: () => busy}, queue: {enqueue},
   };
   const remote = new RemoteControl(runtime as never);
   return {create, submit, enqueue, directory, execute: (command: RemoteCommand) => remote["execute"](command, signal)};

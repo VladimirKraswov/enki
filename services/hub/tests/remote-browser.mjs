@@ -16,7 +16,7 @@ const device = (id, name, sessions) => ({ id, name, online: true, updated: now, 
 const devices = [device('desktop-a', 'Ноутбук', [chat('shared', 'Чат А', '/workspace/Альфа'), chat('second', 'Чат Б', '/workspace/Бета')]),
   device('desktop-b', 'Компьютер', [chat('shared', 'Чат В', 'C:\\projects\\Гамма')])];
 const commands = [];
-let offline = false;
+let offline = false, preview = '', backlog = [];
 let answerDictation;
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
@@ -30,7 +30,7 @@ const server = createServer(async (req, res) => {
   if (url.pathname === '/api/remote/session') {
     const id = url.searchParams.get('session'), deviceId = url.searchParams.get('device');
     const fixture = devices.find(d => d.id === deviceId)?.overview.sessions.find(s => s.id === id);
-    return json({ detail: fixture && { session: id, messages: [{ info: { role: 'assistant' }, parts: [{ type: 'text', text: 'История: ' + fixture.title }] }] }, updated: Date.now() });
+    return json({ detail: fixture && { session: id, preview:{turn:'active',canSteer:true,text:preview,tools:preview ? ['read'] : []}, messages: [...backlog,{ info: { role: 'assistant' }, parts: [{ type: 'text', text: 'История: ' + fixture.title }] }] }, updated: Date.now() });
   }
   if (url.pathname === '/api/remote/asr') {
     for await (const _chunk of req) { /* discard fixture audio */ }
@@ -40,7 +40,7 @@ const server = createServer(async (req, res) => {
     let raw = ''; for await (const chunk of req) raw += chunk;
     const command = JSON.parse(raw); commands.push(command);
     const target = devices.find(d => d.id === command.device);
-    target.overview.sessions.push(chat('created', 'Новый тестовый чат', command.payload.directory));
+    if (command.kind === 'session.create') target.overview.sessions.push(chat('created', 'Новый тестовый чат', command.payload.directory));
     return json({ id: command.id, state: 'queued' });
   }
   if (url.pathname === '/api/remote/command') return json({ state: 'done', result: { session: { id: 'created' } } });
@@ -111,6 +111,34 @@ try {
   if (process.env.ENKI_REMOTE_SCREENSHOT) await page.screenshot({ path: process.env.ENKI_REMOTE_SCREENSHOT });
   await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
   assert.deepEqual(await body(), { width: 320, color: 'rgb(25, 24, 23)' });
+  const id = 'created';
+  devices[0].overview.capabilities = { liveChat:true };
+  devices[0].overview.statuses[id] = {type:'busy'};
+  const sync = () => page.locator('#refresh-button').click();
+  preview = '**Проверяю** `файл` <img src=x>';
+  await sync(); await page.locator('#messages strong').getByText('Проверяю').waitFor();
+  assert.equal(await page.locator('#messages img').count(),0);
+  await page.evaluate(()=>window.firstRow=document.querySelector('#messages article'));
+  preview = 'Продолжаю проверку'; await sync(); await page.getByText(preview).waitFor();
+  assert(await page.evaluate(()=>window.firstRow===document.querySelector('#messages article')));
+  await page.locator('#steer').click(); await prompt.fill('Уточнение');
+  await page.locator('.send-button').click(); await page.waitForFunction(()=>!document.querySelector('#prompt').value);
+  assert.equal(commands.at(-1).payload.steerText,'Уточнение'); assert.equal(commands.at(-1).session,id); assert.equal(commands.at(-1).payload.turn,'active');
+  await prompt.fill('Потом'); await page.locator('.send-button').click(); await page.waitForFunction(()=>!document.querySelector('#prompt').value);
+  assert.equal(commands.at(-1).payload.queueText,'Потом');
+  for (const width of [320,390,768,1280,1920]) {
+    await page.setViewportSize({width,height:720}); assert.equal((await body()).width,width);
+    assert(await page.locator('#messages').evaluate(n=>n.clientHeight>200));
+  }
+  await page.setViewportSize({width:320,height:720});
+  backlog = Array.from({length:60},(_,i)=>({info:{id:`id-${i}`,role:'assistant'},parts:[{type:'text',text:`Запись ${i} `+'Пример '.repeat(24)}]}));
+  await sync(); await page.locator('[data-key="id-59"]').waitFor();
+  await page.locator('#messages').evaluate(n=>n.scrollTop=430);
+  preview = 'Ещё один фрагмент ответа'; await sync(); await page.getByText(preview).waitFor();
+  assert.equal(await page.locator('#messages').evaluate(n=>n.scrollTop),430);
+  await page.locator('#jump').click();
+  assert(await page.locator('#messages').evaluate(n=>n.scrollHeight-n.scrollTop-n.clientHeight<2));
+  await page.locator('.stop-button').click(); await page.waitForTimeout(500); assert.equal(commands.at(-1).kind,'stop');
   offline = true;
   await page.getByRole('button', { name: 'Обновить сейчас' }).click();
   await page.getByText('Нет связи с Hub', { exact: true }).waitFor();

@@ -221,6 +221,10 @@ export class SessionWorker {
   private preparing = false;
   private resourceAbort = new AbortController();
   private surface: SessionUi | undefined;
+  private streamView?: StreamTranslator;
+  remotePreview() {
+    return this.activeCommand ? { ...this.streamView?.remotePreview(), turn:this.activeCommand, canSteer:this.streaming() } : undefined;
+  }
   private commands: SdkCommandActions | undefined;
   private sdkStarted = false;
   private settled: (() => void) | undefined;
@@ -404,6 +408,7 @@ export class SessionWorker {
       onToolStart: (callId, tool) => this.deps.tools.started(this.id, callId, tool, this.activeCommand),
       onToolEnd: (callId, isError) => this.deps.tools.ended(this.id, callId, isError),
     });
+    this.streamView = translator;
     const publish = (out: Parameters<EventJournal["append"]>[2], transient = false) => {
       if (out.type === "session.status") this.status = out.properties.status as SessionStatusDTO;
       if (out.type === "session.idle") this.status = { type: "idle" };

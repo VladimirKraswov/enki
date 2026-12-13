@@ -40,7 +40,7 @@ export function remoteOverview(runtime: Runtime, updates: unknown): Record<strin
   return {
     version: runtime.config.version, instance: runtime.instance, startedAt: runtime.startedAt,
     host: runtime.config.host, hostId: runtime.hostId, platform: process.platform,
-    capabilities: { createProject: true },
+    capabilities: { createProject: true, liveChat: true },
     sessions, statuses: runtime.statuses(null),
     providers: providers(runtime.modelRuntime, null, runtime.modelAccess?.snapshot()),
     settings: runtime.settings(), projects: runtime.catalog.directories(),
@@ -55,6 +55,7 @@ export function remoteDetail(runtime: Runtime, sessionID: string): Record<string
   // This live envelope is deliberately independent of history availability.
   const live = {
     session: sessionID, info: sessionDTO(record),
+    preview: runtime.registry.live?.(sessionID)?.remotePreview(),
     queue: runtime.queue.state(sessionID), status: runtime.statuses(record.directory)[sessionID] ?? { type: "idle" },
     questions: runtime.interactions.pendingQuestions(record.directory).filter(q => q.sessionID === sessionID),
     permissions: runtime.interactions.pendingPermissions(record.directory).filter(p => p.sessionID === sessionID),
