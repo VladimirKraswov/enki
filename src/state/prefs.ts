@@ -137,6 +137,7 @@ export interface Prefs {
   newAccess?: AccessMode;
   asr?: AsrSettings;
   helperEndpoint?: string;
+  fileModules?: import('../attachments/modules').FileOptions;
   endpointState?: Record<string, Partial<Prefs>>;
   pinnedProjects?: string[];
   /** Once per workspace: retire empty native-task pins left by the old control API. */
@@ -357,6 +358,7 @@ export function switchEndpointPrefs(
     // to this computer, not to one runtime workspace.
     asr: prefs.asr,
     helperEndpoint: prefs.helperEndpoint,
+    fileModules: prefs.fileModules,
     modelServices: prefs.modelServices,
     pi: prefs.pi,
     agent: prefs.agent,

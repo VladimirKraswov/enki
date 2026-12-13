@@ -14,6 +14,16 @@ const model = { providerID: "p", modelID: "m", variant: "medium" };
 const dto = (id: string, extra: Partial<ScheduleDTO> = {}): ScheduleDTO => ({ id, directory: "/project", sessionID: "s", title: "CI", prompt: "Проверь CI",
   minutes: 15, mode: "repeat", model, enabled: true, nextAt: 900000, state: "ready", ...extra });
 const input = { server: "local", directory: "/project", sessionID: "s", engine: "pi", title: "CI", prompt: "Проверь CI", minutes: 15, model };
+it('never resurrects a removed clock or an already fired one-shot from an older list',async()=>{
+  const fx=runtimeFixture();
+  fx.on('GET','/schedules',()=>({tasks:[dto('gone'),dto('once'),dto('live')]}));
+  const s=new TaskScheduler(); s.attach(fx.backend,'local');
+  s.observe({type:'schedule.removed',properties:{id:'gone'}});
+  s.observe({type:'schedule.updated',properties:{task:dto('once',{mode:'once',enabled:false,state:'sent'})}});
+  await vi.waitFor(()=>expect(s.status().storage).toBe('ok'));
+  expect(s.snapshot().filter(t=>t.enabled).map(t=>t.id)).toEqual(['live']);
+  expect(s.snapshot().map(t=>t.id).sort()).toEqual(['live','once']);
+});
 const flush = () => new Promise(resolve => setTimeout(resolve, 0));
 /** Bind and wait for the initial list, so it cannot later overwrite observed events. */
 async function connect(fx: ReturnType<typeof runtimeFixture>, server = "local"): Promise<TaskScheduler> {

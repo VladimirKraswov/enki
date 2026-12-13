@@ -51,6 +51,7 @@ function taskOf(dto: ScheduleDTO, server: string): ScheduledTask {
 
 export class TaskScheduler {
   private tasks: ScheduledTask[] = [];
+  private refreshing?: Set<string>;
   private info: SchedulerStatus = { storage: "ok", skipped: 0, pending: {}, flight: null };
   private listeners = new Set<() => void>();
   private backend: RuntimeBackend | null = null;
@@ -68,6 +69,7 @@ export class TaskScheduler {
     this.backend = backend;
     this.server = server;
     this.tasks = [];
+    this.refreshing = undefined;
     this.setInfo({ storage: "unavailable", skipped: 0, pending: {}, flight: null });
     if (backend) void this.refresh();
   }
@@ -75,13 +77,18 @@ export class TaskScheduler {
   async refresh(): Promise<void> {
     const backend = this.backend, generation = this.bindingGeneration;
     if (!backend) return;
+    const changed = this.refreshing = new Set<string>();
     try {
       const { tasks, skipped = 0 } = await backend.schedules();
-      if (generation !== this.bindingGeneration) return;
-      this.tasks = tasks.map(t => taskOf(t, this.server));
+      if (generation !== this.bindingGeneration || this.refreshing !== changed) return;
+      // Stream changes (including removal) take precedence over a stale list.
+      this.tasks = tasks.filter(t=>!changed.has(t.id)).map(t => taskOf(t, this.server))
+        .concat(this.tasks.filter(t=>changed.has(t.id)));
       this.setInfo({ storage: "ok", skipped: Number.isSafeInteger(skipped) && skipped > 0 ? skipped : 0 });
     } catch {
-      if (generation === this.bindingGeneration) this.setInfo({ storage: "unavailable" });
+      if (generation === this.bindingGeneration && this.refreshing === changed) this.setInfo({ storage: "unavailable" });
+    } finally {
+      if (this.refreshing === changed) this.refreshing = undefined;
     }
   }
 
@@ -90,12 +97,14 @@ export class TaskScheduler {
     if (event.type === "schedule.updated") {
       const task = event.properties.task as ScheduleDTO | undefined;
       if (!task?.id) return;
+      this.refreshing?.add(task.id);
       const next = taskOf(task, this.server);
       this.tasks = this.tasks.some(t => t.id === next.id) ? this.tasks.map(t => t.id === next.id ? next : t) : [...this.tasks, next];
       this.notify();
     } else if (event.type === "schedule.removed") {
       const id = event.properties.id;
       if (typeof id !== "string") return;
+      this.refreshing?.add(id);
       this.tasks = this.tasks.filter(t => t.id !== id);
       this.notify();
     }

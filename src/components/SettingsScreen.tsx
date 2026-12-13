@@ -43,7 +43,7 @@ export const SETTINGS_SECTIONS = [
   { id: "agentControl", title: "API для агентов", group: "Общие возможности", icon: "server", description: "Управление Desktop через локальный MCP без мышки", keywords: "mcp api automation управление агент subagent" },
   { id: "modelServices", title: "Сервисы моделей", group: "Общие возможности", icon: "server", description: "Переключение моделей, загрузка и доступные агенты", keywords: "inference api модели loader прогресс Pi OpenCode" },
   { id: "modelCatalog", title: "Модели (Hub)", group: "Общие возможности", icon: "file", description: "Общий каталог моделей на Hub и применение на этом устройстве", keywords: "hub каталог модели opencode pi провайдер синхронизация windows mac" },
-  { id: "helper", title: "Файлы и медиа", group: "Общие возможности", icon: "server", description: "Локальный разбор аудио, видео и PDF через ffmpeg", keywords: "вложения файлы ffmpeg видеокадры аудио расшифровка PDF локально" },
+  { id: "helper", title: "Файлы и медиа", group: "Общие возможности", icon: "server", description: "Модули вложений и локальный помощник", keywords: "вложения файлы ffmpeg видеокадры аудио расшифровка PDF локально архив ZIP Office DOCX XLSX PPTX" },
   { id: "pi", title: "Агент Enki", group: "Агент", icon: "chat", description: "Модели, расширения, политика доступа и LSP встроенной среды выполнения", keywords: "pi sdk движок engine модель расширение lsp язык сервер runtime" },
   { id: "about", title: "О приложении", group: "Приложение", icon: "code", description: "Версия приложения и состояние сервера", keywords: "диагностика поток событий SSE провайдеры" },
 ] as const;
@@ -175,7 +175,7 @@ export function SettingsScreen() {
       </>}
       {section === "modelServices" && <ModelServicesSettings/>}
       {section === "modelCatalog" && <ModelCatalogSettings/>}
-        {helperVisited && <div hidden={section !== "helper"}><Suspense fallback={<p>Загрузка настроек…</p>}><MediaHelperSettings onDirtyChange={setHelperDirty}/></Suspense></div>}
+        {helperVisited && <div hidden={section !== "helper"}><Suspense fallback={<p>Загрузка настроек…</p>}><MediaHelperSettings onDirtyChange={setHelperDirty} options={s.prefs.fileModules} onOption={(id,value)=>store.setFileOption(id,value)}/></Suspense></div>}
         {section === "about" && <Group title="Состояние приложения"><Row title="Enki"><span>{appVersion}</span></Row><Row title="Среда выполнения"><span>{s.connection.phase === "connected" ? `Подключена · ${s.connection.version ?? ""}` : "Не подключена"}</span></Row></Group>}
       </div>
       <div hidden={!!query.trim() || section !== "pi"}>{piVisited && <PiSettings onDirtyChange={setPiDirty}/>}</div>      {error && <p role="alert" className="composer-error">{error}</p>}{notice && <p role="status" className="settings-notice">{notice}</p>}

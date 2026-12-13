@@ -13,6 +13,15 @@ it('appends new IDs only; preserves settings on duplicate refresh and timeout',a
  const failed=await run(a.content,async()=>{throw Error('secret');});expect(failed.content).toBe(a.content);expect(failed.errors).toHaveLength(1);expect(failed.errors.join()).not.toContain('secret');
 });
 
+it('fills only missing standard windows, not opt-in maximums or owner values',async()=>{
+ const data=[{id:'old',context_window:272000,max_context_window:872000},{id:'fresh',context_window:262144},{id:'maximum',max_context_window:872000},{id:'tiny',context_window:128},{id:'bad',context_window:'99999'},{id:'huge',context_window:1e10}];
+ const run=(original:string)=>discoverConfigured(rt,original,AbortSignal.timeout(5000),async()=>Response.json({data}));
+ const first=await run(text);
+ expect(JSON.parse(first.content).providers.bridge.models).toEqual([{...config.providers.bridge.models[0],contextWindow:272000},{id:'fresh',contextWindow:262144},{id:'maximum'},{id:'tiny'},{id:'bad'},{id:'huge'}]);
+ data[0].context_window=500000;
+ expect((await run(first.content)).content).toBe(first.content);
+});
+
 it('accepts a valid catalogue that takes longer than the old 3.5 second timeout', async () => {
  const request: typeof fetch = async (_url, options) => new Promise((resolve,reject) => {
    const timer = setTimeout(() => resolve(Response.json({data:[{id:'slow-model'}]})), 3700);

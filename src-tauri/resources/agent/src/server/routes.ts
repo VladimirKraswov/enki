@@ -668,7 +668,7 @@ export function buildRoutes(runtime: Runtime, relay: ClientRelayBroker | null): 
       errors.push(...result.errors);
       if (before !== result.content) {
         signal.throwIfAborted();
-        if (importedGeneration() || !runtime.activity({currentHttpRequest:true}).idle) errors.push('Найдены новые модели. Повторите обновление, когда агенты завершат работу.');
+        if (importedGeneration() || !runtime.activity({currentHttpRequest:true}).idle) errors.push('Найдены новые модели или лимиты контекста. Повторите обновление, когда агенты завершат работу.');
         else ownerModels(() => saveOwnerModels(file,before,result.content));
       }
     }

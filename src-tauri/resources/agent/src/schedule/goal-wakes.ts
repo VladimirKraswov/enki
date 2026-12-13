@@ -51,6 +51,12 @@ export class GoalWakes {
     this.parked.delete(sessionID);
     if (p && this.scheduler.list({ sessionID }).tasks.some(t => t.id === p.task.id && t.state !== 'dispatching')) this.scheduler.remove(p.task.id);
   }
+  retireObsolete(sessionID:string) {
+    for (const task of this.scheduler.list({sessionID}).tasks) {
+      if (!task.enabled && task.mode==='once' && task.state==='error' && task.detail===disarmed && task.requestKey?.startsWith(prefix) && this.parked.get(sessionID)?.task.id!==task.id)
+        this.scheduler.remove(task.id);
+    }
+  }
   retire(command: PromptCommand) {
     const id = command.payload.sourceId;
     if (!id || !this.claimed.delete(command)) return;

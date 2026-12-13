@@ -971,8 +971,10 @@ class Store {
         key === currentKey || adopt
           ? { ...this.state.prefs, endpoint: requested, workspaceKey: key }
           : switchEndpointPrefs(this.state.prefs, requested, key);
-      if (key !== currentKey && !adopt)
+      if (key !== currentKey && !adopt) {
         this.activityDirectories.clear();
+        this.pendingAsks.clear();
+      }
       // Revalidate persisted attention on every connection, including the same runtime.
       this.activitySessions.clear();
       this.activityRevisions.clear();
@@ -2509,6 +2511,7 @@ class Store {
       progress?.("Агент сейчас работает: текущая работа и её модель не прерываются. Выбранная модель будет подготовлена перед следующим запросом.");
       return true;
     }
+    const transitionEndpoint = this.state.prefs.endpoint;
     const id = `model-transition-${crypto.randomUUID()}`;
     const listener = (p: ContextTransitionProgress) => { if (p.operation === id && current()) progress?.(transitionText(p)); };
     this.modelTransitionLocks.add(session);
@@ -2519,6 +2522,7 @@ class Store {
       switch (outcome.kind) {
         case "applied":
           // The runtime session now uses the target: record it for THAT chat even if the user moved on.
+          if (backend !== this.runtime || this.state.prefs.endpoint !== transitionEndpoint) return false;
           this.commitSessionModelChoice(session, providerID, modelID, variant);
           return current();
         case "deferred":
@@ -2816,7 +2820,7 @@ class Store {
     return prepareAttachments(files, info, this.state.prefs.helperEndpoint ?? DEFAULT_HELPER_ENDPOINT,
       this.state.prefs.asr ?? { endpoint: "", model: "", language: "" }, signal, onProgress, this.archiveStager(backend),
       // Отказ «не видит» обязан назвать, на что переключаться, — из реального каталога.
-      { imageReferences: referenceImages, blindNote: seeingAlternativeNote(this.state.providers) });
+      { imageReferences: referenceImages, blindNote: seeingAlternativeNote(this.state.providers), modules:this.state.prefs.fileModules });
   }
 
   /** Editing preserves the original conversation and never starts inference implicitly. */
@@ -3378,6 +3382,10 @@ class Store {
     if (limit !== undefined && Number.isFinite(limit) && limit > 0) next[provider] = Math.round(limit);
     else delete next[provider];
     this.mutate(s => ({ prefs: { ...s.prefs, monthlyLimits: Object.keys(next).length ? next : undefined } }));
+    this.persistPrefs();
+  }
+  setFileOption(id:import('../attachments/modules').ModuleId, value:boolean) {
+    this.mutate(s=>({prefs:{...s.prefs,fileModules:{...s.prefs.fileModules,[id]:value}}}));
     this.persistPrefs();
   }
   setHelperEndpoint(endpoint: string) {
@@ -4130,6 +4138,9 @@ class Store {
     const announced = this.announcedCompletion.get(id);
     const redelivered = status.type === "idle" && completed && !!announced
       && (stamp === 0 || stamp <= announced.updated) && Date.now() - announced.at < 60_000;
+    // A terminal event outlives a lost question/permission reply on the global stream.
+    // This is only the notification cache; actual prompts and dialogs remain authoritative.
+    if (completed && status.type === 'idle') this.pendingAsks.delete(id);
     const finished = status.type === "idle" && (wasRunning || (completed && !redelivered));
     const changed = !previous || previous.type !== status.type;
     // Only entering/leaving active work changes sidebar order. Model-transition
@@ -4220,6 +4231,7 @@ class Store {
         this.mutate(s => ({connection: {...s.connection, globalStreamState: state === "closed" ? "closed" : state}}));
         if (state === "open") {
           if (opened) {
+            void taskScheduler().refresh();
             void this.reconcileBackgroundActivity(backend, generation);
             void this.loadRecentSessions(this.state.recentSessionList.archived);
             for (const dir of this.projectDirectories())
@@ -4234,6 +4246,7 @@ class Store {
   private forgetActivity(id: string): void {
     this.updateSidebarSession(null, id);
     this.activityDirectories.delete(id);
+    this.pendingAsks.delete(id);
     this.activitySessions.delete(id);
     this.statusObservedAt.delete(id);
     this.errorSoundAt.delete(id);

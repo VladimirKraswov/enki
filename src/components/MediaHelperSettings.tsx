@@ -1,4 +1,6 @@
 import {useEffect,useState} from 'react';
+import {enabled,fileModules,moduleIds} from '../attachments/modules';
+import type {FileOptions,ModuleId} from '../attachments/modules';
 import {capabilityNative} from '../capabilities/integration';
 
 interface Settings { enabled: boolean; port: number; ffmpeg: string; frameMode: 'auto' | 'off'; frameIntervalSec: number; maxFrames: number; chunkSeconds: number }
@@ -11,7 +13,7 @@ function Field({title,description,children}:{title:string;description:string;chi
 
 /** Local media helper: audio and video are unpacked on this laptop with ffmpeg,
  * never uploaded. This screen owns its process, its ffmpeg and its frame policy. */
-export default function MediaHelperSettings({onDirtyChange}:{onDirtyChange?:(dirty:boolean)=>void}){
+export default function MediaHelperSettings({onDirtyChange,options,onOption}:{onDirtyChange?:(dirty:boolean)=>void;options?:FileOptions;onOption?:(id:ModuleId,value:boolean)=>void}){
   const [loaded,setLoaded]=useState<Loaded|null>(null),[draft,setDraft]=useState<Settings|null>(null);
   const [busy,setBusy]=useState(''),[error,setError]=useState(''),[notice,setNotice]=useState(''),[installing,setInstalling]=useState(false);
   const dirty=!!draft&&!!loaded&&JSON.stringify(draft)!==JSON.stringify(loaded.settings);
@@ -43,7 +45,17 @@ export default function MediaHelperSettings({onDirtyChange}:{onDirtyChange?:(dir
   const status=loaded?.status;
   return <section className="setting-group media-helper-settings" aria-label="Файлы и медиа">
     <h2>Файлы и медиа</h2>
-    <p>Аудио, видео и PDF разбираются <b>на этом ноутбуке</b>: помощник извлекает звук, кадры и текст через ffmpeg, а на сервер уходят только расшифровка и кадры. Текстовые файлы и изображения передаются как есть.</p>
+    <p>Модули вложений · изменения сохраняются сразу для следующих отправок. Уже подготовленные сообщения в очереди не меняются.</p>
+    {moduleIds.map(id=>{
+      const item=fileModules[id];
+      return <div className="setting-card" key={id}>
+        <Field title={item.title} description={item.description}>
+          <label><input type="checkbox" checked={enabled(options,id)} disabled={!onOption} onChange={e=>onOption?.(id,e.target.checked)}/> {item.option}</label>
+        </Field>
+      </div>;
+    })}
+    <h3>Локальный помощник FFmpeg</h3>
+    <p>Извлекает кадры и звук на устройстве. Сервис распознавания речи (ASR) может быть внешним. Отдельный «Разбор аудио и видео» работает независимо.</p>
     {draft&&<div className="setting-card">
       <Field title="Обрабатывать аудио и видео" description="Когда включено, локальный помощник запускается вместе с Enki и принимает файлы на 127.0.0.1.">
         <input type="checkbox" aria-label="Обрабатывать аудио и видео" checked={draft.enabled} onChange={event=>field('enabled',event.target.checked)}/>

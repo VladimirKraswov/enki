@@ -676,6 +676,10 @@ export class Runtime {
       },
       onSettled: (sessionID, outcome) => {
         this.queue.onSettled(sessionID, outcome.state === "failed" ? outcome.error : null);
+        if (outcome.state === 'completed' && outcome.commandId && this.db.get(
+          "SELECT id FROM commands WHERE id=? AND session_id=? AND kind='prompt' AND source='manual' AND state='completed'", outcome.commandId, sessionID)) {
+          this.goalWakes.retireObsolete(sessionID);
+        }
         // A confirmed failed outcome teaches even when the model never called
         // remember_lesson: a static, deduplicated lesson for this directory.
         if (outcome.state === "failed") {

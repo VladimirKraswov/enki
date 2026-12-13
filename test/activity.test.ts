@@ -470,6 +470,14 @@ it("shows that a background chat waits for an answer instead of pretending to wo
   await vi.waitFor(() => expect(store.sessionNeedsAnswer("ses_a")).toBe(false));
 });
 
+it('clears the background ask marker on settlement when the reply event was lost',async()=>{
+  await store.setDirectory('/work/a'); await store.setDirectory('/work/b');
+  local.emitGlobal({type:'question.asked',properties:{sessionID:'ses_a',id:'lost',questions:[]}} as never,'/work/a');
+  await vi.waitFor(()=>expect(store.sessionNeedsAnswer('ses_a')).toBe(true));
+  local.emitGlobal({type:'session.idle',properties:{sessionID:'ses_a'}} as never,'/work/a');
+  await vi.waitFor(()=>expect(store.sessionNeedsAnswer('ses_a')).toBe(false));
+});
+
 it("treats a permission request like a question", async () => {
   await store.setDirectory("/work/a");
   await store.setDirectory("/work/b");

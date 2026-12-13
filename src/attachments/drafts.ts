@@ -122,6 +122,15 @@ export const attachmentDrafts = {
     cache.set(scope, [...existing, ...items]); emit();
     return items;
   }); },
+  replace(scope:string, expected:readonly DraftAttachment[], files:File[]) { return mutations.run([scope], async()=>{
+    await this.ensure(scope);
+    if (this.snapshot(scope)!==expected) throw Error('Черновик изменился. Результат ZIP не применён.');
+    const items = files.map(blob=>({id:crypto.randomUUID(),name:blob.name,mime:blob.type,size:blob.size,blob}));
+    checkCapacity(items);
+    if (!items.length || items.some(file=>!file.size)) throw Error('Нельзя заменить вложения пустым результатом.');
+    await write(items.map(item=>({...item,scope})),expected.map(item=>item.id));
+    cache.set(scope,items); emit();
+  }); },
   remove(scope: string, ids: string[]) { return mutations.run([scope], async () => {
     await this.ensure(scope);
     const before = cache.get(scope) ?? empty;

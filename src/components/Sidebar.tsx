@@ -1,7 +1,7 @@
 import {SessionSpinner} from "./SessionSpinner";
 import {taskScheduler} from "../schedules/tasks";
 import {activeTimers, directoryTimers, timerAriaLabel} from "../schedules/indicators";
-import {TimerAlertBadge, TimerBadge} from "./TimerBadge";
+import {TimerBadge} from "./TimerBadge";
 import {ScheduleDialog} from "./ScheduleDialog";
 import { CapabilityScopeDialog } from "./CapabilityScopeDialog";
 import { UpdateBadge } from "../updates/runtime";
@@ -43,9 +43,7 @@ function ActivityMark({ id, directory, pending = false }: { id: string; director
   if (mark === "working") return withTimer(<SessionSpinner/>);
   const unread = store.isUnread(id) && <span className="unread-dot" role="status" aria-label="Задача завершена, результат не прочитан" />;
   if (store.sessionHasAttention(id))
-    return withTimer(<>{unread}<span className="pending-dot" aria-label="В чате есть ошибка" title="Откройте чат: последний запуск завершился ошибкой">!</span></>);
-  const failedTimers = tasks.filter(t => t.sessionID === id && t.state === "error");
-  if (failedTimers.length) return <>{unread}{timer}<TimerAlertBadge tasks={failedTimers}/></>;
+    return withTimer(<>{unread}<span className="pending-dot" aria-label="В чате есть ошибка" title="Откройте чат: последний запуск завершился ошибкой"><Icon name="close" size={14}/></span></>);
   return <>{unread}{timer}</>;
 }
 

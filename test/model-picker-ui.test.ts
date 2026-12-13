@@ -95,7 +95,7 @@ it("points the user to a consent question the waiting transition is blocked on",
   } finally { act(() => root.unmount()); }
 });
 
-it("uses a modal warning with retry, allows cancelling the pending readiness check", () => {
+it("uses an inline warning with retry and hides pending readiness without blocking other sessions", () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   HTMLDialogElement.prototype.showModal = vi.fn(function(this: HTMLDialogElement) { this.open = true; });
   HTMLDialogElement.prototype.close = vi.fn(function(this: HTMLDialogElement) { this.open = false; });
@@ -111,6 +111,10 @@ it("uses a modal warning with retry, allows cancelling the pending readiness che
     expect(retry).toHaveBeenCalledTimes(1);
     act(() => root.render(createElement(ModelSelectionDialog, { ...props, pending: true, error: "", progress: "Сжимаем историю предыдущей моделью" })));
     expect(node.textContent).toContain("Подготовка модели");
+    expect(node.querySelector('dialog')?.hasAttribute('open')).toBe(true);
+    expect(node.textContent).toContain('Скрыть');
+    expect(HTMLDialogElement.prototype.showModal).not.toHaveBeenCalled();
+    expect(node.querySelector('dialog')?.getAttribute('aria-modal')).toBe('false');
     expect(node.querySelector('[role="status"]')?.textContent).toContain("Сжимаем историю предыдущей моделью");
     expect(node.querySelector("button")?.disabled).toBe(false);
     const cancel = new Event("cancel", { cancelable: true });

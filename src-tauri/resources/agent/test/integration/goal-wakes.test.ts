@@ -42,6 +42,19 @@ it('releases Pi while waiting, checks the same job on two wakes, then closes the
   expect(h.runtime.scheduler.list({ sessionID: id }).tasks).toEqual([]);
 });
 
+it('retires only an obsolete disarmed goal wake after a successful manual turn',async()=>{
+  h=await harness();const dir=h.project('obsolete-wake'), id=await newSession(h,dir), other=await newSession(h,dir);
+  const scheduler=h.runtime.scheduler;
+  const make=(sessionID:string,requestKey:string)=>scheduler.add({sessionID,directory:dir,model:h.model(),mode:'once',minutes:5,title:'Check',prompt:'Проверить',requestKey});
+  const old=make(id,'finish-wake:obsolete:1');
+  scheduler.tick(old.nextAt);expect(scheduler.list({sessionID:id}).tasks[0]).toMatchObject({state:'error',enabled:false});
+  const keep=make(id,'manual-reminder'), unrelated=make(other,'finish-wake:unrelated:1');
+  h.scripted.setResponses([async()=>fauxAssistantMessage('Проверка завершена.')]);
+  await h.command(promptCommand(h,'manual-after-wake',id,dir,'Проверь результат'));
+  expect((await h.waitReceipt('manual-after-wake',['completed','failed'])).state).toBe('completed');
+  expect(scheduler.list().tasks.map(t=>t.id).sort()).toEqual([keep.id,unrelated.id].sort());
+});
+
 it('yields a progressing structured plan across active budgets but not a repeated plan', () => {
   for (const same of [false,true]) {
     const start = Date.now(), g = new FinishGoal(start, 'Собери результаты');

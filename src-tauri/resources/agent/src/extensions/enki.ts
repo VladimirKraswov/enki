@@ -32,6 +32,7 @@ import type { EventJournal } from "../store/events.ts";
 import { isLocalProvider } from "../context-budget.ts";
 import { localLessonTexts } from '../policy/lesson-selection.ts';
 import { LESSONS_PER_DIRECTORY, LESSONS_IN_PROMPT } from '../store/lessons.ts';
+import { boundSummaryIndex } from '../policy/summary-files.ts';
 import { compactToolText } from "../policy/tool-output.ts";
 
 export interface SessionScope {
@@ -262,6 +263,7 @@ export function enkiExtensions(scope: SessionScope, deps: ExtensionDeps): SdkExt
     name: "enki-turn-policy",
     factory: (pi) => {
       let advice: string | undefined;
+      pi.on('session_before_compact', event => { boundSummaryIndex(event.preparation); });
       pi.on("before_agent_start", (event, ctx) => {
         const compact = isLocalProvider(ctx?.model?.provider);
         const candidates = deps.lessons?.list(scope.directory, compact ? LESSONS_PER_DIRECTORY : LESSONS_IN_PROMPT) ?? [];

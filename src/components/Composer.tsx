@@ -18,6 +18,8 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalSt
 import { store, useAppSelector, useAppState } from "../state/store";
 import { attachmentDrafts, attachmentScope } from "../attachments/drafts";
 import { fileKind, LARGE_PASTE_THRESHOLD, pastedTextFile } from "../attachments/prepare";
+import { ZipActions } from './ZipActions';
+import { enabled } from '../attachments/modules';
 import { supportedMedia } from "../attachments/mediaAnalysis";
 import { filesFromNativeDrop, nativeDropTargetsQuestion } from "../attachments/native-drop";
 import { isAbsoluteLocalPath, normalizeLocalPath, pathBasename, pathIsWithin } from "../util/paths";
@@ -118,6 +120,8 @@ export function Composer() {
   const scope = attachmentScope(s.prefs.workspaceKey ?? s.prefs.endpoint, s.directory, s.activeSessionId);
   const attachments = useSyncExternalStore(attachmentDrafts.subscribe, () => attachmentDrafts.snapshot(scope));
   const kinds = new Set(attachments.map(fileKind));
+  const modules = s.prefs.fileModules;
+  const speech = (kinds.has('audio') && enabled(modules,'audio')) || (kinds.has('video') && enabled(modules,'video'));
   const draft = store.getDraft();
   const finishPrefix = '/finish ';
   const finishEnabled = draft.startsWith(finishPrefix);
@@ -223,12 +227,11 @@ export function Composer() {
   const selectionScopeRef = useRef(selectionScope);
   selectionScopeRef.current = selectionScope;
   const selectionTicket = useRef(0), refreshTicket = useRef(0);
-  const selectionAbort = useRef<AbortController | null>(null);
   const [selection, setSelection] = useState<{ providerID: string; modelID: string; label: string; pending: boolean; error: string; progress?: string; canReset?: boolean } | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [refreshError, setRefreshError] = useState("");
-  useEffect(() => { selectionAbort.current?.abort(); selectionTicket.current++; refreshTicket.current++; setSelection(null); setRefreshError(""); setRefreshing(false); }, [selectionScope]);
-  useEffect(() => () => { selectionAbort.current?.abort(); selectionScopeRef.current = ""; selectionTicket.current++; refreshTicket.current++; }, []);
+  useEffect(() => { selectionTicket.current++; refreshTicket.current++; setSelection(null); setRefreshError(""); setRefreshing(false); }, [selectionScope]);
+  useEffect(() => () => { selectionScopeRef.current = ""; selectionTicket.current++; refreshTicket.current++; }, []);
 
   const modelList = useMemo(() => withCurrentSelection(
     availablePickerModels(providers, s.connectedProviderIds,
@@ -248,15 +251,13 @@ export function Composer() {
     finally { if (selectionScopeRef.current === expected && ticket === refreshTicket.current) setRefreshing(false); }
   };
   const selectModel = async (providerID: string, modelID: string, resetContext = false) => {
-    selectionAbort.current?.abort();
-    const abort = new AbortController(); selectionAbort.current = abort;
     const expected = selectionScope;
     const ticket = ++selectionTicket.current;
     const label = modelList.find(m => m.providerID === providerID && m.modelID === modelID)?.label ?? modelID;
     setSelection({ providerID, modelID, label, pending: true, error: "" });
     try {
       const variants = store.modelInfo(providerID, modelID)?.variants;
-      await store.selectModel(providerID, modelID, variants?.medium ? "medium" : null, abort.signal, progress => {
+      await store.selectModel(providerID, modelID, variants?.medium ? "medium" : null, undefined, progress => {
         if (selectionScopeRef.current === expected && ticket === selectionTicket.current) setSelection(value => value ? {...value, progress} : value);
       }, resetContext);
       if (selectionScopeRef.current === expected && ticket === selectionTicket.current) setSelection(null);
@@ -278,7 +279,9 @@ export function Composer() {
     el.style.height = `${Math.min(el.scrollHeight + 8, 240)}px`;
   }, [draft]);
 
+  const [zipPending,setZipPending] = useState(false);
   const send = () => {
+    if (zipPending) return;
     if (archive) return;
     const text = store.getDraft();
     if (text.trim() === '/finish') return;
@@ -310,7 +313,7 @@ export function Composer() {
         question={selection.pending && s.activeSessionId
           ? Object.values(s.chat.questions).find(q => q.sessionID === s.activeSessionId)?.questions[0]?.question ?? null : null}
         status={modelServices.statusFor(selection.providerID, selection.modelID, undefined, engineId)}
-        onClose={() => { selectionAbort.current?.abort(); selectionTicket.current++; setSelection(null); }} onRetry={() => void selectModel(selection.providerID, selection.modelID)}
+        onClose={() => { selectionTicket.current++; setSelection(null); }} onRetry={() => void selectModel(selection.providerID, selection.modelID)}
         onReset={selection.canReset ? () => void selectModel(selection.providerID, selection.modelID, true) : undefined}/>}
       {!connected && !store.currentHost() && <RuntimeStartupStatus progress={s.connection.startup} error={s.connection.error} onRetry={() => void store.retryConnection()}/>}
       {!connected && store.currentHost() && (
@@ -359,11 +362,15 @@ export function Composer() {
       <div className={`composer ${dragging ? "composer-drop-target" : ""} ${voiceActive ? "composer-voice-active" : ""}`}>
         {dragging && <div className="composer-drop-label">Перетащите файлы сюда</div>}
         {attachments.length > 0 && <div className="attachment-routes">
-          {(kinds.has('pdf') || kinds.has('office')) && <small>На устройстве: извлечение текста. Модель получит текст и доступные изображения страниц PDF.</small>}
-          {kinds.has('archive') && <small>ZIP: оглавление читается здесь, оригинал сохраняется на компьютере агента.</small>}
-          {(kinds.has('audio') || kinds.has('video')) && <small>Звук отправится в настроенный сервис распознавания, текст и доступные кадры — модели. Для локальной расшифровки выберите «Разбор аудио и видео».</small>}
+          {(kinds.has('pdf') || (kinds.has('office') && enabled(modules,'office'))) && <small>На устройстве: извлечение текста.{kinds.has('pdf') && enabled(modules,'pdf') && ' Для визуальной модели — также изображения страниц PDF.'}</small>}
+          {kinds.has('office') && !enabled(modules,'office') && <small>Извлечение текста Office отключено.</small>}
+          {kinds.has('archive') && <small>ZIP: оригинал сохраняется на компьютере агента.{enabled(modules,'archive') && ' Оглавление читается локально.'}</small>}
+          {speech && <small>Звук отправится в настроенный сервис распознавания, текст и доступные кадры — модели. Для локальной расшифровки выберите «Разбор аудио и видео».</small>}
+          {kinds.has('audio') && !enabled(modules,'audio') && <small>Для аудио выберите «Разбор аудио и видео»: распознавание аудиовложений отключено.</small>}
+          {kinds.has('video') && !enabled(modules,'video') && <small>Видео: только кадры, без распознавания речи.</small>}
           {kinds.has('unsupported') && <small>Неизвестный формат. Сохраните файл как текст, PDF или ZIP.</small>}
         </div>}
+        {!!attachments.length && !queueEdit && !s.ui.sending && <ZipActions key={scope+attachments.map(f=>f.id).join(',')} scope={scope} files={attachments} disabled={s.ui.sending} onPending={setZipPending}/>}
         {(attachments.length > 0 || kept.length > 0) && <div className="attachment-list" aria-label="Вложения">
           {queueEdit && kept.map(file => <KeptAttachmentChip key={`kept:${file.id}`} file={file} disabled={s.ui.sending} onRemove={() => void store.removeQueuedAttachment(queueEdit.id, file.id)}/>)}
           {attachments.map(file => <AttachmentChip key={file.id} file={file} disabled={s.ui.sending} onRemove={() => removeFile(file.id)}/>)}</div>}
@@ -501,7 +508,7 @@ export function Composer() {
             disabled={
               archive ||
               (!queueEdit && !connected) ||
-              finishWithoutGoal || (!draft.trim() && !attachments.length && !kept.length) ||
+              zipPending || finishWithoutGoal || (!draft.trim() && !attachments.length && !kept.length) ||
               s.ui.sending ||
               s.ui.workspacePreparing ||
               s.ui.runtimeLoading

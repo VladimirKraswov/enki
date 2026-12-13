@@ -1,6 +1,7 @@
 import { useId, useState, useSyncExternalStore } from "react";
 import { store } from "../state/store";
 import { MAX_MINUTES, STORAGE_FAILED, type ScheduledTask, type TaskScheduler } from "../schedules/tasks";
+import { TimerAlertBadge } from './TimerBadge';
 import { Icon } from "./Icon";
 import { errText } from "../state/errors";
 import { RUNTIME_AGENT_ID } from "../agent/runtime/ids";
@@ -85,7 +86,7 @@ export function ScheduleSection({ scheduler, server, directory, sessionID, showA
       const foreign = t.state === "dispatching" && status.flight !== t.id;
       return <li className="context-task" key={t.id}>
         <details className="context-task-details" open={showAll || t.state === "error" || !!pending || undefined}>
-        <summary className="context-row" aria-label={`Таймер: ${t.title}`} title="Раскрыть задание и управление таймером"><Icon name="clock" size={16}/><strong title={t.prompt}>{t.title}</strong><span>{!t.enabled ? "На паузе" : t.state === "dispatching" ? "Отправка…" : t.mode === "once" ? "Один раз" : `Каждые ${intervalLabel(t.minutes)}`}</span></summary>
+        <summary className="context-row" aria-label={`Таймер: ${t.title}`} title="Раскрыть задание и управление таймером">{t.state==='error'?<TimerAlertBadge tasks={[t]}/>:<Icon name="clock" size={16}/>}<strong title={t.prompt}>{t.title}</strong><span>{!t.enabled ? "На паузе" : t.state === "dispatching" ? "Отправка…" : t.mode === "once" ? "Один раз" : `Каждые ${intervalLabel(t.minutes)}`}</span></summary>
         <div className="context-task-body">
         <small>{modelLabel(t)}</small>
         {showAll && <small title={t.directory}>Чат: {t.sessionID} · {t.directory}{t.server !== server ? " · другое подключение" : ""}</small>}

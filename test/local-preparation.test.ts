@@ -35,6 +35,17 @@ it('reports the failing interval, does not retry or submit a partial transcript'
   await expect(prepare('test.wav')).rejects.toThrow(/02:00–04:00.*offline/);
   expect(transcribeAudio).toHaveBeenCalledTimes(2);
 });
+it('applies independent module options without leaking disabled sound or page images',async()=>{
+  const run=(name:string)=>prepareAttachments([{id:name,name,mime:'',blob:new Blob(['test']),size:4}],{id:'m',name:'m',providerID:'p',capabilities:{input:{text:true,image:true}}},'',{endpoint:'',language:'',model:''},new AbortController().signal,undefined,undefined,{modules:{video:false,audio:false,pdf:false,office:false}});
+  await expect(run('speech.wav')).rejects.toThrow(/отключено/);
+  await expect(run('notes.docx')).rejects.toThrow(/отключено/);
+  expect(convertFile).not.toHaveBeenCalled();
+  const images=[{label:'X',data:'AA==',mime:'image/jpeg'}];
+  vi.mocked(convertFile).mockResolvedValueOnce({...empty,kind:'video',images,audio:[chunk]}).mockResolvedValueOnce({...empty,kind:'pdf',images,text:'Text'});
+  expect(await run('demo.mp4')).toHaveLength(2);
+  expect(transcribeAudio).not.toHaveBeenCalled();
+  expect(await run('demo.pdf')).toHaveLength(1);
+});
 it('uses built-in PDF reader on empty helper success',async()=>{
   vi.mocked(convertFile).mockResolvedValue({...empty,kind:'pdf'});
   vi.mocked(convertPdfLocally).mockResolvedValue({...empty,kind:'pdf',text:'Страница 31: итог'});
