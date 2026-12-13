@@ -15,7 +15,7 @@
 | Runtime | Установка по lockfile без произвольных scripts, сборка node-pty, runtime typecheck, `npm run test:runtime` |
 | Упаковка | `npm run test:runtime-artifact` — manifest, подготовка, удалённая установка и парный откат |
 | Сервисы | `python3 -m unittest discover -s services/hub/tests` и `services/asr/tests` |
-| Rust | `cargo fmt --check`, `cargo test --locked`, `cargo clippy --locked --all-targets -- -D warnings` для приложения и build-runner |
+| Rust | `cargo fmt --check`, `cargo test --locked`, `cargo clippy --locked --all-targets -- -D warnings` для приложения и build-runner; затем `cargo build --manifest-path src-tauri/Cargo.toml --locked --bin enki` — линковка настоящего приложения до публикации |
 
 CI дополнительно проверяет offline evaluations, fault-сценарии, службы Strata/V100,
 нативный протокол build runner и настоящие платформенные пакеты. Точный перечень —

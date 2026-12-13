@@ -5,10 +5,34 @@ mod build_runtime_resources;
 mod native_fingerprint;
 fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
-        cc::Build::new()
-            .file("src/browser/personal_surface.m")
-            .flag("-fobjc-arc")
-            .compile("personal_surface");
+        let mut objc = cc::Build::new();
+        objc.file("src/browser/personal_surface.m")
+            .flag("-fobjc-arc");
+        // Rust links the final executable with -nodefaultlibs. Clang's macOS
+        // availability checks still need the runtime belonging to this compiler.
+        let runtime = objc
+            .get_compiler()
+            .to_command()
+            .arg("--print-file-name=libclang_rt.osx.a")
+            .output()
+            .expect("query Clang runtime");
+        assert!(runtime.status.success(), "cannot locate Clang runtime");
+        let path = std::path::Path::new(
+            std::str::from_utf8(&runtime.stdout)
+                .expect("Clang runtime path")
+                .trim(),
+        );
+        assert!(
+            path.is_absolute() && path.is_file(),
+            "missing macOS Clang runtime: {}",
+            path.display()
+        );
+        objc.compile("personal_surface");
+        println!(
+            "cargo:rustc-link-search=native={}",
+            path.parent().unwrap().display()
+        );
+        println!("cargo:rustc-link-lib=static=clang_rt.osx");
         println!("cargo:rustc-link-lib=framework=WebKit");
     }
     let lock: serde_json::Value = serde_json::from_slice(

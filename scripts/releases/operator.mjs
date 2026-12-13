@@ -58,6 +58,9 @@ export function releaseWithOperator(channel,run,credentials,mode='operator') {
   for(const manifest of ['src-tauri/Cargo.toml','src-tauri/build-runner/Cargo.toml'])
     for(const args of [['fmt','--check'],['test','--locked'],['clippy','--locked','--all-targets','--','-D','warnings']])
       run('cargo',[args[0],'--manifest-path',manifest,...args.slice(1)]);
+  // Test harnesses and clippy do not necessarily link the application's main
+  // entry point (including the ObjC browser surface). Require the real binary.
+  run('cargo',['build','--manifest-path','src-tauri/Cargo.toml','--locked','--bin','enki']);
   // Only the publisher receives credentials, and only after all gates passed.
   if(mode==='device')run('node',['scripts/releases/device.mjs',channel]);
   else run('node',['scripts/releases/publish.mjs',channel],credentials());

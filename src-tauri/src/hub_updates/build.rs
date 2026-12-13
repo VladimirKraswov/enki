@@ -438,6 +438,21 @@ fn failure_detail(log: &Path) -> String {
         // LNK1104 names the exact path that could not be opened, and the
         // surrounding `error: could not compile` line alone hides the cause
         // (the UI previously showed only the exit code).
+        // Apple ld prints the actionable symbol and its origin on indented
+        // lines, before clang/cargo's generic failure summaries.
+        let mut lines = text.lines().map(str::trim);
+        if let Some(arch) =
+            lines.find(|line| line.starts_with("Undefined symbols for architecture "))
+        {
+            if let (Some(symbol), Some(origin)) = (lines.next(), lines.next()) {
+                if symbol.starts_with('"') && symbol.ends_with(", referenced from:") {
+                    return Ok(format!("{arch} {symbol} {origin}")
+                        .chars()
+                        .take(900)
+                        .collect());
+                }
+            }
+        }
         let decisive: Vec<&str> = text
             .lines()
             .rev()
@@ -882,6 +897,12 @@ mod tests {
         let detail = failure_detail(&previous.join("build.log"));
         assert!(detail.contains("LNK1104"), "{detail}");
         assert!(detail.contains("proc-macro2"), "{detail}");
+        fs::write(previous.join("build.log"), "error: linking with `cc` failed\n  Undefined symbols for architecture arm64:\n    \"___isPlatformVersionAtLeast\", referenced from:\n      -[ENSurface newTab:] in personal_surface.o\n  ld: symbol(s) not found\nerror: could not compile `enki`\n").unwrap();
+        let detail = failure_detail(&previous.join("build.log"));
+        assert!(
+            detail.contains("___isPlatformVersionAtLeast") && detail.contains("personal_surface.o"),
+            "{detail}"
+        );
         fs::remove_dir_all(root).unwrap();
     }
     #[test]

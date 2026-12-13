@@ -52,6 +52,7 @@ const GATES=[
  ['cargo',['clippy','--manifest-path','src-tauri/Cargo.toml','--locked','--all-targets','--','-D','warnings']],
  ['cargo',['fmt','--manifest-path',RUNNER,'--check']],['cargo',['test','--manifest-path',RUNNER,'--locked']],
  ['cargo',['clippy','--manifest-path',RUNNER,'--locked','--all-targets','--','-D','warnings']],
+ ['cargo',['build','--manifest-path','src-tauri/Cargo.toml','--locked','--bin','enki']],
 ];
 test('exact gate order: runtime, SDK contract, artifact/installer and standalone runner gates precede credentials',()=>{
  for(const mode of ['operator','device']){
@@ -65,8 +66,8 @@ test('exact gate order: runtime, SDK contract, artifact/installer and standalone
 });
 test('any failing bundled-runtime or standalone-runner gate stops before credentials and publication',()=>{
  const first=GATES.findIndex(([p,a])=>p==='npm'&&a[1]==='sdk:check');
- const targets=GATES.map((gate,index)=>({gate,index})).filter(({gate:[p,a],index})=>index>=first&&(p==='npm'||a.includes(RUNNER)));
- assert.equal(targets.length,9);
+ const targets=GATES.map((gate,index)=>({gate,index})).filter(({gate:[p,a],index})=>index>=first&&(p==='npm'||a.includes(RUNNER)||(p==='cargo'&&a.includes('--bin'))));
+ assert.equal(targets.length,10);
  for(const {gate:[program,args]} of targets){
   let secrets=0;const seen=[];
   assert.throws(()=>releaseWithOperator('stable',(p,a)=>{seen.push(p);if(p===program&&JSON.stringify(a)===JSON.stringify(args))throw Error('gate failed');},()=>{secrets++;return{};}),/gate failed/);
