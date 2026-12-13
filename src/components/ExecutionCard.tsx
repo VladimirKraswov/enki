@@ -39,7 +39,8 @@ function Elapsed({ start, outputAt }: { start?: number; outputAt?: number }) {
   return <time>Идёт {duration(Math.floor((now-start)/1000))}{now-last >= 15000 && ` · Без нового вывода ${duration(Math.floor((now-last)/1000))}`}</time>;
 }
 
-export function ExecutionCard({ phase, detail, children, work }: {
+export function ExecutionCard({ phase, detail, children, work, verification }: {
+  verification?: string;
   phase: NonNullable<ReturnType<typeof executionPhase>>; detail?: string; children?: ReactNode; work?: WorkView;
 }) {
   const attention = phase.kind === 'question' || phase.kind === 'permission';
@@ -59,6 +60,7 @@ export function ExecutionCard({ phase, detail, children, work }: {
         {(running || phase.kind === 'model') && <span className="tool-spinner" aria-hidden />}{title}{detail && `: ${detail}`}
       </strong>
     </div>
+    {settled && verification && <p className="work-verification">{verification}</p>}
     {attention && <p>Ответьте ниже, чтобы агент мог продолжить.</p>}
     {unknown && <><p>Проверьте связь; не отправляйте тот же запрос повторно, пока его состояние неизвестно.</p>{children}</>}
     {phase.kind === 'tool' && title === 'Команда в терминале' && <p className="work-explain">Агент ждёт результат команды.</p>}

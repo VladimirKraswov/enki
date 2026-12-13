@@ -28,6 +28,7 @@ import { archiveWireId, projectArchiveMessages } from "../legacy/wire-projection
 import { CutoverJournal, type CutoverSessionRef, type CutoverTarget } from "../migration/cutover.ts";
 import { McpPool } from "../mcp/pool.ts";
 import { ConfigProjection, userModelsPresent, type ConfigStatus } from "../models/config.ts";
+import { forgetTask } from '../policy/task-state.ts';
 import { applyPendingContext } from '../models/pending-context.ts';
 import { VaultCredentialStore } from "../models/credentials.ts";
 import { adoptAgentDirCredentials as adoptCredentials, adoptProviderCredentials } from "../models/import-credentials.ts";
@@ -472,6 +473,7 @@ export class Runtime {
   async deleteSession(sessionID: string): Promise<void> {
     if (this.dispatcher.inFlight(sessionID)) throw new Error("Сначала остановите ответ.");
     await this.registry.remove(sessionID);
+    forgetTask(this.db,sessionID);
     this.queue.discardSession(sessionID);
     this.interactions.forgetSession(sessionID);
     await this.hub.release(sessionID).catch(() => undefined);
@@ -661,6 +663,7 @@ export class Runtime {
       resources: (record) => this.resources(record),
       promptProgress: model => this.hub.route(model.provider, model.id)?.promptProgress === 'prompt-progress-v1',
       modelSlots: this.modelSlots, goalWakes: this.goalWakes,
+      taskStore:{db:this.db,host:this.hostId},
       // Only operator profiles that serve one request at a time (FIFO) may
       // claim "another chat holds the model"; other services stay silent.
       modelSlotKey: model => {

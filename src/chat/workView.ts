@@ -25,7 +25,9 @@ function reportedPlan(raw?: string) {
     const goal = JSON.parse(raw);
     if (typeof goal?.goalId !== 'string' || !Array.isArray(goal.steps) || goal.steps.length < 2 || goal.steps.length > 8) return;
     if (!goal.steps.every((s: Step, i: number) => s?.id === `G${i+1}` && typeof s.title === 'string' && s.title.trim() && s.title.length <= 300 && typeof s.complete === 'boolean')) return;
-    const steps: Step[] = goal.steps.map(({id,title,complete}: Step) => ({id,title,complete}));
+    const cancelled = new Set(Array.isArray(goal.cancelled) ? goal.cancelled : []);
+    const steps: Step[] = goal.steps.filter((step:Step)=>!cancelled.has(step.id)).map(({id,title,complete}: Step) => ({id,title,complete}));
+    if (!steps.length) return;
     const minutes = goal.state === 'continue' && goal.wait?.minutes;
     return { steps, blocked: goal.state === 'blocked', minutes: Number.isInteger(minutes) && minutes >= 1 && minutes <= 60 ? Number(minutes) : undefined };
   } catch { return; }

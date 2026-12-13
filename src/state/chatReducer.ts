@@ -43,6 +43,8 @@ export interface SessionChatState {
 }
 
 export interface RunOutcomeView {
+  verification?: string;
+  checks?: string[];
   commandID: string | null;
   state: "completed" | "failed" | "cancelled";
   reason: string | null;
@@ -310,12 +312,20 @@ export function reduceEvent(root: ChatRootState, event: ServerEvent): boolean {
       if (seen(root, event.id)) break;
       const slot = sessionSlot(root, sessionID);
       const reason = typeof props.reason === "string" ? props.reason : null, error = typeof props.error === "string" ? props.error.slice(0, 2000) : null;
-      slot.lastOutcome = { commandID: typeof props.commandID === "string" ? props.commandID : null, state, reason, error };
+      const labels:Record<string,string>={test:'Тесты',build:'Сборка',write:'Запись',publication:'Команда публикации',installation:'Запрос установки'};
+      const checks=Array.isArray(props.evidence)?props.evidence.slice(-6).flatMap(item=>{
+        if(!item||typeof item.kind!=='string'||!Object.prototype.hasOwnProperty.call(labels,item.kind)||!Number.isSafeInteger(item.version)||typeof item.operation!=='string')return [];
+        const status=item.result==='ok'?'успех':item.result==='failed'?'ошибка':'не подтверждено';
+        const digest=typeof item.digest==='string'&&/^[a-f0-9]{12}$/.test(item.digest)?` · ${item.digest}`:'';
+        return [`${labels[item.kind]} · ${status} · версия ${item.version} · ${item.operation.slice(0,80)}${digest}`];
+      }):[];
+      slot.lastOutcome = { ...(checks.length?{checks}:{}),commandID: typeof props.commandID === "string" ? props.commandID : null, state, reason, error,
+        ...(typeof props.verification==='string'?{verification:props.verification.slice(0,420)}:{}) };
       slot.orderAt = Date.now();
       if (state === "completed") slot.lastError = null;
       // A run that ended without any answer has no other visible sign; an
       // output-limit stop already shows its OutputLimitNotice on the message.
-      if (state === "failed" && (reason === "no_answer" || reason === "terminated" || reason === "goal_incomplete") && error) slot.lastError = error;
+      if (state === "failed" && (reason === "no_answer" || reason === "terminated" || reason === "goal_incomplete" || reason === "verification") && error) slot.lastError = error;
       changed = true;
       break;
     }

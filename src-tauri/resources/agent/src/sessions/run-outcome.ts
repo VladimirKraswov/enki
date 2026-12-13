@@ -3,7 +3,7 @@ import type { SdkAssistantMessage, SdkEvent } from "../sdk/adapter.ts";
 export interface RunOutcome {
   commandId: string | null; state: "completed" | "failed" | "cancelled"; error: string | null;
   /** Why: "answered" | "handled" (no model turn) | "length" | "no_answer" | "terminated" | "error" | "aborted" | "refused". */
-  reason?: "answered" | "handled" | "length" | "no_answer" | "terminated" | "error" | "aborted" | "refused" | "stopped" | "goal_incomplete" | "goal_waiting";
+  reason?: "answered" | "handled" | "length" | "no_answer" | "terminated" | "error" | "aborted" | "refused" | "stopped" | "goal_incomplete" | "goal_waiting" | "verification";
 }
 
 /**

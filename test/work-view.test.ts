@@ -17,6 +17,11 @@ function fixture() {
   return {slot,tool};
 }
 const report = JSON.stringify({goalId:'test',state:'continue',steps:[{id:'G1',title:'Собрать приложение',complete:true,evidence:'sensitive'},{id:'G2',title:'Проверить запуск',complete:false}],wait:{operation:'sensitive',minutes:10}});
+it('does not display a cancelled step as the next task',()=>{
+  const {slot,tool}=fixture();
+  tool('update_goal',{status:'completed',output:JSON.stringify({...JSON.parse(report),cancelled:['G2']})});
+  expect(workView(slot).plan?.steps.map(step=>step.id)).toEqual(['G1']);
+});
 it('keeps current work, the reported plan and recent outcomes separate without leaking arguments or previous turns',()=>{
   const {slot,tool}=fixture();
   tool('update_goal',{status:'completed',output:report});

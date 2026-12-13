@@ -259,7 +259,8 @@ function Conversation({ cacheKey }: { cacheKey: string }) {
           </div>
         ))}
         {bannerError && <div className="msg-error" role="alert">{bannerError}</div>}
-        {phase && <ExecutionCard phase={phase} work={slot && !unconfirmed ? workView(slot) : undefined} detail={unconfirmed && statusError ? `Не удалось проверить состояние чата: ${statusError}` : undefined}>
+        {phase && <ExecutionCard phase={phase} verification={outcome?.verification} work={slot && !unconfirmed ? workView(slot) : undefined} detail={unconfirmed && statusError ? `Не удалось проверить состояние чата: ${statusError}` : undefined}>
+          {phase.kind === 'settled' && outcome?.checks && <ol aria-label="Подтверждения Runtime">{outcome.checks.map((check,i)=><li key={i}>{check}</li>)}</ol>}
           {phase.kind === 'settled' && outcome?.commandID && <p>Квитанция: <code>{outcome.commandID}</code></p>}
           {unconfirmed && <>
             <button className="btn" onClick={() => void (statusError ? store.retryProjectAccess() : store.retryConnection())}>{statusError ? "Проверить доступ к проекту" : "Проверить соединение"}</button>

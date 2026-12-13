@@ -23,6 +23,14 @@ const MID = "msg_1";
 const PID = "prt_1";
 
 describe("chatReducer stream normalization", () => {
+  it('keeps verification failure visible after idle, separately from a model answer',()=>{
+    const root=emptyChatRoot();
+    reduceEvent(root,evt('session.outcome','verify',{sessionID:SID,commandID:'c',state:'failed',reason:'verification',error:'Не подтверждено',verification:'Файл удалён',evidence:[{kind:'write',operation:'w1',version:3,result:'ok',digest:'123456abcdef'},{kind:'__proto__',operation:'w2',version:4}]}));
+    reduceEvent(root,evt('session.idle','stop',{sessionID:SID}));
+    expect(root.sessions[SID].lastError).toBe('Не подтверждено');
+    expect(root.sessions[SID].lastOutcome?.verification).toBe('Файл удалён');
+    expect(root.sessions[SID].lastOutcome?.checks).toEqual(['Запись · успех · версия 3 · w1 · 123456abcdef']);
+  });
   it('exposes an incomplete goal even when its final answer has no error', () => {
     const root = emptyChatRoot();
     const error = 'Цель не закрыта: достигнут бюджет автопродолжения.';

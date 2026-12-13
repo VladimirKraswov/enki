@@ -33,6 +33,8 @@ const UPDATE_PARAMS = Type.Object({
   state: Type.Union([Type.Literal('continue'), Type.Literal('done'), Type.Literal('blocked')]),
   wait: Type.Optional(Type.Object({ operation: Type.String({ minLength: 1, maxLength: 220, description: 'Точный прежний ID задания или путь частичной загрузки, без секретов' }), minutes: Type.Integer({ minimum: 1, maximum: 60 }) }, { additionalProperties: false })),
   blocker: Type.Optional(Type.String({ minLength: 1, maxLength: 220 })),
+  hypotheses: Type.Optional(Type.Array(Type.String({maxLength:180}),{maxItems:4,description:'Непроверенные гипотезы, не факты.'})),
+  cancelled: Type.Optional(Type.Array(Type.String({pattern:'^G[1-8]$'}),{maxItems:8,description:'ID отменённых пользователем этапов после уточнения. Не выполнять.'})),
   steps: Type.Array(Type.Object({
     id: Type.Optional(Type.String({ pattern: '^G[1-8]$', description: 'В новом плане опусти id; для сохранённого этапа скопируй id из get_goal.' })),
     title: Type.String({ minLength: 1, maxLength: 200 }),
@@ -62,7 +64,27 @@ export function readGoalReport(message: SdkAssistantMessage): GoalReport {
 }
 
 export class FinishGoal {
-  readonly id = randomUUID();
+  private identity = randomUUID();
+  get id(){return this.identity;}
+  private hypotheses:string[]=[];
+  private cancelled=new Set<string>();
+  amend(text:string){
+    this.revision++;
+    for(const step of this.steps){
+      if(!step.complete && new RegExp(`(?:^|[.!?;\\n]\\s*|^\\s*)(?:отмени|отменить|пропусти|не выполняй)\\s+(?:этап\\s+)?${step.id}(?![0-9])`,'iu').test(text))this.cancelled.add(step.id);
+    }
+    this.hypotheses=[];this.reportState=undefined;this.wait=undefined;this.blocker=undefined;
+  }
+  checkpoint(){return {...this.view(), started:this.started, structured:this.structured, operations:[...this.hubOperations]};}
+  static restore(saved:ReturnType<FinishGoal['checkpoint']>){
+    const goal=new FinishGoal(saved.started,saved.objective);
+    goal.identity=saved.goalId;goal.revision=saved.revision+1;goal.structured=saved.structured;
+    goal.steps=saved.steps.map(step=>({...step,key:step.title.toLowerCase()}));
+    goal.wakes=saved.wakes;goal.burstStart=Date.now();goal.lastWait=saved.wait??saved.lastWait;
+    goal.hypotheses=saved.hypotheses;goal.cancelled=new Set(saved.cancelled);
+    for(const [key,value] of saved.operations)goal.hubOperations.set(key,value);
+    return goal;
+  }
   private revision = 0;
   private structured = false;
   private reportState: GoalReport['state'] | undefined;
@@ -112,7 +134,7 @@ export class FinishGoal {
   }
   view() {
     return { goalId: this.id, revision: this.revision, objective: this.objective,
-      steps: this.snapshot(), hub: this.hubCommands(), state: this.reportState ?? 'continue', blocker: this.blocker, wait: this.wait, lastWait: this.lastWait, wakes: this.wakes };
+      steps: this.snapshot(), hypotheses:[...this.hypotheses],cancelled:[...this.cancelled], hub: this.hubCommands(), state: this.reportState ?? 'continue', blocker: this.blocker, wait: this.wait, lastWait: this.lastWait, wakes: this.wakes };
   }
   report(input: StructuredReport) {
     if (input.goalId !== this.id || input.revision !== this.revision) throw new Error('Цель или ревизия не совпадает. Для чтения вызови get_goal({}); не повторяй update_goal с этими значениями.');
@@ -123,6 +145,11 @@ export class FinishGoal {
       return { ...row, title, evidence, key: title.toLowerCase() };
     });
     const blocker = input.blocker?.trim();
+    const cancelled=new Set(this.cancelled);
+    for(const id of input.cancelled??[]){
+      if(!this.cancelled.has(id))throw Error('Этап не отменён пользователем. Сначала проверьте get_goal.');
+      cancelled.add(id);
+    }
     if (input.state === 'blocked' && !blocker) throw new Error('Укажите, какое решение или действие нужно от пользователя.');
     if (input.state !== 'blocked' || next.length) {
       if (next.length < 2 || new Set(next.map(row => row.key)).size !== next.length) throw new Error('Укажите от 2 до 8 разных этапов.');
@@ -131,16 +158,19 @@ export class FinishGoal {
       }
       if (!this.steps.length && next.some((row, i) => row.id !== undefined && row.id !== `G${i + 1}`)) throw new Error('Для нового плана опустите ID: Enki назначает G1, G2 и далее по порядку.');
     }
-    if (input.state === 'done' && (next.some(row => !row.complete) || this.hasPendingHub())) {
+    if(next.some(row=>row.id&&cancelled.has(row.id)&&row.complete))throw Error('Отменённый этап нельзя выдать за выполненный.');
+    if (input.state === 'done' && (next.some(row => !row.complete && !cancelled.has(row.id??'')) || this.hasPendingHub())) {
       throw new Error('Цель не закрыта: остались незавершённые этапы или неподтверждённые команды Hub.');
     }
     // A terminal report can carry a stale copy of the previous wait. It never authorizes a wake.
     const wait = input.state === 'continue' ? input.wait : undefined;
     if (wait && !wait.operation.trim()) throw new Error('Для ожидания нужен ID исходной операции или путь. Если ждать нечего, опустите wait.');
-    if (wait && next.every(s => s.complete)) throw new Error('Все этапы закрыты: проверьте результат и отправьте done без wait.');
+    if (wait && next.every(s => s.complete || cancelled.has(s.id??''))) throw new Error('Все этапы закрыты: проверьте результат и отправьте done без wait.');
     if (wait && !this.canWake(Date.now() + wait.minutes * 60_000)) throw new Error('Исчерпан бюджет ожидания (24 часа, 96 пробуждений).');
     this.wait = wait ? { ...wait, operation: wait.operation.trim() } : undefined;
     if (next.length) this.steps = next.map((row, i) => ({ ...row, id: row.id ?? `G${i + 1}` }));
+    this.cancelled=cancelled;
+    if(input.hypotheses)this.hypotheses=input.hypotheses;
     this.reportState = input.state;
     this.blocker = input.state === 'blocked' ? blocker : undefined;
     this.structured = true;
@@ -156,7 +186,7 @@ export class FinishGoal {
     this.repeats = !changed && !worked ? this.repeats + 1 : 0;
     this.previousWork = this.work.size;
     this.lastPlan = plan;
-    const open = this.steps.find(s => !s.complete);
+    const open = this.steps.find(s => !s.complete&&!this.cancelled.has(s.id));
     // Beyond the normal budget each extra turn needs fresh work, not a rewritten report.
     const limit = worked && open && !this.hasPendingHub() ? ACTIVE_LIMIT : GOAL_STEPS;
     const burstEnded = this.count >= limit || now - this.burstStart >= GOAL_BUDGET_MS;
@@ -198,11 +228,11 @@ export class FinishGoal {
     }
     for (const step of this.steps) {
       const row = matched.get(step.id);
-      if (!row) continue;
+      if (!row || this.cancelled.has(step.id)) continue;
       step.complete = row.complete;
       step.evidence = row.evidence;
     }
-    if (state === 'done' && !this.hasPendingHub() && this.steps.length > 0 && this.steps.every(step => matched.get(step.id)?.complete)) return null;
+    if (state === 'done' && !this.hasPendingHub() && this.steps.length > 0 && this.steps.every(step => this.cancelled.has(step.id)||matched.get(step.id)?.complete)) return null;
     return this.advance(now);
   }
 }
@@ -261,7 +291,7 @@ export function finishGoalExtension(current: () => { goal: FinishGoal; last?: Sd
       if (step === null) return { entries };
       progress(step);
       return { continue: true, entries: [...entries, { type: 'custom_message', customType: 'enki.finish-goal', display: false,
-        content: `Продолжение цели (${step}/${goalLimit(step)}): выполни следующий незакрытый этап и переходи к остальным доступным этапам, не повторяя завершённые действия. Если внешняя работа запущена, используй её прежний ID и только проверку/ожидание. Проверь результат. Если доступны инструменты цели, сначала вызови get_goal({}), затем запиши обновление через update_goal; иначе используй чек-лист с итогом. Исходная цель: ${JSON.stringify(active.goal.objective)}. Если без пользователя продолжить нельзя, назови причину и остановись. Зафиксированные этапы Runtime (заголовок неизменен, ID можно указать перед ним): ${JSON.stringify(active.goal.snapshot())}. Квитанции Hub (done — завершение команды на устройстве, не проверка конечного результата): ${JSON.stringify(active.goal.hubCommands())}` }] };
+        content: `Продолжение цели (${step}/${goalLimit(step)}): выполни следующий незакрытый этап и переходи к остальным доступным этапам, не повторяя завершённые действия. Если внешняя работа запущена, используй её прежний ID и только проверку/ожидание. Проверь результат. Если доступны инструменты цели, сначала вызови get_goal({}), затем запиши обновление через update_goal; иначе используй чек-лист с итогом. Исходная цель: ${JSON.stringify(active.goal.objective)}. Если без пользователя продолжить нельзя, назови причину и остановись. Зафиксированные этапы Runtime (заголовок неизменен, ID можно указать перед ним): ${JSON.stringify(active.goal.snapshot())}. Не выполнять отменённые этапы: ${JSON.stringify(active.goal.view().cancelled)}. Квитанции Hub (done — завершение команды на устройстве, не проверка конечного результата): ${JSON.stringify(active.goal.hubCommands())}` }] };
     });
   } };
 }

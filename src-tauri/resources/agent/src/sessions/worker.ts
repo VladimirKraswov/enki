@@ -9,6 +9,7 @@ import type { CommandReceipt, MessageDTO, ModelRef, PromptCommand, PromptPart, S
 import { steeringText } from "../policy/prompt.ts";
 import { dictationContext } from "../policy/dictation.ts";
 import { WorkProgress } from '../policy/work-progress.ts';
+import { TaskState, taskExtension, type TaskScope } from '../policy/task-state.ts';
 import { FinishGoal, finishGoalExtension, goalObjective, goalLimit } from '../policy/finish-goal.ts';
 import {
   ownedSessionFile, appendRecoveryToolResult, bindSessionUi, openReadableSessionReader, contextUsage, estimateSessionContext, findModel, isThinkingLevel, openAgentSession, sessionReaderOf,
@@ -35,6 +36,7 @@ import type { GoalWakes } from '../schedule/goal-wakes.ts';
 
 export interface WorkerDeps {
   goalWakes?: GoalWakes;
+  taskStore?: Pick<TaskScope,'db'|'host'>;
   ui: WorkerUiPorts;
   catalog: SessionCatalog;
   journal: EventJournal;
@@ -229,10 +231,11 @@ export class SessionWorker {
   private sdkStarted = false;
   private settled: (() => void) | undefined;
   private transcriptFailure: { command: string; error: string } | null = null;
-  private readonly correlations: Array<{ command: string; text: string; dictated?: true; entry?: string }> = [];
+  private readonly correlations: Array<{ command: string; text: string; dictated?: true; entry?: string; clarification?:string }> = [];
   private dictatedMessage?: { text: string; timestamp: number };
   private finishGoal?: FinishGoal;
   private workProgress?: WorkProgress;
+  private task?: TaskState;
   private goalModel?: ModelRef;
   activeGoal(): FinishGoal | undefined {
     return this.stopRequested || this.closed || this.invalidating ? undefined : this.finishGoal;
@@ -263,6 +266,7 @@ export class SessionWorker {
       modelRuntime: deps.modelRuntime,
       settings: deps.settings(),
       resources: { ...resources, extensions: [...resources.extensions, dictationContext(() => instance?.dictatedMessage),
+        taskExtension(()=>instance?.task && !instance.closed && !instance.invalidating ? {task:instance.task,goal:instance.finishGoal}:undefined),
         finishGoalExtension(() => {
           if (!instance?.finishGoal || instance.stopRequested || instance.closed || instance.transcriptFailure || instance.invalidating) return;
           return { goal: instance.finishGoal, last: instance.runFacts?.last };
@@ -470,10 +474,11 @@ export class SessionWorker {
         const user = event.message;
         const text = typeof user.content === "string" ? user.content : user.content.flatMap(block => block.type === "text" ? [block.text] : []).join("\n");
         const match = this.correlations.find(item => item.text === text && (!item.entry || item.command === this.activeCommand));
+        if(match?.clarification){this.task?.clarify(match.clarification,this.finishGoal);delete match.clarification;}
         this.dictatedMessage = match?.dictated ? { text, timestamp: user.timestamp } : undefined;
       }
       if (this.runFacts) observeRun(this.runFacts, event);
-      if (event.type === "agent_start") { this.sdkStarted = true; this.surface?.setRunning(true); }
+      if (event.type === "agent_start") { this.sdkStarted = true; this.task?.save(this.finishGoal); this.surface?.setRunning(true); }
       if (event.type === "agent_settled") {
         try { reconcile(); }
         catch (error) { transcriptError(error, this.activeCommand); }
@@ -591,6 +596,11 @@ export class SessionWorker {
       this.sdkStarted = false;
       this.runFacts = { produced: false, compaction: null, retryError: null };
       this.finishGoal = resumed ?? (objective ? new FinishGoal(Date.now(), objective) : undefined);
+      const requestText=command.payload.parts.flatMap(p=>p.type==='text'&&!p.synthetic?[p.text]:[]).join('\n');
+      if(this.deps.taskStore && (resumed || !command.payload.source || command.payload.source==='manual')){
+        this.task=TaskState.open({...this.deps.taskStore,session:this.id,directory:this.directory},command.id,resumed?.objective??objective??requestText,this.finishGoal);
+        if(objective&&this.task.restored&&this.task.data.goal&&!resumed)this.finishGoal=FinishGoal.restore(this.task.data.goal);
+      }
       this.goalModel = this.finishGoal ? command.payload.model : undefined;
       const part = command.payload.parts[0];
       this.workProgress = !this.finishGoal && command.payload.parts.length === 1 && part?.type === 'text' && !part.synthetic
@@ -709,12 +719,28 @@ export class SessionWorker {
         outcome = { commandId, state: 'failed', reason: 'goal_incomplete', error: `Не удалось сохранить ожидание цели: ${String(error)}` };
       }
     }
+    const task=this.task;this.task=undefined;
+    let verification:string|undefined;
+    let evidence:ReturnType<TaskState['verify']>['details']|undefined;
+    if(task&&accepted){
+      try {
+        const check=task.verify();
+        verification=check.summary||undefined;
+        evidence=check.details;
+        const claimsSuccess=assistant?.content.some(p=>p.type==='text'&&/(?:^|\s)(?:готово|выполнено|исправлено|все тесты прошли|тесты прошли|успешно собран)(?:[.!\s,]|$)/iu.test(p.text));
+        if(outcome.state==='completed'&&!stop&&!goal?.wait&&check.warnings.length&&!check.readOnly&&(goal||claimsSuccess||check.enforce)){
+          outcome={commandId,state:'failed',reason:'verification',error:`Результат не подтверждён. ${check.summary}`};
+        }
+        task.data.status=outcome.state==='completed'&&!goal?.wait?'done':outcome.reason??outcome.state;
+        task.save(goal);
+      } catch {verification='Не удалось сохранить проверку результата.';}
+    }
     // Refused in preflight = provably not executed; anything after acceptance keeps its real outcome.
     this.deps.ledger.update(commandId, accepted ? outcome.state : "rejected", { error: outcome.error });
     // Durable per-run outcome for automation/diagnostics (delivery ≠ success).
     if (accepted && !this.closed) this.deps.journal.append(this.directory, this.id, { type: "session.outcome", properties: {
       sessionID: this.id, commandID: commandId, state: outcome.state, reason: outcome.reason ?? null, error: outcome.error,
-      ...(assistant?.stopReason ? { finish: assistant.stopReason } : {}) } });
+      ...(verification?{verification,evidence}:{}), ...(assistant?.stopReason ? { finish: assistant.stopReason } : {}) } });
     for (const id of this.steeringCommands) {
       const receipt = this.deps.ledger.get(id);
       if (receipt?.state !== "running" && receipt?.state !== "dispatching") continue;
@@ -745,7 +771,7 @@ export class SessionWorker {
       this.deps.ledger.update(command.id, "dispatching");
       try {
         const text = steeringText(this.id, input.text);
-        this.correlations.push({ command: command.id, text, dictated: input.dictated });
+        this.correlations.push({ command: command.id, text, dictated: input.dictated,clarification:input.text });
         await this.session.steer(text, input.images.length ? input.images : undefined);
         this.steeringCommands.add(command.id);
       } catch (error) {
