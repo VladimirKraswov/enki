@@ -1,0 +1,31 @@
+import { catalogueRequest, type SdkModelRuntime } from '../sdk/adapter.ts';
+import { readCatalogueJson } from './access.ts';
+
+const record = (x: unknown): x is Record<string,unknown> => !!x && typeof x === 'object' && !Array.isArray(x);
+/** Only trust the ID from the catalogue. All request configuration stays owner-controlled. */
+export async function discoverConfigured(runtime: SdkModelRuntime, original: string, signal: AbortSignal, request = fetch) {
+  const errors: string[] = []; let changed = false;
+  const root: unknown = original ? JSON.parse(original) : null;
+  if (!record(root) || !record(root.providers)) return { content:original, errors };
+  for (const [provider,p] of Object.entries(root.providers)) {
+    if (!record(p) || !['openai-responses','openai-completions'].includes(String(p.api)) || typeof p.baseUrl !== 'string' || !Array.isArray(p.models)) continue;
+    try {
+      const url = new URL(p.baseUrl);
+      if (url.username || url.password || url.search || url.hash || !(url.protocol === 'https:' || url.protocol === 'http:' && ['127.0.0.1','[::1]','localhost'].includes(url.hostname))) continue;
+      const model = runtime.getModels(provider).find(m => m.api === p.api && m.baseUrl === p.baseUrl && p.models instanceof Array && p.models.some(row => record(row) && row.id === m.id && !row.headers && !row.baseUrl));
+      if (!model || record(p.modelOverrides) && p.modelOverrides[model.id]) continue;
+      const deadline = AbortSignal.any([signal, AbortSignal.timeout(3500)]);
+      const auth = await catalogueRequest(runtime,model,deadline);
+      if (!auth || new URL(auth.baseURL).href !== url.href) continue;
+      url.pathname = url.pathname.replace(/\/+$/,'') + '/models';
+      const data = await readCatalogueJson(url,auth.headers,deadline,request);
+      if (!record(data) || !Array.isArray(data.data) || data.data.length > 16000) throw Error();
+      const ids = new Set([...runtime.getModels(provider).map(m=>m.id),...p.models.filter(record).map(m=>m.id)]);
+      for (const row of data.data) {
+        if (!record(row) || typeof row.id !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9_.:/@+-]{0,199}$/.test(row.id) || row.id in Object.prototype || ids.has(row.id)) continue;
+        ids.add(row.id); p.models.push({id:row.id}); changed=true;
+      }
+    } catch { signal.throwIfAborted(); errors.push(`${provider}: не удалось прочитать каталог моделей`); }
+  }
+  return {content:changed ? JSON.stringify(root,null,2)+'\n' : original, errors};
+}

@@ -27,7 +27,7 @@ export function declaredFree(row: Record<string, unknown>): boolean {
   return object(p) && zero(p.prompt) && zero(p.completion) && Object.values(p).every(zero);
 }
 
-async function read(url: URL, headers: Record<string, string>, signal: AbortSignal, request: Fetch): Promise<unknown> {
+export async function readCatalogueJson(url: URL, headers: Record<string, string>, signal: AbortSignal, request: Fetch): Promise<unknown> {
   const response = await request(url, { method: "GET", headers, signal, redirect: "error" });
   if (!response.ok) { await response.body?.cancel(); throw new Error(`API HTTP ${response.status}`); }
   const reader = response.body?.getReader(); if (!reader) throw new Error("Пустой ответ API");
@@ -48,11 +48,11 @@ async function discover(base: string, api: string, headers: Record<string, strin
   target.pathname = deepseek ? "/models" : `${url.pathname.replace(/\/+$/, "")}${api === "anthropic-messages" && !url.pathname.replace(/\/+$/, "").endsWith("/v1") ? "/v1" : ""}/models${router ? "/user" : ""}`;
   let account = true, allowFree = true;
   if (deepseek) {
-    const balance = await read(new URL("/user/balance", url), headers, signal, request);
+    const balance = await readCatalogueJson(new URL("/user/balance", url), headers, signal, request);
     account = object(balance) && balance.is_available === true;
   }
   if (router) {
-    const key = await read(new URL("/api/v1/key", url), headers, signal, request);
+    const key = await readCatalogueJson(new URL("/api/v1/key", url), headers, signal, request);
     if (!object(key) || !object(key.data) || key.data.is_management_key === true) throw new Error("Ключ не предназначен для запросов модели");
     // Free and paid entitlement are distinct. A spent paid limit must not
     // turn paid models into free ones or erase genuine free routes.
@@ -61,7 +61,7 @@ async function discover(base: string, api: string, headers: Record<string, strin
     allowFree = !expired && (remaining === null || remaining === undefined || Number.isFinite(Number(remaining)) && Number(remaining) >= 0);
     account = !expired && key.data.is_free_tier !== true && (remaining === null || remaining === undefined || Number.isFinite(Number(remaining)) && Number(remaining) > 0);
   }
-  const raw = await read(target, headers, signal, request);
+  const raw = await readCatalogueJson(target, headers, signal, request);
   const list = object(raw) ? (api === "google-generative-ai" ? raw.models : raw.data) : undefined;
   if (!Array.isArray(list) || list.length > 16000) throw new Error("Неизвестный формат каталога API");
   const rows = new Map<string, "paid" | "free">();

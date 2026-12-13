@@ -15,6 +15,7 @@ import { validPiId } from "../legacy/pi-jsonl.ts";
 import { CutoverInputError, validBatch } from "../migration/cutover.ts";
 import { checkModelAccess } from "../models/check.ts";
 import { probeProviderUsage } from "../models/probe-usage.ts";
+import { discoverConfigured } from "../models/discovery.ts";
 import { accessFor } from "../models/access.ts";
 import { providers } from "../models/catalog.ts";
 import { declaredLimits } from "../models/limits.ts";
@@ -659,7 +660,19 @@ export function buildRoutes(runtime: Runtime, relay: ClientRelayBroker | null): 
     return { ...providers(runtime.modelRuntime, first ? { providerID: first.provider, modelID: first.id } : null, access, declaredLimits(modelsFile())), checking: runtime.modelAccess?.checking ?? false };
   });
   r("POST", "/providers/refresh", async (request) => {
-    const errors = await refreshCatalog(runtime.modelRuntime, AbortSignal.any([request.signal, AbortSignal.timeout(30_000)]));
+    const signal = AbortSignal.any([request.signal, AbortSignal.timeout(30_000)]);
+    const errors: string[] = [];
+    if (object(request.body ?? {}).discover === true && runtime.config.allowModelNetwork && !importedGeneration()) {
+      const file = modelsFile(), before = ownerModels(() => readOwnerModels(file));
+      const result = await discoverConfigured(runtime.modelRuntime, before, signal);
+      errors.push(...result.errors);
+      if (before !== result.content) {
+        signal.throwIfAborted();
+        if (importedGeneration() || !runtime.activity({currentHttpRequest:true}).idle) errors.push('Найдены новые модели. Повторите обновление, когда агенты завершат работу.');
+        else ownerModels(() => saveOwnerModels(file,before,result.content));
+      }
+    }
+    errors.push(...await refreshCatalog(runtime.modelRuntime, signal));
     runtime.modelAccess?.invalidate(); void runtime.modelAccess?.refresh();
     return { errors };
   });

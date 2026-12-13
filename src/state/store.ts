@@ -2669,7 +2669,7 @@ class Store {
     // fixes devices that connected while the Hub catalog was temporarily empty.
     if (hubModelsState(this.state.prefs).mode === "hub") await this.ensureHubModels(true);
     // The runtime re-reads models.json and provider discovery, then reports per-provider errors.
-    const discovery = backend.client.refreshProviders().then(async ({ errors }) => {
+    const discovery = backend.client.refreshProviders(true).then(async ({ errors }) => {
       const prov = await backend.providers(undefined);
       if (gen === this.directoryGeneration && backend === this.backend) {
         // A rescan with errors must not shrink the usable catalog: a provider
