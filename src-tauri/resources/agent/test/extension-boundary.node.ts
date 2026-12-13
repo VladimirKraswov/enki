@@ -240,6 +240,14 @@ async function controlledLsp(t: TestContext, synchronousSpawnFailures = 0) {
 function requestId(message: RpcFrame): number { assert.equal(typeof message.id, "number"); return message.id!; }
 const eventTurn = () => new Promise<void>((resolve) => setImmediate(resolve));
 
+test('no diagnostics response is not a clean report', {timeout:15000},async t=>{
+  const h=await controlledLsp(t);
+  const waiting=h.call('lsp_diagnostics');
+  const child=h.children[0];assert.ok(child);
+  child.reply(requestId(await child.waitForMessage('initialize')),{capabilities:{}});
+  await assert.rejects(waiting,/Отсутствие ошибок не подтверждено/);
+});
+
 test("late events from a stopped initializing LSP cannot settle or stop its successor", { timeout: 2_000 }, async (t) => {
   const h = await controlledLsp(t);
   const first = h.call("lsp_diagnostics");

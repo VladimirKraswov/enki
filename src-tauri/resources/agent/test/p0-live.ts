@@ -9,20 +9,21 @@ import type {Broker} from '../src/control/broker.ts';
 import {scriptedRuntime} from '../src/sdk/testing.ts';
 import {tempDir} from './temp-files.ts';
 
-export async function liveFixture(cases:readonly string[]){
-  const dir=process.env.ENKI_P0_DIR;
-  if(process.env.ENKI_P0_RUN!=='approved-once'||!dir||!path.isAbsolute(dir))throw Error('Explicit run required');
+export async function liveFixture(cases:readonly string[],phase:'P0'|'P2'='P0'){
+  const dir=process.env[`ENKI_${phase}_DIR`];
+  const limit=phase==='P2'?24:40, duration=phase==='P2'?1780000:890000;
+  if(process.env[`ENKI_${phase}_RUN`]!=='approved-once'||!dir||!path.isAbsolute(dir))throw Error('Explicit run required');
   const report=path.join(dir,'results.jsonl');
   const config=JSON.parse(fs.readFileSync(path.join(dir,'fixture.json'),'utf8'));
   const upstream=new URL(config.loopback), hub=new URL(config.hub);
   if(!/^http:\/\/127\.0\.0\.1:\d+\/v1$/.test(upstream.href)||hub.protocol!=='https:'||hub.origin+'/'!==hub.href)throw Error('Invalid endpoints');
   const providerID='local-qwen',modelID='qwen38-flash-next',model={providerID,modelID,variant:'medium'};
   const ca=fs.readFileSync(path.join(dir,'hub.crt'));
-  const resume=process.env.ENKI_P0_RESUME==='remaining-only';
+  const resume=phase==='P0'&&process.env.ENKI_P0_RESUME==='remaining-only';
   const previous:Array<{id:string;pass:boolean;requests:number}> = resume ? fs.readFileSync(report,'utf8').trim().split('\n').map(line=>JSON.parse(line)) : [];
   if(previous.length>=cases.length || previous.some((r,i)=>r.id!==cases[i]||typeof r.pass!=='boolean'||!Number.isSafeInteger(r.requests)||r.requests<1||r.requests>8))throw Error('Invalid checkpoint');
-  const remaining=resume?Math.floor(890000-(Date.now()-fs.statSync(report).birthtimeMs)):890000;
-  if(remaining<=0||remaining>890000)throw Error('Deadline expired');
+  const remaining=resume?Math.floor(duration-(Date.now()-fs.statSync(report).birthtimeMs)):duration;
+  if(remaining<=0||remaining>duration)throw Error('Deadline expired');
   const scope=randomUUID(),deadline=AbortSignal.timeout(remaining);
   const remote=(route:string,body:unknown,signal?:AbortSignal)=>new Promise<any>((resolve,reject)=>{
     const req=https.request(new URL('/api/model-services/'+route,hub),{ca,method:body?'POST':'GET',signal:AbortSignal.any([signal??deadline,AbortSignal.timeout(10000)]),headers:{'Content-Type':'application/json','X-Enki-Device-Name':config.label,'X-Enki-Platform':process.platform}},res=>{
@@ -64,13 +65,13 @@ export async function liveFixture(cases:readonly string[]){
   const server=http.createServer(async(req,res)=>{
     const abort=new AbortController();res.on('close',()=>abort.abort());
     try{
-      if(req.method!=='POST'||req.url!=='/v1/chat/completions'||req.headers.authorization!=='Bearer '+secret||!leases.size||active||deadline.aborted||count>=40||turn>=8)throw Error();
+      if(req.method!=='POST'||req.url!=='/v1/chat/completions'||req.headers.authorization!=='Bearer '+secret||!leases.size||active||deadline.aborted||count>=limit||turn>=8)throw Error();
       let raw='';req.setEncoding('utf8');for await(const chunk of req){raw+=chunk;if(raw.length>1000000)throw Error();}
       const payload=JSON.parse(raw);
-      if(payload.model!==modelID||active||!leases.size||count>=40||turn>=8)throw Error();
+      if(payload.model!==modelID||active||!leases.size||count>=limit||turn>=8)throw Error();
       count++;turn++;active=true;
       try {
-        const signal=AbortSignal.any([deadline,abort.signal,AbortSignal.timeout(90000)]);
+        const signal=AbortSignal.any([deadline,abort.signal,AbortSignal.timeout(phase==='P2'?240000:90000)]);
         const response=await fetch(upstream+'/chat/completions',{method:'POST',signal,redirect:'error',headers:{...headers,'Content-Type':'application/json'},body:raw});
         if(!response.ok||!response.body)throw Error();
         res.writeHead(200,{'Content-Type':'text/event-stream'});res.flushHeaders();notify();

@@ -33,7 +33,8 @@ import { isLocalProvider } from "../context-budget.ts";
 import { localLessonTexts } from '../policy/lesson-selection.ts';
 import { LESSONS_PER_DIRECTORY, LESSONS_IN_PROMPT } from '../store/lessons.ts';
 import { boundSummaryIndex } from '../policy/summary-files.ts';
-import { compactToolText } from "../policy/tool-output.ts";
+import { projectContext, ProbeProgress } from '../policy/working-context.ts';
+import { checkOutput, compactToolText } from "../policy/tool-output.ts";
 
 export interface SessionScope {
   sessionID: string;
@@ -347,10 +348,27 @@ export function enkiExtensions(scope: SessionScope, deps: ExtensionDeps): SdkExt
   const toolOutput: SdkExtension = {
     name: "enki-local-tool-output",
     factory: (pi) => {
+      const probes=new ProbeProgress();
+      pi.on('before_agent_start',()=>{probes.reset();});
+      pi.on('context',(event,ctx)=>{
+        if(!isLocalProvider(ctx.model?.provider))return;
+        const messages=projectContext(event.messages);
+        if(messages!==event.messages)return {messages};
+      });
+      pi.on('tool_call',(event,ctx)=>{
+        if(isLocalProvider(ctx.model?.provider)&&probes.block(event.toolName,event.input))
+          return {block:true,terminate:true,reason:'Остановка: повторные проверки не дали новых данных. Действие не выполнялось.'};
+      });
       pi.on("tool_result", (event, ctx) => {
         if (!isLocalProvider(ctx.model?.provider)) return;
-        if (event.toolName !== "bash" && event.toolName !== "powershell") return;
+        const note=probes.observe(event.toolName,event.input,event.content.map(c=>c.type==='text'?c.text:'').join('\n'),event.isError);
+        if (event.toolName !== "bash" && event.toolName !== "powershell") {
+          if(note)return {content:[...event.content,{type:'text',text:note}],structuredContent:event.structuredContent};
+          return;
+        }
         const full = (event.details as { fullOutputPath?: string } | undefined)?.fullOutputPath;
+        const report=checkOutput(event.input.command,event.structuredContent,full);
+        if(report && event.content.length===1 && event.content[0].type==='text')return {content:[{type:'text',text:report+(note?'\n'+note:'')}],structuredContent:event.structuredContent};
         let changed = false;
         const content = event.content.map(c => {
           if (c.type !== "text") return c;
@@ -359,7 +377,8 @@ export function enkiExtensions(scope: SessionScope, deps: ExtensionDeps): SdkExt
           changed = true;
           return { ...c, text: next };
         });
-        return changed ? { content } : undefined;
+        if(note)content.push({type:'text',text:note});
+        return changed||note ? { content,structuredContent:event.structuredContent } : undefined;
       });
     },
   };

@@ -380,6 +380,8 @@ export interface SearchReport {
 }
 export interface FileSnapshot {
   path: string;
+  lines?: number;
+  line_endings?: 'lf'|'crlf'|'mixed'|'none';
   bytes: number;
   sha256: string;
   encoding: "utf-8" | "binary" | "invalid_utf8";
@@ -490,7 +492,13 @@ async function snapshot(located: ProjectPath, work: Budget): Promise<FileSnapsho
   const kind = textKind(read.data);
   const stem = path.basename(located.relative, path.extname(located.relative));
   const tests = await likelyTests(located.root, stem, work);
+  let lf=0, crlf=0;
+  if(kind==='text') for(let i=0;i<read.data.length;i++) if(read.data[i]===10) {
+    if(read.data[i-1]===13)crlf++;else lf++;
+  }
   return {
+    ...(kind==='text' ? {lines:lf+crlf+Number(read.data.length>0&&read.data.at(-1)!==10),
+      line_endings:lf&&crlf?'mixed':crlf?'crlf':lf?'lf':'none'} : {}),
     path: located.relative,
     bytes: read.data.length,
     sha256: sha256(read.data),
@@ -688,7 +696,7 @@ export async function inspectRepository(cwd: string, params: RepoInspectParams, 
 
 // --- safe_edit --------------------------------------------------------------
 
-export interface SafeEditRequest { path: string; expected_sha256: string; old: string; new: string }
+export interface SafeEditRequest { path: string; expected_sha256: string; old: string; new: string; also?: Array<{old:string;new:string}> }
 export type SafeEditResult =
   | { status: "applied"; path: string; before_sha256: string; after_sha256: string; bytes: number }
   | { status: "conflict"; path: string; reason: "stale" | "missing" | "ambiguous" | "changed"; message: string; sha256?: string; occurrences?: number;
@@ -776,11 +784,27 @@ async function replaceOnce(cwd: string, request: SafeEditRequest, located: Proje
     return conflict("stale", "Файл изменился после снимка: перечитайте его и получите новый SHA-256. Ничего не записано.", { sha256: actual });
   const kind = textKind(original.data);
   if (kind !== "text") throw new ProjectToolError(kind === "binary" ? "Файл двоичный (содержит NUL)." : "Файл не является корректным UTF-8.");
-  const found = occurrences(original.data, before);
-  if (found.count === 0) return conflict("missing", "Текст old не найден точно (байты и переводы строк учитываются). Ничего не записано.", { sha256: actual, occurrences: 0 });
-  if (found.count > 1) return conflict("ambiguous", `Текст old встречается ${found.count} раз: расширьте его до уникального. Ничего не записано.`, { sha256: actual, occurrences: found.count });
-  const replacement = Buffer.concat([original.data.subarray(0, found.first), after, original.data.subarray(found.first + before.length)]);
-  if (replacement.length > limits.fileBytes) throw new ProjectToolError(`Результат больше ${limits.fileBytes} байт.`);
+  if(request.also!==undefined&&(!Array.isArray(request.also)||request.also.length>7))throw new ProjectToolError('Допустимо до 8 замен.');
+  const ranges: Array<{start:number;end:number;data:Buffer}>=[];
+  let bytes=original.data.length;
+  for(const [i,pair] of [request,...(request.also??[])].entries()) {
+    if(!pair||typeof pair.old!=='string'||typeof pair.new!=='string'||!pair.old||pair.old===pair.new||pair.old.includes('\0')||pair.new.includes('\0'))throw new ProjectToolError(`Некорректная замена ${i+1}.`);
+    const from=i?Buffer.from(pair.old):before,to=i?Buffer.from(pair.new):after;
+    if(from.length>limits.fileBytes||to.length>limits.fileBytes||from.toString()!==pair.old||to.toString()!==pair.new)throw new ProjectToolError('Недопустимая длина или кодировка замены.');
+    const found=occurrences(original.data,from);
+    if(!found.count)return conflict('missing',`Замена ${i+1}: текст old не найден точно (байты и переводы строк учитываются). Ничего не записано.`,{sha256:actual,occurrences:0});
+    if(found.count>1)return conflict('ambiguous',`Замена ${i+1}: текст old встречается ${found.count} раз. Ничего не записано.`,{sha256:actual,occurrences:found.count});
+    ranges.push({start:found.first,end:found.first+from.length,data:to});bytes+=to.length-from.length;
+  }
+  if(bytes>limits.fileBytes)throw new ProjectToolError(`Результат больше ${limits.fileBytes} байт.`);
+  let cursor=0;const chunks:Buffer[]=[];
+  for(const range of ranges.sort((a,b)=>a.start-b.start)){
+    if(range.start<cursor)throw new ProjectToolError('Участки замены пересекаются. Ничего не записано.');
+    chunks.push(original.data.subarray(cursor,range.start),range.data);cursor=range.end;
+  }
+  chunks.push(original.data.subarray(cursor));
+  const replacement=Buffer.concat(chunks,bytes);
+  if (replacement.equals(original.data)) throw new ProjectToolError('Правки взаимно отменились. Ничего не записано.');
   if (typeof process.getuid === "function" && stat.uid !== BigInt(process.getuid()))
     throw new ProjectToolError("Файл принадлежит другому пользователю: замена сменила бы владельца. Используйте edit.");
   signal?.throwIfAborted();
@@ -853,6 +877,7 @@ const SafeEditSchema = Type.Object({
   expected_sha256: Type.String({ pattern: "^[0-9a-f]{64}$", description: "SHA-256 from repo_inspect(path) for the version you read." }),
   old: Type.String({ minLength: 1, description: "Exact, unique text to replace (bytes and line endings must match)." }),
   new: Type.String({ description: "Replacement text." }),
+  also: Type.Optional(Type.Array(Type.Object({old:Type.String({minLength:1}),new:Type.String()},{additionalProperties:false}),{maxItems:7,description:'Additional disjoint replacements in the SAME original file. All or none.'})),
 }, { additionalProperties: false });
 
 export function repoInspectTool() {
@@ -871,7 +896,7 @@ export function repoInspectTool() {
     name: REPO_INSPECT_TOOL,
     label: "Обзор проекта",
     description: "Read-only map of the current project: manifests, instructions, top-level folders, npm script names and Git branch. "
-      + "Use symbol alone for compact definition/reference/test candidates for an exact code identifier; query for literal text; path for SHA-256 (safe_edit), likely tests and applicable AGENTS/manifest files. "
+      + "Use symbol alone for compact definition/reference/test candidates for an exact code identifier; query for literal text; path for SHA-256 (safe_edit), line endings, likely tests and applicable AGENTS/manifest files. "
       + 'Omit unused fields entirely; never send placeholders. Examples: {"query":"needle"}, {"symbol":"resolveInput"}, {"path":"README.md","query":"needle"}. '
       + "Never returns file contents and skips ignored, generated and secret-like files. Confirm hints with read/LSP.",
     promptSnippet: "Project map, exact code-symbol hints, text search and SHA-256 snapshot",
@@ -894,7 +919,7 @@ export function safeEditTool() {
   return {
     name: SAFE_EDIT_TOOL,
     label: "Точная правка",
-    description: "Replace one exact, unique text in one project file, only if the file still has expected_sha256 (from repo_inspect with path). "
+    description: "Replace one or more exact, unique texts in one project file, only if the file still has expected_sha256 (from repo_inspect with path). "
       + "A changed file or missing/ambiguous text is a conflict and nothing is written: re-read and re-inspect, never retry blindly or overwrite the whole file.",
     promptSnippet: "Hash-guarded single exact replacement in a project file",
     promptGuidelines: ["Before safe_edit, call repo_inspect with path to get the SHA-256 of the version you read; after a conflict, read the file again instead of repeating the same call."],

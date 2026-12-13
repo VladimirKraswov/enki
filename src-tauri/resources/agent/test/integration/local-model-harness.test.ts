@@ -96,6 +96,40 @@ it("a local model receives the compact policy, a cloud model keeps the full text
   expect(prompts[1]).not.toContain("план из 2–4 пунктов");
 }, 60_000);
 
+it('terminates a frozen read loop inside one SDK turn, but the next user command can read again',async()=>{
+  const faux=await localHarness(), dir=h.project('probe');
+  const fs=await import('node:fs');fs.writeFileSync(dir+'/a.txt','unchanged');
+  const sid=await newSession(h,dir,{model:MODEL,permission:[{permission:'read',pattern:'*',action:'allow'}]});
+  const read=(i:number)=>fauxAssistantMessage([fauxToolCall('read',{path:'a.txt'},{id:`read-${i}`})],{stopReason:'toolUse'});
+  faux.setResponses(withTranscript([...Array.from({length:8},(_,i)=>read(i)),fauxAssistantMessage('Готово')]));
+  await h.command(promptCommand(h,'repeating',sid,dir,'Проверь a.txt',MODEL));
+  const receipt=await h.waitReceipt('repeating',['completed','failed']);
+  expect(receipt.state).toBe('failed');expect(faux.state.callCount).toBe(7);
+  const history=JSON.stringify(h.runtime.registry.historyPage(h.runtime.catalog.get(sid)!,30));
+  expect(history).toContain('Смени гипотезу');expect(history).toContain('Действие не выполнялось');
+  faux.setResponses(withTranscript([read(12),fauxAssistantMessage('Проверено.')]));
+  await h.command(promptCommand(h,'after-loop',sid,dir,'Проверь a.txt',MODEL));
+  expect((await h.waitReceipt('after-loop',['completed','failed'])).state).toBe('completed');
+});
+
+it('recovers the first compiler failure outside the visible shell tail and preserves the SDK journal',async()=>{
+  const faux=await localHarness(),dir=h.project('structured');
+  const sid=await newSession(h,dir,{model:MODEL,permission:[{permission:'*',pattern:'*',action:'allow'}]});
+  const fs=await import('node:fs');
+  fs.writeFileSync(dir+'/package.json',JSON.stringify({scripts:{test:'node failure.cjs'}}));
+  fs.writeFileSync(dir+'/failure.cjs',`console.log('a'.repeat(40000)); console.log('src/check.ts(7,1): error TS9999: missing proof'); console.log('z'.repeat(85000)); process.exitCode=2`);
+  let report='';
+  faux.setResponses(withTranscript([fauxAssistantMessage([fauxToolCall('bash',{command:'npm test'})],{stopReason:'toolUse'}),async c=>{
+    for(const m of c.messages)if(m.role==='toolResult')for(const p of m.content)if(p.type==='text')report+=p.text;
+    return fauxAssistantMessage('Есть ошибка.');
+  }]));
+  await h.command(promptCommand(h,'diag',sid,dir,'Посмотри диагностику',MODEL));
+  await h.waitReceipt('diag',['completed','failed']);
+  expect(report).toContain('error TS9999');expect(report.length).toBeLessThan(13000);
+  const check=JSON.parse(report.split('\n')[0]);expect(check).toMatchObject({check:'test',exit:2});
+  expect(fs.readFileSync(check.log,'utf8')).toContain('z'.repeat(80000));
+});
+
 it("a local model sees head+tail of a long bash result instead of the whole log", async () => {
   const faux = await localHarness();
   const dir = h.project("local-output");

@@ -50,6 +50,9 @@ function fingerprint(root:string,file:string):string|undefined {
 }
 export function forgetTask(db:Database,session:string){db.run('DELETE FROM meta WHERE key IN (?,?)',key(session),`proofs-v1:${session}`);}
 export class TaskState {
+  // Transient: the next explicit request may proceed, but never auto-continue
+  // an unresolved question, failed action or denied permission on this turn.
+  pauseRecovery=false;
   private readonly started=new Map<string,{version:number;stale:boolean}>();
   private constructor(private scope:TaskScope,readonly data:State,readonly restored:boolean){}
   static open(scope:TaskScope,command:string,objective:string,goal?:FinishGoal){
@@ -185,6 +188,7 @@ export function taskExtension(current:()=>{task:TaskState;goal?:FinishGoal}|unde
     });
     pi.on('tool_result',event=>{
       const active=current();if(!active)return;
+      if(event.isError||event.toolName==='question')active.task.pauseRecovery=true;
       if(active.task.analysisOnly()&&!active.task.data.pending.includes(event.toolCallId))return;
       active.task.observe(event.toolCallId,event.toolName,event.input,event.isError);
       if(event.toolName==='update_goal'&&!event.isError)active.task.save(active.goal);

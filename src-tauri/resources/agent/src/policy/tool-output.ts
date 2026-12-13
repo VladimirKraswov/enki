@@ -12,6 +12,29 @@ const DIAGNOSTIC_CHARS = 1600;
 const DIAGNOSTIC = /(?:^\s*(?:FAIL(?:ED|URES?)?\b|[×✗✖]\s|(?:error|fatal)(?:\[[\w-]+\])?\s*:|(?:E\s+)?\w*AssertionError\b|Command exited with code\b|exit(?: code)?\s*[=:]\s*\d|test result:|Tests?\s+\d+\s+failed)|\s(?:error TS\d+|FAILED\b|panicked at\b)|::[^\s]+\s+FAILED\b)/i;
 const ANSI_SGR = /\x1b\[[0-9;]*m/g;
 
+// The built-in SDK exposes up to 1 MiB in structuredContent even when the
+// visible text is tail-only. Never dereference a tool-supplied filename.
+export function checkOutput(command:unknown, raw:unknown, log?:string):string|undefined {
+  if(typeof command!=='string'||!raw||typeof raw!=='object'||Array.isArray(raw))return;
+  const match=/^(?:(?:npm (?:run )?|pnpm (?:run )?|yarn |cargo |go |node --)(test|build|check)(?=[:\s]|$)|(?:npx |node_modules\/\.bin\/|python3? -m )?(vitest|pytest|tsc|unittest)(?=\s|$))/.exec(command.trim());
+  if(!match||/[;&|`$<>\n]/.test(command))return;
+  const {output,exit_code,truncated,wall_time_seconds}=raw as Record<string,unknown>;
+  if(typeof output!=='string'||!Number.isSafeInteger(exit_code)||typeof truncated!=='boolean')return;
+  const issues=new Set<string>();let total=0;
+  for(const line of output.slice(0,1048576).split('\n')){
+    const plain=line.replace(ANSI_SGR,'').trim();
+    if(!DIAGNOSTIC.test(plain))continue;
+    total++;if(issues.size<6)issues.add(plain.slice(0,300));
+  }
+  const header=JSON.stringify({check:match[1]??match[2],exit:exit_code,seconds:wall_time_seconds,log:log??null,partial:truncated,diagnosticLines:total,first:[...issues]});
+  const compact=compactToolText(output,log);
+  const body=compact.length<=9000?compact:compact.slice(0,1500)+'\n…[сокращено; см. диагностику выше]…\n'+compact.slice(-7400);
+  // The SDK does not persist a full log below its own truncation limit.
+  // Do not discard unbacked diagnostics just to meet the display budget.
+  const retained=!log&&output.length>9000?output:body;
+  return header+'\n'+retained+(exit_code!==0?`\nCommand exited with code ${exit_code}`:'');
+}
+
 export function compactToolText(text: string, fullOutputPath?: string): string {
   if (text.length <= LOCAL_TOOL_TEXT_LIMIT) return text;
   const hasDiagnostic = fullOutputPath && text.split("\n").some(line => DIAGNOSTIC.test(line.replace(ANSI_SGR, "")));

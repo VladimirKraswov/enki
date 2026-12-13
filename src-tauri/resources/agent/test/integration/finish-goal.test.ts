@@ -55,6 +55,26 @@ it('does not continue questions, approval waits, quotes, errors or explicit limi
   for (let i = 0; i < 4; i++) expect(work.next(fauxAssistantMessage(`Проверю файл ${i}.`))).toBe(i < 3);
 });
 
+it('uses actual edits to recognize ongoing work and does not continue after denied access',async()=>{
+  const owner=h=await harness(),dir=h.project('state-progress');
+  const sid=await newSession(h,dir,{permission:[{permission:'edit',pattern:'*',action:'allow'}]});
+  owner.scripted.setResponses([fauxAssistantMessage([fauxToolCall('write',{path:'result.txt',content:'ok'})],{stopReason:'toolUse'}),fauxAssistantMessage('Теперь проверю.'),fauxAssistantMessage('Файл записан.')]);
+  await h.command(promptCommand(h,'effect',sid,dir,'В result.txt требуется строка ok.'));
+  expect((await h.waitReceipt('effect',['completed','failed'])).state).toBe('completed');
+  expect(owner.scripted.calls()).toBe(3);
+  const denied=await newSession(h,dir,{permission:[{permission:'*',pattern:'*',action:'deny'}]});
+  owner.scripted.setResponses([fauxAssistantMessage([fauxToolCall('read',{path:'result.txt'})],{stopReason:'toolUse'}),fauxAssistantMessage('Проверю.'),fauxAssistantMessage('Не должно произойти.')]);
+  await owner.command(promptCommand(h,'deny-work',denied,dir,'Проверь файл'));
+  await h.waitReceipt('deny-work',['completed','failed']);
+  expect(owner.scripted.pending()).toBe(1);
+});
+it('handles a spoken preamble and release request without extending analysis, conditional work or stop',()=>{
+  for(const text of ['Выпусти версию с исправленным контекстом','Теперь переходим к реализации удалённого доступа. Да.','Я хотел бы, чтобы ты исправил ошибку.','Пожалуйста, проверь тесты.'])
+    expect(WorkProgress.forRequest(text)?.next(fauxAssistantMessage('Проверю.')),text).toBe(true);
+  for(const text of ['Проверь только анализ','Исправь завтра','Сделай, если получится','Проверь. Стоп!','Не исправляй, только расскажи','Исправь после подтверждения','Сначала спроси, затем исправь','Объясни, как исправить.'])
+    expect(WorkProgress.forRequest(text),text).toBeUndefined();
+});
+
 it('only fresh tool work extends the immediate budget; never closes a step or loops on identical calls', () => {
   const goal = new FinishGoal(0);
   for (let i = 1; i <= 19; i++) {

@@ -17,6 +17,8 @@ inside the **physical** session directory (the real path of the chat's folder).
 
 ## `repo_inspect`
 
+For UTF-8 files the snapshot also includes `lines` (LF-delimited, no trailing empty line) and `line_endings` (`lf`, `crlf`, `mixed` or `none`). LSP lists errors before warnings, reports truncation beyond 100 diagnostics and refuses to report a clean file on a missing or timed-out publication.
+
 Read-only navigation. Parameters (optional, no others accepted):
 
 - `query` — 2–120 characters on one line. Case-insensitive literal search.
@@ -97,9 +99,9 @@ a response beyond the configured bound.
 
 ## `safe_edit`
 
-One literal replacement in one project file. Parameters (all required):
+One to eight disjoint literal replacements in one project file. Required parameters:
 `path`, `expected_sha256` (64 lowercase hex, from `repo_inspect` with `path`),
-`old` (non-empty, exact, unique), `new` (different from `old`).
+`old` (non-empty, exact, unique), `new` (different from `old`). Optional `also` contains up to seven additional `{old,new}` objects. All matches use the original bytes. A missing, ambiguous, overlapping or invalid replacement refuses the entire batch. There is a single staged file, one version recheck and one rename, not a transaction across files.
 
 1. Validate input; resolve the physical path; refuse out-of-scope targets
    (outside the project, any symlink on the path, private/generated folders,

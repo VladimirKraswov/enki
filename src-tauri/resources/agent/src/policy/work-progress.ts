@@ -8,17 +8,21 @@ const BLOCK = /[?`«»]|(?:^|[^а-яё])(?:стоп|остановись|ост�
 export class WorkProgress {
   private readonly seen = new Set<string>();
   error?: string;
-  static forRequest(text: string) {
-    return REQUEST.test(text.trimStart()) && !/[?]|(?:только ответ|без действий|не продолжай|только план|не выполняй|не запускай|не делай|остановись|сначала спроси|без продолжения)/iu.test(text)
+  static forRequest(text: string, state?:{restored:boolean;pending:number;readOnly:boolean;changed:boolean}) {
+    if(state?.pending||state?.readOnly)return;
+    const normalized=text.trim().replace(/^(?:(?:ну|да|давай|так|теперь|пожалуйста|тогда|хорошо|окей)[,!.\s]+)+/iu,'');
+    const assignment=REQUEST.test(normalized)||/^(?:выпусти|переходим к реализации|(?:я )?хотел(?:а)? бы,? чтобы ты (?:исправил|сделал|проверил|добавил)|прошу (?:проверить|исправить|сделать|реализовать))(?:[\s,.!]|$)/iu.test(normalized);
+    const ongoing=state?.restored||state?.changed;
+    return (assignment||ongoing) && !/(?:^|\s)(?:стоп|отмена|не надо|позже|завтра|если|пока не|не сейчас)(?:[\s,.!]|$)/iu.test(text) && !/[?]|(?:только (?:ответ|анализ|план|ревью|расскажи)|без (?:действий|изменений|правок)|после (?:согласования|подтверждения)|не продолжай|не выполняй|не запускай|не делай|остановись|сначала спроси|без продолжения)/iu.test(text)
       ? new WorkProgress() : undefined;
   }
-  next(message: SdkAssistantMessage) {
+  next(message: SdkAssistantMessage, version=0) {
     if (message.stopReason !== 'stop' || message.content.some(c => c.type === 'toolCall')) return false;
     const text = message.content.filter(c => c.type === 'text').map(c => c.text).join('\n').trim();
     if (text.length > 600 || BLOCK.test(text)) return false;
     const last = text.split(/\n|[.!]\s+/).at(-1)?.trim() ?? '';
     if (!PROMISE.test(last)) return false;
-    const key = last.toLowerCase().replace(/[.!…\s]+$/u, '');
+    const key = version+':'+last.toLowerCase().replace(/[.!…\s]+$/u, '');
     if (this.seen.size >= 3 || this.seen.has(key)) {
       this.error = 'Агент остановился на обещании следующего шага без итога. Дальнейшие автопродолжения ограничены.';
       return false;

@@ -238,7 +238,7 @@ export class FinishGoal {
 }
 
 export function finishGoalExtension(current: () => { goal: FinishGoal; last?: SdkAssistantMessage } | undefined, progress: (step: number) => void,
-  ordinary?: () => { work: WorkProgress; last: SdkAssistantMessage } | undefined): SdkExtension {
+  ordinary?: () => { work: WorkProgress; last: SdkAssistantMessage; version?:number } | undefined): SdkExtension {
   return { name: OWNER, factory: pi => {
     const requireGoal = () => {
       const active = current();
@@ -282,7 +282,7 @@ export function finishGoalExtension(current: () => { goal: FinishGoal; last?: Sd
       const active = current();
       if (!active) {
         const run = event.outcome === 'completed' ? ordinary?.() : undefined;
-        if (!run?.work.next(run.last)) return;
+        if (!run?.work.next(run.last,run.version)) return;
         return { continue: true, entries: [...event.entries, { type: 'custom_message', customType: 'enki.work-progress', display: false, content: WORK_REMINDER }] };
       }
       const step = active.last && event.outcome === 'completed' ? active.goal.next(active.last) : null;

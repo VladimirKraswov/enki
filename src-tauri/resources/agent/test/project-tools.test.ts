@@ -282,6 +282,20 @@ describe("repo_inspect", () => {
 });
 
 describe("safe_edit", () => {
+  it('applies a disjoint batch against one original or changes nothing',async()=>{
+    const f=fixture(), source='alpha\r\nbeta\r\ngamma\r\n';write(f.project,'batch.ts',source);
+    const file=f.file('batch.ts');
+    const request={path:'batch.ts',expected_sha256:sha(source),old:'alpha',new:'beta',also:[{old:'beta',new:'two'}]};
+    expect((await safeEdit(f.project,{...request,also:[{old:'absent',new:'x'}]})).status).toBe('conflict');
+    expect(fs.readFileSync(file,'utf8')).toBe(source);
+    await expect(safeEdit(f.project,{...request,also:[{old:'alp',new:'x'}]})).rejects.toThrow(/пересекаются/);
+    expect(fs.readFileSync(file,'utf8')).toBe(source);
+    const snap=await inspectRepository(f.project,{path:request.path});
+    expect(snap.file).toMatchObject({lines:3,line_endings:'crlf'});
+    expect((await safeEdit(f.project,request)).status).toBe('applied');
+    expect(fs.readFileSync(file,'utf8')).toBe('beta\r\ntwo\r\ngamma\r\n');
+    expect(await safeEdit(f.project,request)).toMatchObject({status:'conflict',reason:'stale'});
+  });
   it("applies one literal replacement preserving mode, BOM, CRLF and every unrelated byte", async () => {
     const bom = Buffer.from([0xef, 0xbb, 0xbf]);
     const original = Buffer.concat([bom, Buffer.from("first\r\nREADY = 1\r\nlast\r\n")]);

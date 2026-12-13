@@ -275,8 +275,15 @@ export class SessionWorker {
           if (instance) instance.status = status;
           deps.journal.append(record.directory, record.id, { type: 'session.status', properties: { sessionID: record.id, status } }, true);
         }, () => {
-          if (!instance?.workProgress || !instance.runFacts?.last || instance.stopRequested || instance.closed || instance.transcriptFailure || instance.invalidating) return;
-          return { work: instance.workProgress, last: instance.runFacts.last };
+          if (!instance?.runFacts?.last || instance.finishGoal || instance.stopRequested || instance.closed || instance.transcriptFailure || instance.invalidating) return;
+          const task=instance.task;
+          if(task){
+            const {data}=task;
+            if(task.pauseRecovery||data.pending.length||task.analysisOnly()||data.changes.length||data.proofs.at(-1)?.result==='failed')return;
+            instance.workProgress??=WorkProgress.forRequest(data.objective,{restored:task.restored,pending:data.pending.length,readOnly:false,changed:data.version>0});
+          }
+          if(!instance.workProgress)return;
+          return { work: instance.workProgress, last: instance.runFacts.last,version:task?.data.version };
         })] },
       inference: { supported: model => deps.promptProgress?.(model) === true, update: inference => {
         if (!instance || instance.closed || instance.invalidating || !instance.busy()) return;
@@ -477,6 +484,10 @@ export class SessionWorker {
         if(match?.clarification){this.task?.clarify(match.clarification,this.finishGoal);delete match.clarification;}
         this.dictatedMessage = match?.dictated ? { text, timestamp: user.timestamp } : undefined;
       }
+      // A denied tool may never enter extension tool_result. The SDK still
+      // publishes its terminal error message; do not recover on a promise.
+      if(this.task && ((event.type==='tool_execution_end' && event.isError) ||
+        (event.type==='message_end' && event.message.role==='toolResult' && event.message.isError))) this.task.pauseRecovery=true;
       if (this.runFacts) observeRun(this.runFacts, event);
       if (event.type === "agent_start") { this.sdkStarted = true; this.task?.save(this.finishGoal); this.surface?.setRunning(true); }
       if (event.type === "agent_settled") {

@@ -226,7 +226,8 @@ class LanguageServer {
       // A late publish for an older version must not answer the newer check.
       const sent = this.versions.get(params.uri);
       if (typeof params.version === "number" && sent !== undefined && params.version < sent) return;
-      this.diagnostics.set(params.uri, params.diagnostics ?? []);
+      if(!Array.isArray(params.diagnostics)||params.diagnostics.some(row=>!row||typeof row!=='object'))return;
+      this.diagnostics.set(params.uri, params.diagnostics);
       for (const waiter of this.waiters.get(params.uri) ?? []) waiter();
       this.waiters.delete(params.uri);
       return;
@@ -299,7 +300,7 @@ class LanguageServer {
         const remaining = (this.waiters.get(uri) ?? []).filter((waiter) => waiter !== done);
         if (remaining.length) this.waiters.set(uri, remaining);
         else this.waiters.delete(uri);
-        done();
+        done(new Error(`${this.config.id}: сервер не опубликовал диагностику вовремя. Отсутствие ошибок не подтверждено.`));
       }, DIAGNOSTICS_WAIT_MS);
     });
   }
@@ -351,7 +352,10 @@ const SEVERITY = ["", "ошибка", "предупреждение", "инфо�
 
 export function formatDiagnostics(path: string, diagnostics: unknown[]): string {
   if (!diagnostics.length) return `${path}: замечаний нет.`;
-  return diagnostics
+  const priority=(d:unknown)=>d && typeof d==='object' && 'severity' in d && typeof d.severity==='number'?d.severity:1;
+  const ordered=diagnostics.filter(d=>d && typeof d==='object').sort((a,b)=>priority(a)-priority(b));
+  const omitted=Math.max(0,ordered.length-100);
+  return (omitted?`Показано 100 из ${ordered.length}, сначала ошибки. Пропущено: ${omitted}.\n`:'') + ordered
     .slice(0, 100)
     .map((raw) => {
       const d = raw as {
@@ -419,7 +423,7 @@ export function attachLsp(pi: ExtensionAPI, config: LspConfig, spawnServer: type
       const diagnostics = await server.waitForDiagnostics(uri);
       return {
         content: [{ type: "text", text: formatDiagnostics(params.path, diagnostics) }],
-        details: { count: diagnostics.length },
+        details: { count: diagnostics.length, errors: diagnostics.filter(d=>!d || typeof d!=='object'||!('severity' in d)||d.severity===1).length, truncated:diagnostics.length>100 },
       };
     },
   });
