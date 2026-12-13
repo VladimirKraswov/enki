@@ -26,6 +26,8 @@ it("is bounded per directory and keeps only the newest lessons", () => {
   for (let i = 0; i < LESSONS_PER_DIRECTORY + 5; i++) store.add("/p", `Урок ${i}`);
   const all = store.list("/p", 100);
   expect(all).toHaveLength(LESSONS_PER_DIRECTORY);
+  expect(all[0].origin).toBe('recorded');
+  expect(db.all('SELECT id FROM lesson_origins')).toHaveLength(LESSONS_PER_DIRECTORY);
   expect(all[0].text).toBe(`Урок ${LESSONS_PER_DIRECTORY + 4}`);
   expect(all.at(-1)!.text).toBe("Урок 5");
   db.close();
@@ -46,6 +48,7 @@ it("automatic lessons are deduplicated per directory", () => {
   expect(store.addIfNew("/p", "  Урок   X ")).not.toBeNull();
   expect(store.addIfNew("/p", "Урок X")).toBeNull();
   expect(store.addIfNew("/p", "Урок Y")).not.toBeNull();
+  expect(store.list('/p').map(row=>row.origin)).toEqual(['outcome','outcome']);
   expect(store.list("/p").map(l => l.text)).toEqual(["Урок Y", "Урок X"]);
   db.close();
 });

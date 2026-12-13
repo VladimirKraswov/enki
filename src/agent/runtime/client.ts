@@ -57,7 +57,10 @@ export interface PackageStatusDTO extends ResourcePathStatusDTO { extensions: nu
 export interface ResourceStatusDTO { extensions: ResourcePathStatusDTO[]; skills: ResourcePathStatusDTO[]; prompts: ResourcePathStatusDTO[];
   /** Absent on a runtime without local package support. */
   packages?: PackageStatusDTO[]; deferred: string[] }
+import type {HarnessProfile,ProfileTarget} from '../../../src-tauri/resources/agent/src/protocol';
+export type {HarnessProfile,ProfileTarget};
 export interface RuntimeSettingsDTO {
+  harnessProfiles?:HarnessProfile[];
   defaultPolicy: "ask" | "read" | "full";
   extensionPaths: string[];
   /** Explicit skill / prompt-template paths of the runtime host (older runtimes omit them). */
@@ -240,6 +243,7 @@ export class RuntimeClient {
   health(signal?: AbortSignal) { return this.request<HealthDTO>("GET", "/health", { signal, timeoutMs: 6000 }); }
   capabilities() { return this.request<CapabilitiesDTO>("GET", "/capabilities"); }
   idle(signal?: AbortSignal) { return this.request<RuntimeActivityDTO & { draining: boolean }>("GET", "/runtime/idle", { signal }); }
+  saveHarness(target:ProfileTarget,expected:HarnessProfile|null,profile:HarnessProfile|null){return this.request<RuntimeSettingsDTO>('PUT','/settings/harness',{body:{target,expected,profile}});}
   settings() { return this.request<RuntimeSettingsDTO>("GET", "/settings"); }
   saveSettings(patch: Partial<RuntimeSettingsDTO>) { return this.request<RuntimeSettingsDTO>("PUT", "/settings", { body: patch }); }
   /** Which configured resource paths exist on the runtime host; deferred imported keys. */

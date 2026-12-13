@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import {HarnessSettings} from './HarnessSettings';
 import { store, useAppState } from "../state/store";
 import { limitPercent, loadMonthlyUsage } from "../usage/windows";
 import type { ProviderUsage } from "../../src-tauri/resources/agent/src/models/usage";
@@ -111,6 +112,7 @@ export function ModelContextSettings() {
         <div className="kv"><span>Окно / ответ</span><b>{n(selected.limit?.context ?? null)} / {n(selected.limit?.output ?? null)}</b></div>
         {contextIsDefault && <p>Окно — значение среды выполнения по умолчанию: {selected.limit?.outputIsDefault ? 'не указаны contextWindow и maxTokens' : 'не указан contextWindow'}. Сжатие выполняет сама среда выполнения, а не провайдер.</p>}
         {!contextIsDefault && selected.limit?.outputIsDefault && <p>Предел ответа не указан. Используется резервное значение.</p>}
+        <HarnessSettings key={`harness-${key}-${s.prefs?.workspaceKey??s.prefs?.endpoint??''}`} providerID={selected.providerID} modelID={selected.id}/>
         <ModelLimits key={key} model={selected}/>
       </> : <p>Модель не найдена.</p>}
     </div>

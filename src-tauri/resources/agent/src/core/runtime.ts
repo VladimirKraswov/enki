@@ -28,6 +28,7 @@ import { archiveWireId, projectArchiveMessages } from "../legacy/wire-projection
 import { CutoverJournal, type CutoverSessionRef, type CutoverTarget } from "../migration/cutover.ts";
 import { McpPool } from "../mcp/pool.ts";
 import { ConfigProjection, userModelsPresent, type ConfigStatus } from "../models/config.ts";
+import { budgetSettings } from '../context-budget.ts';
 import { forgetTask } from '../policy/task-state.ts';
 import { applyPendingContext } from '../models/pending-context.ts';
 import { VaultCredentialStore } from "../models/credentials.ts";
@@ -283,8 +284,10 @@ export class Runtime {
     const next = { ...requested, ...EFFECTIVE_DISCOVERY };
     const before = this.settings();
     this.db.run("INSERT INTO meta(key,value) VALUES('settings',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", JSON.stringify(next));
-    if (JSON.stringify(before.compaction) !== JSON.stringify(next.compaction)) this.registry?.applyCompaction(next.compaction);
-    this.journal.append(null, null, { type: "runtime.settings", properties: { settings: next } });
+    if (JSON.stringify(budgetSettings(before)) !== JSON.stringify(budgetSettings(next))) this.registry?.applyCompaction({...budgetSettings(next),enabled:next.compaction.enabled});
+    // The replayable event only needs policy flags and thresholds, not free-text model notes.
+    const broadcast=next.harnessProfiles?{...next,harnessProfiles:next.harnessProfiles.map(({note:_note,...p})=>p)}:next;
+    this.journal.append(null, null, { type: "runtime.settings", properties: { settings: broadcast } });
     // Switches that select worker resources apply to open chats at their next idle use.
     const resources = (s: RuntimeSettings) => JSON.stringify([s.extensionPaths, s.skillPaths ?? [], s.promptPaths ?? [], s.packagePaths ?? [], s.browserEnabled, s.lspEnabled]);
     if (this.registry && resources(before) !== resources(next)) void this.refreshCapabilities(null).catch(() => undefined);
@@ -314,7 +317,7 @@ export class Runtime {
     const s = this.settings();
     const imported = this.configProjection.settings;
     const retry = s.retry ?? (imported.retry && typeof imported.retry === "object" ? imported.retry as SettingsSpec["retry"] : { enabled: true, maxRetries: 3 });
-    return { compaction: s.compaction, retry, ...(Object.keys(imported).length ? { imported } : {}),
+    return { compaction: {...budgetSettings(s),enabled:s.compaction.enabled}, retry, ...(Object.keys(imported).length ? { imported } : {}),
       ...(this.config.settingsInMemory ? { inMemory: true } : {}) };
   }
 
@@ -425,6 +428,7 @@ export class Runtime {
     const packages = (settings.packagePaths ?? []).map((root) => resolveLocalPackage(root));
     const fromPackages = (type: "extensions" | "skills" | "prompts" | "themes") => packages.flatMap((resolved) => resolved[type]);
     return qualifiedResourceSpec({
+      harnessProfiles:()=>this.settings().harnessProfiles,
       preparePrompt: async () => { for (const prepare of preparations.values()) await prepare(); },
       extensions: [
         ...enkiExtensions({
@@ -433,7 +437,7 @@ export class Runtime {
           workshop: () => this.catalog.get(record.id)?.workshop ?? false,
         }, { broker: this.interactions, journal: this.journal, pool: this.pool, scheduler: this.scheduler, defaultPolicy: () => this.settings().defaultPolicy, capabilities: caps,
           projectContext: directory => this.projectContext(directory),
-          lessons: this.lessons,
+          lessons: this.lessons, profiles:()=>this.settings().harnessProfiles,
           learnedSkills: path.join(this.paths.data, "skills", "learned"),
           registerPreparation: (key, prepare) => preparations.set(key, prepare),
           reportMcp: (servers, error) => {

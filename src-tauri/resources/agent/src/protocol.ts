@@ -192,6 +192,8 @@ export interface EventEnvelope {
   event: ServerEventDTO;
 }
 
+export type {HarnessProfile, ProfileTarget} from './harness-profile.ts';
+
 export interface ModelInfoDTO {
   id: string;
   providerID: string;

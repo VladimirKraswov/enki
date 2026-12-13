@@ -158,7 +158,8 @@ export class RemoteControl {
         if (Object.keys(p).some(key => !allowed.has(key))) throw new Error("Эта настройка пока не доступна удалённо.");
         const next = { ...this.runtime.settings(), ...p } as RuntimeSettings;
         if (!validSettings(next)) throw new Error("Некорректные настройки.");
-        return { settings: this.runtime.saveSettings(next) };
+        const {harnessProfiles:_private,...settings}=this.runtime.saveSettings(next);
+        return {settings};
       }
       case "queue.pause": {
         const record = this.record(command); this.runtime.queue.pause(record.id, null); return this.runtime.queue.state(record.id);

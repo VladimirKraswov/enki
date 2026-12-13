@@ -36,6 +36,7 @@ export function fitRemoteDetail(detail: Record<string, unknown>): Record<string,
 }
 
 export function remoteOverview(runtime: Runtime, updates: unknown): Record<string, unknown> {
+  const {harnessProfiles:_private,...settings}=runtime.settings();
   const sessions = runtime.catalog.recent({ archived: false, limit: 200 }).records.map(sessionDTO);
   return {
     version: runtime.config.version, instance: runtime.instance, startedAt: runtime.startedAt,
@@ -43,7 +44,7 @@ export function remoteOverview(runtime: Runtime, updates: unknown): Record<strin
     capabilities: { createProject: true, liveChat: true },
     sessions, statuses: runtime.statuses(null),
     providers: providers(runtime.modelRuntime, null, runtime.modelAccess?.snapshot()),
-    settings: runtime.settings(), projects: runtime.catalog.directories(),
+    settings, projects: runtime.catalog.directories(),
     questions: runtime.interactions.pendingQuestions(), permissions: runtime.interactions.pendingPermissions(),
     activity: runtime.activity(), queues: runtime.queue.sessions(null), updates,
   };

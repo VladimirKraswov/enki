@@ -1,7 +1,9 @@
 import path from "node:path";
+import {validProfiles,type HarnessProfile} from '../harness-profile.ts';
 import type { DefaultPolicy } from "../interaction/access.ts";
 
 export interface RuntimeSettings {
+  harnessProfiles?: HarnessProfile[];
   defaultPolicy: DefaultPolicy;
   /** Explicit extension files loaded in addition to Enki's own (no ambient discovery). */
   extensionPaths: string[];
@@ -46,8 +48,8 @@ export interface ResourcePathStatus { path: string; present: boolean }
 export function validSettings(value: unknown): value is RuntimeSettings {
   if (!value || typeof value !== "object") return false;
   const s = value as RuntimeSettings;
-  return ["ask", "read", "full"].includes(s.defaultPolicy) && explicitPaths(s.extensionPaths)
+  return (s.harnessProfiles===undefined||validProfiles(s.harnessProfiles)) && ["ask", "read", "full"].includes(s.defaultPolicy) && explicitPaths(s.extensionPaths)
     && explicitPaths(s.skillPaths, true) && explicitPaths(s.promptPaths, true) && explicitPaths(s.packagePaths, true) && typeof s.useUserPiResources === "boolean"
     && typeof s.noDiscoveredExtensions === "boolean" && (s.gitProgram === null || (typeof s.gitProgram === "string" && path.isAbsolute(s.gitProgram)))
-    && !!s.compaction && typeof s.compaction.enabled === "boolean" && typeof s.browserEnabled === "boolean" && typeof s.lspEnabled === "boolean";
+    && !!s.compaction && typeof s.compaction.enabled === "boolean" && !('thresholds' in s.compaction) && typeof s.browserEnabled === "boolean" && typeof s.lspEnabled === "boolean";
 }

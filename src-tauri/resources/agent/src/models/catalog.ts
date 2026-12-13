@@ -26,7 +26,7 @@ export function modelInfo(model: SdkModel, limits?: DeclaredLimits, policy?: Bud
       input: { text: model.input.includes("text"), image: model.input.includes("image") },
     },
     limit: { context: model.contextWindow, output: model.maxTokens, ...provenance,
-      ...(policy && {budget:{...modelBudget(model,policy), policyKey:policyKey(policy),
+      ...(policy && {budget:{...modelBudget(model,policy), policyKey:policyKey(policy,model.provider,model.id),
         source: !declared ? 'catalog' : declared.context ? 'profile' : 'fallback'}}) },
     cost: { input: model.cost.input, output: model.cost.output, cacheRead: model.cost.cacheRead, cacheWrite: model.cost.cacheWrite },
     variants: model.reasoning && levels.length ? Object.fromEntries(levels.map((level) => [level, { id: level }])) : null,

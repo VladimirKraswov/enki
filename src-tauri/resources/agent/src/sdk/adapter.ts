@@ -147,6 +147,7 @@ function configHeaders(projection: ConfigProjection): SdkExtension {
 }
 
 export interface ResourceSpec {
+  harnessProfiles?:()=>import('../harness-profile.ts').HarnessProfile[]|undefined;
   /** Inline Enki extensions (gate, policy, bridges) bound to this session. */
   extensions: SdkExtension[];
   /** User/plugin extension files explicitly configured in Enki settings. */
@@ -179,7 +180,7 @@ export function qualifiedResourceSpec(input: ResourceSpec): ResourceSpec {
 }
 
 export interface SettingsSpec {
-  compaction?: { enabled?: boolean; reserveTokens?: number; keepRecentTokens?: number; triggerRatio?: number };
+  compaction?: import('../context-budget.ts').BudgetPolicy & {enabled?:boolean};
   retry?: { enabled?: boolean; maxRetries?: number; baseDelayMs?: number };
   /** Tests run without user/global settings files. */
   inMemory?: boolean;
@@ -231,6 +232,7 @@ export function setSessionCompaction(session: SdkSession, settings: NonNullable<
   apply(settings);
 }
 
+function sdkCompaction({thresholds:_profiles,...policy}:NonNullable<SettingsSpec['compaction']>){return policy;}
 function settingsFor(options: OpenSessionOptions): SettingsManager {
   // Enki settings are canonical. In-memory storage also preserves these values
   // across SDK reload(), unlike applyOverrides on a disk-backed manager.
@@ -239,7 +241,7 @@ function settingsFor(options: OpenSessionOptions): SettingsManager {
   return SettingsManager.inMemory({
     // Keys/values were allowlisted from the Pi settings schema by the planner and config.ts.
     ...(options.settings.imported ?? {}) as NonNullable<Parameters<typeof SettingsManager.inMemory>[0]>,
-    ...(options.settings.compaction ? { compaction: options.settings.compaction } : {}),
+    ...(options.settings.compaction ? { compaction: sdkCompaction(options.settings.compaction) } : {}),
     ...(options.settings.retry ? { retry: options.settings.retry } : {}),
     enableAnalytics: false,
     packages: [], extensions: [], skills: [], prompts: [], themes: [],
@@ -339,7 +341,7 @@ export async function openAgentSession(options: OpenSessionOptions): Promise<Ope
     const stream = created.session.agent.streamFunction;
     const applyBudget = (model: SdkModel) => {
       const { reserveTokens, keepRecentTokens } = modelBudget(model, compactionPolicy);
-      settingsManager.applyOverrides({ compaction: { ...compactionPolicy, reserveTokens, keepRecentTokens } });
+      settingsManager.applyOverrides({ compaction: { ...sdkCompaction(compactionPolicy??{}), reserveTokens, keepRecentTokens } });
     };
     const applyPolicy = (policy: NonNullable<SettingsSpec['compaction']>) => {
       compactionPolicy = { ...policy };

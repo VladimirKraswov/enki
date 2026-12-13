@@ -119,7 +119,8 @@ const EMPTY_MCP_STATUSES: RuntimeServerStatus[] = [];
 /** Runtime compaction settings → the context meter's thresholds. */
 function compactionOf(settings: RuntimeSettingsDTO): AppState["compaction"] {
   const c = settings.compaction;
-  return { auto: c.enabled, ...(c.triggerRatio !== undefined ? { triggerRatio: c.triggerRatio } : {}), ...(c.reserveTokens !== undefined ? { reserved: c.reserveTokens } : {}),
+  const thresholds=settings.harnessProfiles?.filter(p=>p.threshold!==undefined).map(({providerID,modelID,threshold})=>({providerID,modelID,threshold}));
+  return { auto: c.enabled, ...(thresholds?.length?{thresholds}:{}), ...(c.triggerRatio !== undefined ? { triggerRatio: c.triggerRatio } : {}), ...(c.reserveTokens !== undefined ? { reserved: c.reserveTokens } : {}),
     ...(c.keepRecentTokens !== undefined ? { preserve_recent_tokens: c.keepRecentTokens } : {}) };
 }
 

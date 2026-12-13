@@ -6,6 +6,7 @@ export interface CompactionConfig {
   prune?: boolean;
   reserved?: number;
   triggerRatio?: number;
+  thresholds?:import('../../src-tauri/resources/agent/src/context-budget').Threshold[];
   preserve_recent_tokens?: number;
   tail_turns?: number;
 }
@@ -17,10 +18,10 @@ export function contextUsage(
   config: CompactionConfig = {},
 ) {
   const limit = model?.limit?.context ?? 0;
-  const policy = {reserveTokens:config.reserved, keepRecentTokens:config.preserve_recent_tokens, triggerRatio:config.triggerRatio};
+  const policy = {reserveTokens:config.reserved, keepRecentTokens:config.preserve_recent_tokens, triggerRatio:config.triggerRatio,thresholds:config.thresholds};
   const reported = model?.limit?.budget;
   // A settings event may arrive ahead of a catalogue refresh. Never reuse a stale policy.
-  const budget = reported && reported.policyKey === policyKey(policy) && reported.triggerTokens + reported.reserveTokens === limit
+  const budget = reported && reported.policyKey === policyKey(policy,model?.providerID,model?.id) && reported.triggerTokens + reported.reserveTokens === limit
     // Older runtimes without a budget still use 68% for every local model.
     ? reported : modelBudget({provider:model?.providerID ?? '', id:reported ? model?.id : undefined,
         contextWindow:limit, maxTokens:model?.limit?.output || 32000},policy);

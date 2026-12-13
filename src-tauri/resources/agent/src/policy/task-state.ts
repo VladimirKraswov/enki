@@ -3,7 +3,8 @@ import path from 'node:path';
 import {createHash} from 'node:crypto';
 import type {Database} from '../store/db.ts';
 import type {FinishGoal} from './finish-goal.ts';
-import type {SdkExtension} from '../sdk/adapter.ts';
+import {reviewGap,reviewMessage,selectPlaybook,type ReviewMode} from './playbooks.ts';
+import type {SdkAssistantMessage,SdkExtension} from '../sdk/adapter.ts';
 
 export type TaskScope = {db: Database; host:string; directory:string; session:string};
 type Snapshot = ReturnType<FinishGoal['checkpoint']>;
@@ -53,6 +54,18 @@ export class TaskState {
   // Transient: the next explicit request may proceed, but never auto-continue
   // an unresolved question, failed action or denied permission on this turn.
   pauseRecovery=false;
+  reviewMode:ReviewMode='standard';
+  reviewing=false;
+  visual=false;
+  risk=false;
+  reviewReason?:string;
+  review(){
+    if(this.reviewMode==='standard'||this.analysisOnly())return;
+    const s=this.data,book=selectPlaybook(s.objective);
+    if(!book)return;
+    const fresh=(kind:Kind)=>{const p=s.proofs.findLast(row=>row.kind===kind);return p?.result==='ok'&&p.version===s.version;};
+    return reviewGap(book,{changed:s.version>0,tested:fresh('test'),built:fresh('build'),published:fresh('publication'),visual:this.visual,risk:this.risk,pending:s.pending.length>0,contradiction:this.verify().warnings.length>0});
+  }
   private readonly started=new Map<string,{version:number;stale:boolean}>();
   private constructor(private scope:TaskScope,readonly data:State,readonly restored:boolean){}
   static open(scope:TaskScope,command:string,objective:string,goal?:FinishGoal){
@@ -93,12 +106,15 @@ export class TaskState {
     s.pending.push(operation);this.save();
   }
   observe(operation:string,name:string,input:Record<string,unknown>,error:boolean){
+    if(!error&&(name==='desktop_browser_browser_take_screenshot'||(name==='desktop_browser_browser_observe'&&input.kind==='screenshot')))this.visual=true;
+    if(['bash','powershell'].includes(name)&&/\b(?:restart|reload|deploy|migrate|restore|reboot|apply|upgrade)\b/i.test(String(input.command)))this.risk=true;
     const kind=classify(name,input);if(!kind)return;
     const s=this.data;
     s.pending=s.pending.filter(id=>id!==operation);
     const start=this.started.get(operation);this.started.delete(operation);
     const proof:Proof={operation,command:s.command,at:Date.now(),kind,result:error?'failed':start&&!start.stale?'ok':'unknown',version:start?.version??s.version,revision:s.revision};
     if(kind==='write'){
+      this.visual=false;
       proof.version=++s.version;
       if(!error)proof.result='ok';
       const file=input.path??input.filePath;
@@ -171,11 +187,22 @@ export class TaskState {
   }
 }
 
-export function taskExtension(current:()=>{task:TaskState;goal?:FinishGoal}|undefined):SdkExtension {
+export function taskExtension(current:()=>{task:TaskState;goal?:FinishGoal;last?:SdkAssistantMessage;stopping?:boolean}|undefined):SdkExtension {
   return {name:'enki-task-state',factory:pi=>{
     let compacted=false;
     pi.on('before_agent_start',()=>{compacted=false;});
     pi.on('session_compact',()=>{compacted=true;});
+    pi.on('agent_before_settle',event=>{
+      const active=current();
+      if(!active||active.stopping||event.continue||event.outcome!=='completed'||active.goal||active.last?.stopReason!=='stop')return;
+      const {task,last}=active;
+      if(task.reviewMode!=='strict'||task.reviewing||task.pauseRecovery||task.data.pending.length||task.data.changes.length)return;
+      const reply=last.content.filter(c=>c.type==='text').map(c=>c.text).join(' ');
+      if(!reply.trim()||/[?]|нужен ответ|нет доступа|жду |останов|не удалось|требуется|не могу|подтверждени[ея]/iu.test(reply))return;
+      const gap=task.review();if(!gap)return;
+      task.reviewing=true;task.reviewReason=gap;
+      return {continue:true,entries:[...event.entries,{type:'custom_message',customType:'enki.review',display:false,content:reviewMessage(gap)}]};
+    });
     pi.on('tool_call',event=>{
       const active=current();if(!active)return;
       const {task,goal}=active;

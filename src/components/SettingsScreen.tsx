@@ -28,7 +28,7 @@ export const SETTINGS_SECTIONS = [
   { id: "updates", title: "Обновления", group: "Приложение", icon: "settings", description: "Версии и резервные копии", keywords: "stable preview резервные восстановление обновление" },
   { id: "skillQuality", title: "Качество навыков", group: "Общие возможности", icon: "file", description: "Сравнение версий и откат навыков", keywords: "skill тест испытания baseline candidate" },
   { id: "general", title: "Общее", group: "Приложение", icon: "settings", description: "Рабочее пространство и удалённые компьютеры", keywords: "сервер адрес endpoint ssh хост" },
-  { id: "modelContext", title: "Контекст моделей", group: "Агент", icon: "chat", description: "Окно, предел ответа и расход по провайдеру", keywords: "модель сжатие токены лимиты квота баланс" },
+  { id: "modelContext", title: "Контекст моделей", group: "Агент", icon: "chat", description: "Окно, предел ответа и расход по провайдеру", keywords: "модель сжатие токены лимиты квота баланс профиль агента harness инструкция ревью сценарии" },
   { id: "engines", title: "Обзор агента", group: "Агент", icon: "chat", description: "Подключение агента и состояние истории чатов", keywords: "engine движок агент Pi OpenCode модель архив" },
   { id: "appearance", title: "Внешний вид", group: "Приложение", icon: "sun", description: "Тема, основной цвет, размеры шрифтов и ширина чата", keywords: "оформление акцент интерфейс текст код межстрочный интервал светлая тёмная" },
   { id: "sounds", title: "Звуки", group: "Приложение", icon: "mic", description: "Звуки уведомлений: завершение, ответ, ошибка, таймер", keywords: "звук уведомление сигнал загрузка свой файл" },

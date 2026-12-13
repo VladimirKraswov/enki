@@ -8,6 +8,8 @@ import { ClientRelayBroker } from "../control/broker.ts";
 import { InteractionInputError } from "../interaction/broker.ts";
 import { addUiRoutes } from "./ui-routes.ts";
 import type { Runtime } from "../core/runtime.ts";
+import {budgetSettings} from '../context-budget.ts';
+import {validProfiles,profileFor} from '../harness-profile.ts';
 import { validSettings } from "../core/settings.ts";
 import { PiConfigError } from "../legacy/pi-agent.ts";
 import { legacyPiDigest, type PiCliMeta } from "../legacy/pi-cli.ts";
@@ -112,10 +114,28 @@ export function buildRoutes(runtime: Runtime, relay: ClientRelayBroker | null): 
   // so it waited on itself. Quit/update use the authenticated supervisor
   // lifecycle (control channel + maintenance gate) exclusively.
   r("GET", "/settings", () => runtime.settings());
+  r('PUT','/settings/harness',request=>{
+    const {target,expected,profile}=object(request.body);
+    if(!validProfiles([target])||Object.keys(object(target)).length!==2)throw new HttpError(400,'Укажите провайдера и модель.');
+    const {providerID,modelID}=target as {providerID:string;modelID:string};
+    const settings=runtime.settings(),profiles=settings.harnessProfiles??[];
+    const old=profileFor(profiles,providerID,modelID);
+    if(JSON.stringify(old??null)!==JSON.stringify(expected))throw new HttpError(409,'Профиль изменён. Откройте настройки заново.');
+    const next=profiles.filter(p=>p!==old);
+    if(profile!==null){
+      if(!validProfiles([profile])||object(profile).providerID!==providerID||object(profile).modelID!==modelID)throw new HttpError(400,'Профиль не соответствует выбранной модели.');
+      if(!runtime.modelRuntime.getModel(providerID,modelID))throw new HttpError(404,'Модель недоступна.');
+      next.push({...object(profile),providerID,modelID});
+    }
+    if(!validProfiles(next))throw new HttpError(400,'Проверьте параметры профиля.');
+    return runtime.saveSettings({...settings,harnessProfiles:next});
+  });
   // Explicit resource paths of this host: which exist (missing ones are not loaded).
   r("GET", "/settings/resources", () => runtime.resourceStatus());
   r("PUT", "/settings", (request) => {
-    const next = { ...runtime.settings(), ...object(request.body) };
+    const patch=object(request.body);
+    if('harnessProfiles' in patch)throw new HttpError(400,'Профили сохраняются отдельно.');
+    const next = { ...runtime.settings(), ...patch };
     if (!validSettings(next)) throw new HttpError(400, "Некорректные настройки.");
     return runtime.saveSettings(next);
   });
@@ -643,7 +663,7 @@ export function buildRoutes(runtime: Runtime, relay: ClientRelayBroker | null): 
   const providerSnapshot = () => {
     const access = runtime.modelAccess?.snapshot();
     const first = runtime.modelRuntime.getAvailableSnapshot().find(m => !access || accessFor(access, m.provider, m.id)?.state === "available");
-    return { ...providers(runtime.modelRuntime, first ? { providerID: first.provider, modelID: first.id } : null, access, declaredLimits(modelsFile()), runtime.settings().compaction), checking: runtime.modelAccess?.checking ?? false };
+    return { ...providers(runtime.modelRuntime, first ? { providerID: first.provider, modelID: first.id } : null, access, declaredLimits(modelsFile()), budgetSettings(runtime.settings())), checking: runtime.modelAccess?.checking ?? false };
   };
   r("GET", "/providers", () => {
     void runtime.modelAccess?.refresh();

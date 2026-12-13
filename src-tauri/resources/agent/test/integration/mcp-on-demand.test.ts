@@ -1,4 +1,5 @@
 import {afterEach, expect, it, vi} from 'vitest';
+import {relevantIds} from '../../src/policy/lesson-selection.ts';
 import {attachShared, SHARED_MCP_EXTENSION, type SharedPool} from '../../../shared/pi-extension.ts';
 import type {SharedRegistry} from '../../../shared/registry.mjs';
 import {fauxAssistantMessage, fauxToolCall} from '../../src/sdk/testing.ts';
@@ -13,7 +14,7 @@ it('keeps tools out of unrelated turns and connects once on demand through the r
   const released = vi.fn(), call = vi.fn(async () => ({content:[{type:'text',text:'found'}]}));
   const tools = vi.fn(async () => [{ name:'lookup', inputSchema:{type:'object'} }]);
   const acquire = vi.fn<SharedPool['acquire']>().mockResolvedValue({connection:{tools, call},release:released});
-  h = await harness({extraExtensions:() => [{name:SHARED_MCP_EXTENSION,factory: pi => attachShared(pi,{registry:async()=>registry,scope:{registryKey:'global',command:'/fixture'},pool:{acquire},report:()=>{},reserved:()=>pi.getAllTools().map(t=>t.name)})}]});
+  h = await harness({extraExtensions:() => [{name:SHARED_MCP_EXTENSION,factory: pi => attachShared(pi,{recommend:(items,prompt)=>relevantIds(prompt,items),registry:async()=>registry,scope:{registryKey:'global',command:'/fixture'},pool:{acquire},report:()=>{},reserved:()=>pi.getAllTools().map(t=>t.name)})}]});
   const dir = h.project('mcp-auto');
   const sid = await newSession(h,dir,{permission:[{permission:'*',pattern:'*',action:'allow'}]});
   const send = async (id:string, prompt:string) => {
@@ -22,6 +23,7 @@ it('keeps tools out of unrelated turns and connects once on demand through the r
   };
   h.scripted.setResponses([async context=>{
     expect(context.systemPrompt).toContain(configured.purpose);
+    expect(context.systemPrompt).not.toContain('"candidate":true');
     expect(context.systemPrompt).not.toContain('forbidden');
     expect(context.tools?.map(t=>t.name)).not.toContain('mesh_site_lookup');
     return fauxAssistantMessage('Это простой вопрос.');
@@ -29,7 +31,11 @@ it('keeps tools out of unrelated turns and connects once on demand through the r
   await send('simple','Сколько будет 2 + 2?');
   expect(acquire).not.toHaveBeenCalled();
   h.scripted.setResponses([
-    fauxAssistantMessage([fauxToolCall('connect_mcp',{id:'site'},{id:'select-site'}),fauxToolCall('connect_mcp',{id:'site'},{id:'same-site'}),fauxToolCall('connect_mcp',{id:'forbidden'},{id:'no-site'})],{stopReason:'toolUse'}),
+    async context=>{
+      expect(context.systemPrompt).toContain('"candidate":true');
+      expect(acquire).not.toHaveBeenCalled();
+      return fauxAssistantMessage([fauxToolCall('connect_mcp',{id:'site'},{id:'select-site'}),fauxToolCall('connect_mcp',{id:'site'},{id:'same-site'}),fauxToolCall('connect_mcp',{id:'forbidden'},{id:'no-site'})],{stopReason:'toolUse'});
+    },
     async context=>{
       expect(context.tools?.map(t=>t.name)).toContain('mesh_site_lookup');
       return fauxAssistantMessage('Сервис подключён.');

@@ -30,12 +30,18 @@ export function isLocalProvider(provider: string | undefined): boolean {
   return !!provider && provider.startsWith("local-");
 }
 
-export type BudgetPolicy = NonNullable<Parameters<typeof compactionBudget>[1]>;
+export type Threshold = {providerID:string;modelID:string;threshold?:number};
+export function budgetSettings(s:{compaction:NonNullable<Parameters<typeof compactionBudget>[1]>;harnessProfiles?:Threshold[]}){
+  const thresholds=s.harnessProfiles?.filter(p=>p.threshold!==undefined).map(({providerID,modelID,threshold})=>({providerID,modelID,threshold}));
+  return thresholds?.length?{...s.compaction,thresholds}:s.compaction;
+}
+export type BudgetPolicy = NonNullable<Parameters<typeof compactionBudget>[1]> & {thresholds?:Threshold[]};
 export type ContextBudget = ReturnType<typeof compactionBudget> & {
   source: 'profile' | 'catalog' | 'fallback'; policyKey: string;
 };
-export function policyKey(p: BudgetPolicy) {
-  return JSON.stringify([p.reserveTokens,p.keepRecentTokens,p.triggerRatio]);
+export function policyKey(p: BudgetPolicy,provider?:string,id?:string) {
+  const match=p.thresholds?.find(m=>m.providerID===provider&&m.modelID===id);
+  return JSON.stringify([p.reserveTokens,p.keepRecentTokens,p.triggerRatio,...(match?[match.threshold]:[])]);
 }
 /** Shared by SDK, public catalogue and legacy/offline UI fallback. */
 export function modelBudget(model: {provider:string; id?:string; contextWindow:number; maxTokens:number}, policy: BudgetPolicy = {}) {
@@ -43,6 +49,7 @@ export function modelBudget(model: {provider:string; id?:string; contextWindow:n
   // beyond the response allowance; other local profiles retain 68%.
   const flash = model.provider === 'local-qwen' && model.id === 'qwen38-flash-next'
     && model.contextWindow === 262144 && model.maxTokens === 16384;
-  const triggerRatio = policy.triggerRatio ?? (flash ? 0.80 : isLocalProvider(model.provider) ? LOCAL_COMPACTION_TRIGGER_RATIO : undefined);
+  const percent=policy.thresholds?.find(p=>p.providerID===model.provider&&p.modelID===model.id)?.threshold;
+  const triggerRatio = percent ? percent/100 : policy.triggerRatio ?? (flash ? 0.80 : isLocalProvider(model.provider) ? LOCAL_COMPACTION_TRIGGER_RATIO : undefined);
   return compactionBudget(model, {...policy,triggerRatio});
 }

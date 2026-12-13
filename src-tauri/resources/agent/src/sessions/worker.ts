@@ -9,6 +9,7 @@ import type { CommandReceipt, MessageDTO, ModelRef, PromptCommand, PromptPart, S
 import { steeringText } from "../policy/prompt.ts";
 import { dictationContext } from "../policy/dictation.ts";
 import { WorkProgress } from '../policy/work-progress.ts';
+import {resolveHarness} from '../harness-profile.ts';
 import { TaskState, taskExtension, type TaskScope } from '../policy/task-state.ts';
 import { FinishGoal, finishGoalExtension, goalObjective, goalLimit } from '../policy/finish-goal.ts';
 import {
@@ -236,6 +237,7 @@ export class SessionWorker {
   private finishGoal?: FinishGoal;
   private workProgress?: WorkProgress;
   private task?: TaskState;
+  private runtimeProfiles?:ResourceSpec['harnessProfiles'];
   private goalModel?: ModelRef;
   activeGoal(): FinishGoal | undefined {
     return this.stopRequested || this.closed || this.invalidating ? undefined : this.finishGoal;
@@ -265,8 +267,14 @@ export class SessionWorker {
       ...(record.sessionFile && fs.existsSync(record.sessionFile) ? { sessionFile: record.sessionFile } : { newSessionId: record.id }),
       modelRuntime: deps.modelRuntime,
       settings: deps.settings(),
-      resources: { ...resources, extensions: [...resources.extensions, dictationContext(() => instance?.dictatedMessage),
-        taskExtension(()=>instance?.task && !instance.closed && !instance.invalidating ? {task:instance.task,goal:instance.finishGoal}:undefined),
+      resources: { ...resources, extensions: [
+        {name:'enki-review-lock',factory:pi=>{
+          pi.on('tool_call',()=>{
+            if(instance?.task?.reviewing)return {block:true,terminate:true,reason:'Ревью выполняется без инструментов.'};
+          });
+        }},
+        ...resources.extensions, dictationContext(() => instance?.dictatedMessage),
+        taskExtension(()=>instance?.task && !instance.closed && !instance.invalidating ? {task:instance.task,goal:instance.finishGoal,last:instance.runFacts?.last,stopping:!!instance.stopRequested||!!instance.transcriptFailure}:undefined),
         finishGoalExtension(() => {
           if (!instance?.finishGoal || instance.stopRequested || instance.closed || instance.transcriptFailure || instance.invalidating) return;
           return { goal: instance.finishGoal, last: instance.runFacts?.last };
@@ -279,7 +287,7 @@ export class SessionWorker {
           const task=instance.task;
           if(task){
             const {data}=task;
-            if(task.pauseRecovery||data.pending.length||task.analysisOnly()||data.changes.length||data.proofs.at(-1)?.result==='failed')return;
+            if(task.reviewing||task.pauseRecovery||data.pending.length||task.analysisOnly()||data.changes.length||data.proofs.at(-1)?.result==='failed')return;
             instance.workProgress??=WorkProgress.forRequest(data.objective,{restored:task.restored,pending:data.pending.length,readOnly:false,changed:data.version>0});
           }
           if(!instance.workProgress)return;
@@ -294,6 +302,7 @@ export class SessionWorker {
       ...(record.model?.variant && isThinkingLevel(record.model.variant) ? { thinking: record.model.variant } : {}),
     });
     const worker = instance = new SessionWorker(record.id, record.directory, opened.session, deps, opened.runtime, () => resources.preparePrompt?.() ?? Promise.resolve());
+    worker.runtimeProfiles=resources.harnessProfiles;
     try {
       worker.applyCompaction(deps.settings().compaction ?? { enabled: true });
       worker.extensionErrors = opened.extensionErrors;
@@ -610,6 +619,7 @@ export class SessionWorker {
       const requestText=command.payload.parts.flatMap(p=>p.type==='text'&&!p.synthetic?[p.text]:[]).join('\n');
       if(this.deps.taskStore && (resumed || !command.payload.source || command.payload.source==='manual')){
         this.task=TaskState.open({...this.deps.taskStore,session:this.id,directory:this.directory},command.id,resumed?.objective??objective??requestText,this.finishGoal);
+        this.task.reviewMode=resolveHarness(this.runtimeProfiles?.(),command.payload.model.providerID,command.payload.model.modelID).review;
         if(objective&&this.task.restored&&this.task.data.goal&&!resumed)this.finishGoal=FinishGoal.restore(this.task.data.goal);
       }
       this.goalModel = this.finishGoal ? command.payload.model : undefined;
@@ -736,7 +746,8 @@ export class SessionWorker {
     if(task&&accepted){
       try {
         const check=task.verify();
-        verification=check.summary||undefined;
+        const review=task.reviewReason??task.review();
+        verification=[review,check.summary].filter(Boolean).join(' ').slice(0,420)||undefined;
         evidence=check.details;
         const claimsSuccess=assistant?.content.some(p=>p.type==='text'&&/(?:^|\s)(?:готово|выполнено|исправлено|все тесты прошли|тесты прошли|успешно собран)(?:[.!\s,]|$)/iu.test(p.text));
         if(outcome.state==='completed'&&!stop&&!goal?.wait&&check.warnings.length&&!check.readOnly&&(goal||claimsSuccess||check.enforce)){

@@ -2207,6 +2207,14 @@ kbd {
 .context-settings :is(input,select,label,.kv) { min-width:0; max-width:100%; }
 .context-settings select { display:block; width:100%; margin-top:6px; }
 .context-settings .kv { flex-wrap:wrap; gap:6px; }
+.harness-options { border-block:1px solid var(--border); padding-block:8px; min-width:0; }
+.harness-options summary { cursor:pointer; padding:12px 0; font-weight:600; }
+.harness-options fieldset { display:grid; grid-template-columns:minmax(0,1fr); gap:12px; min-width:0; margin:0; padding:12px 0; border:0; }
+.harness-options :is(textarea,input) { display:block; width:100%; box-sizing:border-box; min-height:44px; resize:vertical; margin-top:4px; }
+.harness-options select { min-height:44px; text-overflow:ellipsis; }
+.harness-options .btn-row { display:flex; flex-wrap:wrap; gap:8px; }
+.harness-options .btn { min-height:44px; white-space:normal; }
+.harness-options [role=alert] { color:var(--err); }
 .context-settings .model-limits-row { margin:10px 0; }
 .context-settings p { margin:0; color:var(--text-dim); }
 .context-settings .model-limits-error { color:var(--err); }
