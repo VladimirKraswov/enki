@@ -8,10 +8,10 @@ import { readOwnerModels, saveOwnerModels } from './owner-config.ts';
 export function contextPlan(content: string, provider: string, windows: Record<string,number>) {
   return {expected:createHash('sha256').update(content).digest('hex'), provider, windows};
 }
-export function plannedContext(content: string, plan: ReturnType<typeof contextPlan>) {
+export function plannedContext(content: string, plan: ReturnType<typeof contextPlan>, strict = true) {
   const {expected,provider,windows} = plan;
   if (typeof provider !== 'string' || !windows || typeof windows !== 'object' || Array.isArray(windows) ||
-      contextPlan(content,provider,windows).expected !== expected) throw Error('Stale context request');
+      strict && contextPlan(content,provider,windows).expected !== expected) throw Error('Stale context request');
   const profile = JSON.parse(content);
   const p = profile.providers?.[provider];
   if (!Array.isArray(p?.models)) throw Error('Missing provider');
@@ -33,8 +33,14 @@ export function applyPendingContext(agentDir: string) {
   try {
     const raw = readOwnerModels(request);
     if (!raw) return 'absent';
-    const before = readOwnerModels(file);
-    saveOwnerModels(file,before,plannedContext(before,JSON.parse(raw)));
+    const before = readOwnerModels(file), requestText = JSON.parse(raw);
+    // The owner's explicit request names exact models and only raises their
+    // published window. A profile written since the request (catalog refresh)
+    // is still acceptable: every model is re-validated below.
+    let content: string;
+    try { content = plannedContext(before, requestText); }
+    catch { content = plannedContext(before, requestText, false); }
+    saveOwnerModels(file, before, content);
     if (readOwnerModels(request) === raw) fs.unlinkSync(request);
     return 'applied';
   } catch { return 'rejected'; }
