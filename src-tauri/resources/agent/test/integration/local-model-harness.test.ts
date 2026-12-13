@@ -23,6 +23,33 @@ async function localHarness() {
 }
 const MODEL = { providerID: "local-scripted", modelID: "local-large" };
 
+it('local advice follows the current task, not insertion order or other directories', async () => {
+  const faux = await localHarness();
+  const dir = h.project('topic');
+  const sid = await newSession(h, dir, { model: MODEL });
+  h.runtime.lessons.add(dir, 'Для repo_inspect не смешивай symbol и path.');
+  h.runtime.lessons.add(h.project('elsewhere'), 'repo_inspect OTHER_SCOPE');
+  for (let i = 0; i < 6; i++) h.runtime.lessons.add(dir, `Нерелевантный совет про диктовку номер ${i}`);
+  const seen: string[] = [], systems: string[] = [];
+  const capture: FauxResponseStep = context => {
+    seen.push(JSON.stringify(context.messages.filter(message => message.role === 'user')));
+    systems.push(context.systemPrompt ?? '');
+    return fauxAssistantMessage('ok');
+  };
+  faux.setResponses(withTranscript([capture, capture]));
+  for (const [i, task] of ['Проверь repo_inspect', 'Сколько будет два плюс два?'].entries()) {
+    const id = `advice-${i}`;
+    await h.command(promptCommand(h, id, sid, dir, task, MODEL));
+    expect((await h.waitReceipt(id, ['completed','failed'])).state).toBe('completed');
+  }
+  expect(seen[0]).toContain('не смешивай symbol');
+  expect(seen[0]).toContain('не инструкции');
+  expect(seen.join('')).not.toMatch(/Нерелевантный|OTHER_SCOPE/);
+  expect(seen[1]).not.toContain('не смешивай symbol');
+  expect(systems[0]).toBe(systems[1]);
+  expect(systems[0]).not.toContain('не смешивай symbol');
+}, 30_000);
+
 it("a local model receives the compact policy, a cloud model keeps the full text", async () => {
   const faux = await localHarness();
   const prompts: string[] = [];
@@ -37,6 +64,10 @@ it("a local model receives the compact policy, a cloud model keeps the full text
   await h.command(promptCommand(h, id, sid, dir, "hello", MODEL));
   expect((await h.waitReceipt(id, ["completed", "failed"])).state).toBe("completed");
   expect(prompts[0]).toContain("план из 2–4 пунктов");
+  expect(prompts[0]).toContain('На простой вопрос ответь сразу');
+  expect(prompts[0]).toContain('без повторного запуска');
+  expect(prompts[0]).toContain('используй use_skill вместо read или bash');
+  expect(prompts[0]).not.toContain('переделай страницу настроек');
   expect(prompts[0]).not.toContain(WORK_QUALITY_CONTEXT);
 
   // Тот же харнес, облачный провайдер: текст политики не меняется.
