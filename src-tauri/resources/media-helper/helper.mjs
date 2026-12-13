@@ -90,7 +90,7 @@ export async function probe(ffprobe, file, runner = run) {
   if (result.code !== 0) throw new Error("ffprobe не смог прочитать файл: " + result.stderr.slice(0, 200));
   const info = JSON.parse(result.stdout.toString("utf8") || "{}");
   const streams = Array.isArray(info.streams) ? info.streams : [];
-  const video = streams.find((stream) => stream.codec_type === "video");
+  const video = streams.find((stream) => stream.codec_type === 'video' && !stream.disposition?.attached_pic);
   const audio = streams.find((stream) => stream.codec_type === "audio");
   const duration = Number(info.format?.duration ?? video?.duration ?? audio?.duration ?? 0);
   if (!Number.isFinite(duration) || duration <= 0) throw new Error("Не удалось определить длительность файла.");
@@ -124,23 +124,24 @@ export function frameTimes(duration, { frameIntervalSec, maxFrames }) {
 export async function readAudioChunks(runner, file, duration, chunkSeconds) {
   const chunks = [];
   const size = Math.max(10, chunkSeconds);
-  for (let start = 0; start < duration; start += size) {
-    const length = Math.min(size, duration - start);
-    if (length < 1) break;
+  if (!Number.isFinite(duration) || duration > 7200) throw new Error('Разделите запись на части до двух часов.');
+  for (let start = 0; start < duration;) {
+    const remaining = duration - start;
+    const length = remaining < size + 1 ? remaining : size;
     const result = await runner("ffmpeg", [
       "-hide_banner", "-loglevel", "error", "-ss", String(start), "-t", String(length), "-i", file,
       "-vn", "-ac", "1", "-ar", "16000", "-c:a", "aac", "-b:a", "64k",
       "-movflags", "frag_keyframe+empty_moov", "-f", "mp4", "pipe:1",
     ], { timeout: 180_000 });
     if (result.code !== 0 || result.stdout.length === 0) {
-      if (chunks.length === 0) throw new Error("Из файла не удалось извлечь звук: " + result.stderr.slice(0, 200));
-      break;
+      throw new Error(`Не удалось извлечь звук с ${clock(start)}: ` + result.stderr.slice(0, 200));
     }
     chunks.push({
       label: `${clock(start)}–${clock(start + length)}`,
       mime: "audio/mp4",
       data: result.stdout.toString("base64"),
     });
+    start += length;
   }
   return chunks;
 }
@@ -163,24 +164,31 @@ export async function readFrames(runner, file, duration, options) {
 export async function convert({ kind, bytes, options, runner = run, ffmpeg, ffprobe }) {
   const dir = await mkdtemp(path.join(tmpdir(), "enki-media-"));
   const file = path.join(dir, kind === "pdf" ? "input.pdf" : "input.bin");
+  const encode = (_command, args, config) => runner(ffmpeg || 'ffmpeg', args, config);
   const notes = [];
   try {
     await writeFile(file, bytes);
     if (kind === "pdf") {
       const text = await run("pdftotext", [file, "-"], { timeout: 120_000 });
-      if (text.code === 0) return { kind, text: text.stdout.toString("utf8").slice(0, 400_000), images: [], audio: [], notes };
+      if (text.code === 0) {
+        const value = text.stdout.toString('utf8');
+        if (value.length > 750_000) throw new Error('Разделите PDF на части до 750 000 символов.');
+        return { kind, text: value, images: [], audio: [], notes };
+      }
       notes.push("pdftotext недоступен или не смог прочитать файл — текст не извлечён.");
       return { kind, text: "", images: [], audio: [], notes };
     }
     const info = await probe(ffprobe, file, runner);
     notes.push(`Длительность: ${clock(info.duration)}${info.video ? `, ${info.video.width}×${info.video.height}` : ""}${info.audio ? "" : ", звуковой дорожки нет"}`);
-    const audio = info.audio ? await readAudioChunks(runner, file, info.duration, options.chunkSeconds) : [];
+    const audio = info.audio ? await readAudioChunks(encode, file, info.duration, options.chunkSeconds) : [];
     if (kind === "audio" && !audio.length) throw new Error("В файле не найдено аудио.");
-    const frames = kind === "video" && options.frameMode !== "off"
-      ? await readFrames(runner, file, info.duration, options)
+    const frames = kind === "video" && info.video && options.frameMode !== "off"
+      ? await readFrames(encode, file, info.duration, options)
       : [];
     if (kind === "video" && options.frameMode === "off") notes.push("Кадры не извлекались: режим «только звук».");
-    if (kind === "video" && !frames.length) notes.push("Кадры не получены — передан только текст расшифровки.");
+    if (kind === 'video' && info.video && options.frameMode !== 'off') {
+      notes.push(`Кадров получено: ${frames.length} из ${frameTimes(info.duration, options).length} запрошенных. Это выборка, не вся запись.`);
+    }
     return { kind, text: "", images: frames, audio, notes };
   } finally {
     await rm(dir, { recursive: true, force: true });

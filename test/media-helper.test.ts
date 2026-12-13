@@ -48,6 +48,28 @@ it('chunks audio with labels and stops on a failing encoder', async () => {
   await expect(readAudioChunks(failing, '/tmp/in.mp4', 100, 120)).rejects.toThrow(/звук/);
 });
 
+it('keeps a subsecond tail and refuses to present a failed second segment as complete', async()=>{
+  const ok = {code:0,stdout:Buffer.from('sound'),stderr:''};
+  const bad = {code:1,stdout:Buffer.alloc(0),stderr:'failed'};
+  const calls: string[][]=[];
+  const chunks = await readAudioChunks(async (_:string,args:string[])=>{calls.push(args);return ok;},'test',120.45,120);
+  expect(chunks).toHaveLength(1);
+  expect(Number(calls[0][calls[0].indexOf('-t')+1])).toBeCloseTo(120.45);
+  let index = 0;
+  await expect(readAudioChunks(async()=>index++ ? bad : ok,'test',140,120)).rejects.toThrow(/02:00/);
+});
+
+it('uses the configured encoder and does not treat album artwork as video',async()=>{
+  const calls:string[]=[];
+  const runner=async(binary:string)=>{
+    calls.push(binary);
+    return {code:0,stderr:'',stdout:binary==='probe-fixture' ? Buffer.from(JSON.stringify({format:{duration:3},streams:[{codec_type:'audio'},{codec_type:'video',disposition:{attached_pic:1}}]})) : Buffer.from('audio')};
+  };
+  const result=await convert({kind:'video',bytes:Buffer.from('x'),options:DEFAULTS,runner,ffmpeg:'encoder-fixture',ffprobe:'probe-fixture'});
+  expect(calls).toEqual(['probe-fixture','encoder-fixture']);
+  expect(result.audio).toHaveLength(1); expect(result.images).toHaveLength(0);
+});
+
 it('reports honest notes when a video has no audio track', async () => {
   const runner = async (binary: string, args: string[]) => {
     if (binary === 'ffprobe') {

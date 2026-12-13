@@ -17,7 +17,7 @@ import { SelectMenu } from "./SelectMenu";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { store, useAppSelector, useAppState } from "../state/store";
 import { attachmentDrafts, attachmentScope } from "../attachments/drafts";
-import { LARGE_PASTE_THRESHOLD, pastedTextFile } from "../attachments/prepare";
+import { fileKind, LARGE_PASTE_THRESHOLD, pastedTextFile } from "../attachments/prepare";
 import { supportedMedia } from "../attachments/mediaAnalysis";
 import { filesFromNativeDrop, nativeDropTargetsQuestion } from "../attachments/native-drop";
 import { isAbsoluteLocalPath, normalizeLocalPath, pathBasename, pathIsWithin } from "../util/paths";
@@ -117,6 +117,7 @@ export function Composer() {
   }, []);
   const scope = attachmentScope(s.prefs.workspaceKey ?? s.prefs.endpoint, s.directory, s.activeSessionId);
   const attachments = useSyncExternalStore(attachmentDrafts.subscribe, () => attachmentDrafts.snapshot(scope));
+  const kinds = new Set(attachments.map(fileKind));
   const draft = store.getDraft();
   const finishPrefix = '/finish ';
   const finishEnabled = draft.startsWith(finishPrefix);
@@ -357,6 +358,12 @@ export function Composer() {
       <ChangeSummary sessionId={s.activeSessionId} directory={s.directory} revision={changeRevision}/>
       <div className={`composer ${dragging ? "composer-drop-target" : ""} ${voiceActive ? "composer-voice-active" : ""}`}>
         {dragging && <div className="composer-drop-label">Перетащите файлы сюда</div>}
+        {attachments.length > 0 && <div className="attachment-routes">
+          {(kinds.has('pdf') || kinds.has('office')) && <small>На устройстве: извлечение текста. Модель получит текст и доступные изображения страниц PDF.</small>}
+          {kinds.has('archive') && <small>ZIP: оглавление читается здесь, оригинал сохраняется на компьютере агента.</small>}
+          {(kinds.has('audio') || kinds.has('video')) && <small>Звук отправится в настроенный сервис распознавания, текст и доступные кадры — модели. Для локальной расшифровки выберите «Разбор аудио и видео».</small>}
+          {kinds.has('unsupported') && <small>Неизвестный формат. Сохраните файл как текст, PDF или ZIP.</small>}
+        </div>}
         {(attachments.length > 0 || kept.length > 0) && <div className="attachment-list" aria-label="Вложения">
           {queueEdit && kept.map(file => <KeptAttachmentChip key={`kept:${file.id}`} file={file} disabled={s.ui.sending} onRemove={() => void store.removeQueuedAttachment(queueEdit.id, file.id)}/>)}
           {attachments.map(file => <AttachmentChip key={file.id} file={file} disabled={s.ui.sending} onRemove={() => removeFile(file.id)}/>)}</div>}

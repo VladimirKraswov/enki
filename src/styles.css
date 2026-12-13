@@ -2464,6 +2464,7 @@ kbd {
 .attachment-list, .message-file-list { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 0 10px; }
 .attachment-list { max-height: min(148px, 22dvh); overflow-y: auto; align-content: flex-start; overscroll-behavior: contain; }
 .attachment-chip, .message-file { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 6px 8px; border: 1px solid var(--border); border-radius: 10px; color: var(--text); font-size: .86rem; }
+.attachment-routes:has(small) { display: grid; gap: 3px; margin: 4px 0; color: var(--text-dim); line-height: 1.4; overflow-wrap: anywhere; }
 .attachment-chip img { width: 32px; height: 32px; object-fit: cover; border-radius: 5px; }
 .attachment-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 160px; }
 .attachment-chip small { color: var(--text-dim); white-space: nowrap; }
