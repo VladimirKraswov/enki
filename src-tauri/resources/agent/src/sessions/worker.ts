@@ -8,7 +8,8 @@ import { SessionUi, type WorkerUiPorts } from "../plugin-ui/runtime.ts";
 import type { CommandReceipt, MessageDTO, ModelRef, PromptCommand, PromptPart, SessionStatusDTO } from "../protocol.ts";
 import { steeringText } from "../policy/prompt.ts";
 import { dictationContext } from "../policy/dictation.ts";
-import { FinishGoal, finishGoalExtension, goalObjective, GOAL_STEPS } from '../policy/finish-goal.ts';
+import { WorkProgress } from '../policy/work-progress.ts';
+import { FinishGoal, finishGoalExtension, goalObjective, goalLimit } from '../policy/finish-goal.ts';
 import {
   ownedSessionFile, appendRecoveryToolResult, bindSessionUi, openReadableSessionReader, contextUsage, estimateSessionContext, findModel, isThinkingLevel, openAgentSession, sessionReaderOf,
   IMAGE_TOKEN_ALLOWANCE, type SessionContextEstimate,
@@ -227,6 +228,7 @@ export class SessionWorker {
   private readonly correlations: Array<{ command: string; text: string; dictated?: true; entry?: string }> = [];
   private dictatedMessage?: { text: string; timestamp: number };
   private finishGoal?: FinishGoal;
+  private workProgress?: WorkProgress;
   private goalModel?: ModelRef;
   activeGoal(): FinishGoal | undefined {
     return this.stopRequested || this.closed || this.invalidating ? undefined : this.finishGoal;
@@ -261,9 +263,12 @@ export class SessionWorker {
           if (!instance?.finishGoal || instance.stopRequested || instance.closed || instance.transcriptFailure || instance.invalidating) return;
           return { goal: instance.finishGoal, last: instance.runFacts?.last };
         }, step => {
-          const status: SessionStatusDTO = { type: 'waiting', message: `До конца: автоматическое продолжение ${step}/${GOAL_STEPS}` };
+          const status: SessionStatusDTO = { type: 'waiting', message: `До конца: автоматическое продолжение ${step}/${goalLimit(step)}` };
           if (instance) instance.status = status;
           deps.journal.append(record.directory, record.id, { type: 'session.status', properties: { sessionID: record.id, status } }, true);
+        }, () => {
+          if (!instance?.workProgress || !instance.runFacts?.last || instance.stopRequested || instance.closed || instance.transcriptFailure || instance.invalidating) return;
+          return { work: instance.workProgress, last: instance.runFacts.last };
         })] },
       inference: { supported: model => deps.promptProgress?.(model) === true, update: inference => {
         if (!instance || instance.closed || instance.invalidating || !instance.busy()) return;
@@ -582,6 +587,9 @@ export class SessionWorker {
       this.runFacts = { produced: false, compaction: null, retryError: null };
       this.finishGoal = resumed ?? (objective ? new FinishGoal(Date.now(), objective) : undefined);
       this.goalModel = this.finishGoal ? command.payload.model : undefined;
+      const part = command.payload.parts[0];
+      this.workProgress = !this.finishGoal && command.payload.parts.length === 1 && part?.type === 'text' && !part.synthetic
+        ? WorkProgress.forRequest(part.text) : undefined;
       const settled = new Promise<void>(resolve => { this.settled = resolve; });
       const run = { preflight: null as boolean | null, failure: null as string | null };
       let resolveAccepted!: (ok: boolean) => void;
@@ -653,7 +661,8 @@ export class SessionWorker {
     this.dictatedMessage = undefined;
     const goal = this.finishGoal, model = this.goalModel;
     this.goalModel = undefined;
-    const goalError = goal?.error;
+    const goalError = goal?.error ?? this.workProgress?.error;
+    this.workProgress = undefined;
     this.finishGoal = undefined;
     // The SDK may have answered while its persisted identity could not be
     // confirmed. Settle and release the turn, but never call it completed or

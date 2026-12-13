@@ -1,8 +1,11 @@
-import { randomUUID } from 'node:crypto';
+import { WORK_REMINDER, type WorkProgress } from './work-progress.ts';
+import { createHash, randomUUID } from 'node:crypto';
 import { Type, type Static } from 'typebox';
 import type { SdkAssistantMessage, SdkExtension, SdkExtensionApi } from '../sdk/adapter.ts';
 
 export const GOAL_STEPS = 6;
+const ACTIVE_LIMIT = 3 * GOAL_STEPS;
+export const goalLimit = (step: number) => step > GOAL_STEPS ? ACTIVE_LIMIT : GOAL_STEPS;
 const GOAL_BUDGET_MINUTES = 60;
 export const GOAL_BUDGET_MS = GOAL_BUDGET_MINUTES * 60_000;
 const PREFIX = /^(?:\/finish[ \t]+|(?:доведи(?: задачу)? до конца|включи режим «?до конца»?)[ \t]*[:\n][ \t]*)/iu;
@@ -38,7 +41,7 @@ const UPDATE_PARAMS = Type.Object({
   }, { additionalProperties: false }), { maxItems: 8 }),
 }, { additionalProperties: false });
 type StructuredReport = Static<typeof UPDATE_PARAMS>;
-const STRUCTURED_INSTRUCTIONS = 'Для чтения вызови get_goal({}); это единственная операция чтения. После работы вызови update_goal с точными goalId и revision из результата, этапами и подтверждениями. Не вызывай update_goal для чтения. При устаревшей ревизии повтори только get_goal({}), не предыдущую запись. Для долгой внешней работы НЕ жди в bash, sleep или цикле. Если остальные доступные этапы сделаны, передай state=continue и wait:{operation:точный прежний ID или путь,minutes:интервал}. Для скорой готовности 1–5 минут, генерации 5–10, многочасовой загрузки 15–30; учитывай скорость и ETA, увеличивай интервал без изменений. Это одно штатное пробуждение Enki, не создавай второй таймер. На пробуждении сначала проверь тот же ID, файл, прогресс и ошибку. Если операция действительно прервана, восстанавливай только безопасно (например, загрузка с проверкой источника, диапазона и контрольной суммы); не повторяй неопределённую отправку. При успехе проверь артефакт и переходи к следующему этапу. После принятого отчёта закончи ход кратко, не повторяй полный план при обычном ожидании.';
+const STRUCTURED_INSTRUCTIONS = 'Для чтения вызови get_goal({}); это единственная операция чтения. После работы вызови update_goal с точными goalId и revision из результата, этапами и подтверждениями. Не вызывай update_goal для чтения. При устаревшей ревизии повтори только get_goal({}), не предыдущую запись. Для долгой внешней работы НЕ жди в bash, sleep или цикле. Если остальные доступные этапы сделаны, передай state=continue и wait:{operation:точный прежний ID или путь,minutes:интервал}. Для скорой готовности 1–5 минут, генерации 5–10, многочасовой загрузки 15–30; учитывай скорость и ETA, увеличивай интервал без изменений. Это одно штатное пробуждение Enki, не создавай второй таймер. На пробуждении сначала проверь тот же ID, файл, прогресс и ошибку. Если операция действительно прервана, восстанавливай только безопасно (например, загрузка с проверкой источника, диапазона и контрольной суммы); не повторяй неопределённую отправку. При успехе проверь артефакт и переходи к следующему этапу. Передавай все 2–8 этапов, включая завершённые. При continue без wait сразу выполняй следующий доступный шаг в этом же ходе. Не останавливайся ради отчёта или просьбы «продолжить». Заверши ход кратко после done, blocked или принятого wait.';
 export function readGoalReport(message: SdkAssistantMessage): GoalReport {
   const text = message.content.filter(block => block.type === 'text').map(block => block.text).join('\n').trim();
   const tail = text.split('\n').at(-1)?.trim()?.toLowerCase();
@@ -86,6 +89,14 @@ export class FinishGoal {
   }
   snapshot() { return this.steps.map(({ key: _key, ...step }) => step); }
   hubCommands() { return [...this.hubOperations.values()].map(({ id, state }) => ({ id, state })); }
+  // Only within this burst. Distinct work can defer a stall, never close a step or authorize a wake.
+  private readonly work = new Set<string>();
+  private previousWork = 0;
+  observeWork(tool: string, input: unknown) {
+    if (this.work.size >= 128 || !['repo_inspect', 'read', 'edit', 'safe_edit', 'write', 'bash', 'powershell'].includes(tool)) return;
+    const data = JSON.stringify(input);
+    if (data) this.work.add(createHash('sha256').update(tool).update(data).digest('hex'));
+  }
   private repeats = 0;
   error: string | null = null;
   wait?: { operation: string; minutes: number; nextStep?: true };
@@ -97,6 +108,7 @@ export class FinishGoal {
   resume(now = Date.now()) {
     this.wakes++; this.lastWait = this.wait; this.wait = undefined; this.revision++; this.burstStart = now;
     this.count = 0; this.repeats = 0; this.lastPlan = undefined;
+    this.work.clear(); this.previousWork = 0;
   }
   view() {
     return { goalId: this.id, revision: this.revision, objective: this.objective,
@@ -139,11 +151,16 @@ export class FinishGoal {
   private advance(now: number): number | null {
     const commands = this.hubCommands();
     const plan = JSON.stringify([this.steps.map(step => [step.id, step.complete, step.evidence.toLowerCase()]), commands]);
-    this.repeats = this.lastPlan === plan ? this.repeats + 1 : 0;
+    const changed = this.lastPlan !== plan;
+    const worked = this.previousWork < this.work.size;
+    this.repeats = !changed && !worked ? this.repeats + 1 : 0;
+    this.previousWork = this.work.size;
     this.lastPlan = plan;
-    const burstEnded = this.count >= GOAL_STEPS || now - this.burstStart >= GOAL_BUDGET_MS;
     const open = this.steps.find(s => !s.complete);
-    if (burstEnded && this.structured && this.repeats === 0 && open && this.canWake(now + 60_000)) {
+    // Beyond the normal budget each extra turn needs fresh work, not a rewritten report.
+    const limit = worked && open && !this.hasPendingHub() ? ACTIVE_LIMIT : GOAL_STEPS;
+    const burstEnded = this.count >= limit || now - this.burstStart >= GOAL_BUDGET_MS;
+    if (burstEnded && this.structured && changed && open && this.canWake(now + 60_000)) {
       this.wait = { operation: open.id, minutes: 1, nextStep: true };
       this.revision++;
       return null;
@@ -151,7 +168,7 @@ export class FinishGoal {
     if (burstEnded || this.repeats >= 2) {
       const reason = this.repeats >= 2 ? 'план не продвинулся за две попытки'
         : now - this.burstStart >= GOAL_BUDGET_MS ? `достигнут лимит времени (${GOAL_BUDGET_MINUTES} мин.)`
-        : `достигнут лимит автопродолжений (${GOAL_STEPS})`;
+        : `достигнут лимит автопродолжений (${this.count})`;
       this.error = `Цель не закрыта: ${reason}.${this.hasPendingHub() ? ' Команды Hub ещё не подтверждены; проверьте исходные ID.' : ''} См. последний ответ.`;
       return null;
     }
@@ -190,7 +207,8 @@ export class FinishGoal {
   }
 }
 
-export function finishGoalExtension(current: () => { goal: FinishGoal; last?: SdkAssistantMessage } | undefined, progress: (step: number) => void): SdkExtension {
+export function finishGoalExtension(current: () => { goal: FinishGoal; last?: SdkAssistantMessage } | undefined, progress: (step: number) => void,
+  ordinary?: () => { work: WorkProgress; last: SdkAssistantMessage } | undefined): SdkExtension {
   return { name: OWNER, factory: pi => {
     const requireGoal = () => {
       const active = current();
@@ -226,16 +244,24 @@ export function finishGoalExtension(current: () => { goal: FinishGoal; last?: Sd
       if (goal) return { systemPrompt: `${event.systemPrompt}\n\n${GOAL_INSTRUCTIONS}${useTools ? `\n${STRUCTURED_INSTRUCTIONS} Если инструменты недоступны и ни один отчёт ещё не принят, используй описанный выше чек-лист.` : ''}` };
     });
     pi.on('agent_settled', () => { selectTools(false); });
+    pi.on('tool_result', event => {
+      if (!event.isError) current()?.goal.observeWork(event.toolName, event.input);
+    });
     pi.on('agent_before_settle', event => {
+      if (event.continue) return;
       const active = current();
-      if (!active || event.continue) return;
+      if (!active) {
+        const run = event.outcome === 'completed' ? ordinary?.() : undefined;
+        if (!run?.work.next(run.last)) return;
+        return { continue: true, entries: [...event.entries, { type: 'custom_message', customType: 'enki.work-progress', display: false, content: WORK_REMINDER }] };
+      }
       const step = active.last && event.outcome === 'completed' ? active.goal.next(active.last) : null;
       const entries = [...event.entries, { type: 'custom' as const, customType: 'enki.finish-goal.state',
         data: { schema: 2, ...active.goal.view(), outcome: event.outcome, continuation: step, error: active.goal.error } }];
       if (step === null) return { entries };
       progress(step);
       return { continue: true, entries: [...entries, { type: 'custom_message', customType: 'enki.finish-goal', display: false,
-        content: `Продолжение цели (${step}/${GOAL_STEPS}): выполни следующий незакрытый этап, не повторяя завершённые действия. Если внешняя работа запущена, используй её прежний ID и только проверку/ожидание. Проверь результат. Если доступны инструменты цели, сначала вызови get_goal({}), затем запиши обновление через update_goal; иначе используй чек-лист с итогом. Исходная цель: ${JSON.stringify(active.goal.objective)}. Если без пользователя продолжить нельзя, назови причину и остановись. Зафиксированные этапы Runtime (заголовок неизменен, ID можно указать перед ним): ${JSON.stringify(active.goal.snapshot())}. Квитанции Hub (done — завершение команды на устройстве, не проверка конечного результата): ${JSON.stringify(active.goal.hubCommands())}` }] };
+        content: `Продолжение цели (${step}/${goalLimit(step)}): выполни следующий незакрытый этап и переходи к остальным доступным этапам, не повторяя завершённые действия. Если внешняя работа запущена, используй её прежний ID и только проверку/ожидание. Проверь результат. Если доступны инструменты цели, сначала вызови get_goal({}), затем запиши обновление через update_goal; иначе используй чек-лист с итогом. Исходная цель: ${JSON.stringify(active.goal.objective)}. Если без пользователя продолжить нельзя, назови причину и остановись. Зафиксированные этапы Runtime (заголовок неизменен, ID можно указать перед ним): ${JSON.stringify(active.goal.snapshot())}. Квитанции Hub (done — завершение команды на устройстве, не проверка конечного результата): ${JSON.stringify(active.goal.hubCommands())}` }] };
     });
   } };
 }

@@ -1,3 +1,6 @@
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { WorkProgress } from '../../src/policy/work-progress.ts';
 import { afterEach, expect, it } from 'vitest';
 import { FinishGoal, GOAL_BUDGET_MS, goalRequested } from '../../src/policy/finish-goal.ts';
 import { fauxAssistantMessage, fauxToolCall } from '../../src/sdk/testing.ts';
@@ -8,6 +11,83 @@ let h: Harness | undefined;
 afterEach(async () => { await h?.stop(); h = undefined; });
 const partial = '- [x] Подготовка — готова\n- [ ] Проверка\nИтог: продолжить';
 const done = '- [x] Подготовка — готова\n- [x] Проверка — тест прошёл\nИтог: готово';
+
+it('does not settle a direct work request on a progress-only promise or repeat the same promise forever', async () => {
+  const owner = h = await harness(), dir = owner.project('promise'), id = await newSession(owner, dir);
+  owner.scripted.setResponses([
+    fauxAssistantMessage('Сейчас проверю проект.'),
+    async ({ messages, tools }) => {
+      expect(JSON.stringify(messages)).toContain('Промежуточное сообщение');
+      expect(tools.some(t => t.name === 'get_goal')).toBe(false);
+      return fauxAssistantMessage('Дальше проверю тесты.');
+    },
+    fauxAssistantMessage('Дальше проверю тесты.'),
+  ]);
+  await owner.command(promptCommand(owner, 'promise', id, dir, 'Проверь проект и тесты'));
+  const stopped = await owner.waitReceipt('promise', ['completed', 'failed']);
+  expect(stopped.state).toBe('failed');
+  expect(stopped.error).toContain('без итога');
+  expect(owner.scripted.calls()).toBe(3);
+});
+
+it('continues a promise into an actual file read and settles once on the answer', async () => {
+  const owner = h = await harness(), dir = owner.project('proof'), id = await newSession(owner, dir);
+  writeFileSync(join(dir, 'check.txt'), 'fixture-accepted-803');
+  owner.scripted.setResponses([
+    fauxAssistantMessage('Сейчас проверю файл.'),
+    fauxAssistantMessage([fauxToolCall('read', { path: 'check.txt' }, { id: 'proof-read' })], { stopReason: 'toolUse' }),
+    async ({ messages }) => {
+      expect(JSON.stringify(messages)).toContain('fixture-accepted-803');
+      return fauxAssistantMessage('Проверено: fixture-accepted-803.');
+    },
+  ]);
+  await owner.command(promptCommand(owner, 'proof', id, dir, 'Проверь файл check.txt'));
+  const receipt = await owner.waitReceipt('proof', ['completed', 'failed']);
+  expect(receipt.state, receipt.error ?? undefined).toBe('completed');
+  expect(owner.scripted.calls()).toBe(3);
+});
+
+it('does not continue questions, approval waits, quotes, errors or explicit limits', () => {
+  for (const request of ['Как проверить?', 'Сделай только план', 'Продолжи без действий']) expect(WorkProgress.forRequest(request)).toBeUndefined();
+  const work = WorkProgress.forRequest('Проверь файлы')!;
+  for (const text of ['Сейчас проверю?', 'Проверю после подтверждения.', 'Проверю после вашего согласия.', 'Сейчас проверю, если разрешите.', '«Сейчас проверю»', 'Проверка завершена.']) expect(work.next(fauxAssistantMessage(text))).toBe(false);
+  for (const stopReason of ['aborted', 'error', 'length'] as const) expect(work.next(fauxAssistantMessage('Проверю.', { stopReason }))).toBe(false);
+  for (let i = 0; i < 4; i++) expect(work.next(fauxAssistantMessage(`Проверю файл ${i}.`))).toBe(i < 3);
+});
+
+it('only fresh tool work extends the immediate budget; never closes a step or loops on identical calls', () => {
+  const goal = new FinishGoal(0);
+  for (let i = 1; i <= 19; i++) {
+    goal.observeWork('read', { path: `${i}.txt` });
+    expect(goal.next(fauxAssistantMessage(partial), i)).toBe(i <= 18 ? i : null);
+  }
+  expect(goal.error).toContain('(18)');
+  expect(goal.snapshot()[1].complete).toBe(false);
+  expect(goal.wait).toBeUndefined();
+  const same = new FinishGoal(0);
+  for (let i = 1; i <= 3; i++) {
+    same.observeWork('get_goal', { i });
+    same.observeWork('read', { path: 'same.txt' });
+    expect(same.next(fauxAssistantMessage(partial), i)).toBe(i < 3 ? i : null);
+  }
+  expect(same.error).toContain('не продвинулся');
+});
+
+it('keeps working across distinct successful inspections even when the goal checklist is unchanged', async () => {
+  const owner = h = await harness(), dir = owner.project('moving'), id = await newSession(owner, dir);
+  owner.scripted.setResponses([
+    fauxAssistantMessage(partial),
+    ...Array.from({ length: 8 }, (_, i) => `symbol${i}`).flatMap(query => [
+      fauxAssistantMessage([fauxToolCall('repo_inspect', { query }, { id: query })], { stopReason: 'toolUse' }),
+      fauxAssistantMessage(partial),
+    ]),
+    fauxAssistantMessage(done),
+  ]);
+  await owner.command(promptCommand(owner, 'moving', id, dir, '/finish Проверь восемь символов в проекте'));
+  const receipt = await owner.waitReceipt('moving', ['completed', 'failed']);
+  expect(receipt.state, receipt.error ?? undefined).toBe('completed');
+  expect(owner.scripted.calls()).toBe(18);
+});
 
 it('continues in the same Pi invocation and stops only once the plan is closed', async () => {
   const owner = h = await harness(), dir = owner.project('goal'), id = await newSession(owner, dir);

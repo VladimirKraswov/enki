@@ -16,6 +16,7 @@ jobs:
           node-version: 24.22.1
           cache: npm
       - run: npm ci
+      - run: npm ci --prefix src-tauri/resources/agent --ignore-scripts
       - run: npm run eval:check
       - run: npx vitest run test/evaluations.test.ts
 # Live agent trials deliberately have no CI trigger, provider credentials or GPU access.
