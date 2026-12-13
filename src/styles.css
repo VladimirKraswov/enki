@@ -2870,6 +2870,7 @@ kbd {
 .turn-chevron { font-size: 1.42857rem; line-height:14px; transform:rotate(0); }
 .turn-chevron.expanded { transform:rotate(90deg); }
 .turn-count { color:var(--text-faint); font-size: 0.785714rem; }
+.turn-progress-toggle .turn-activity-summary { color:var(--text-dim); font-size:inherit; overflow-wrap:anywhere; min-width:0; }
 .turn-tool-errors { color:var(--warn); font-size: 0.785714rem; }
 .turn-content { min-width:0; }
 .turn-step { border-left:1px solid var(--border); margin-left:5px; padding:10px 0 10px 19px; }

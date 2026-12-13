@@ -69,6 +69,13 @@ it('leaves the result outside the closed diagnostics and treats log text literal
  expect(document.querySelector('.turn-step .md p')?.closest('details,[hidden]')).toBeNull();
 });
 
+it('shows one confirmed checkpoint in the closed active turn, not tool input or guessed success',()=>{
+ parts('a',[{type:'tool',tool:'read',state:{status:'completed',input:{path:'/private/project/ChatView.tsx'}}},{type:'tool',tool:'edit',state:{status:'error',error:'failed'}}]);mount([message('a')],true);
+ expect(toggle().getAttribute('aria-expanded')).toBe('false');expect(toggle().textContent).toContain('Прочитан файл: ChatView.tsx');expect(toggle().textContent).not.toContain('/private');
+ parts('b',[{type:'tool',tool:'bash',state:{status:'completed',input:{command:'private command'},output:'private log'}}]);mount([message('a'),message('b')],true);
+ expect(toggle().textContent).toContain('Получен результат команды');expect(toggle().textContent).not.toMatch(/ChatView|private|прошла/);
+});
+
 it('renders a completed task with one final copy/footer and readable, expandable progress',async()=>{
  const clipboard=vi.fn().mockResolvedValue(undefined);Object.defineProperty(navigator,'clipboard',{value:{writeText:clipboard},configurable:true});
  parts('a',[{type:'reasoning',text:'Thinking privately'},{text:'Проверяю сборку'},{type:'tool',tool:'bash',state:{status:'completed',title:'npm test',input:{command:'npm test',description:'Проверка тестов'},output:'PASS',time:{start:100,end:101}}}]);

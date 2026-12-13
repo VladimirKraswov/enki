@@ -21,6 +21,14 @@ it("compact policy is much shorter but keeps the same rules and tags", () => {
   expect(compact.join("\n")).toContain("Не заменяй Enki-таймер внешним cron");
 });
 
+it('guides both profiles to report a finding before the next substantial operation, not on a timer', () => {
+  for (const compact of [false, true]) {
+    const block = sessionPolicyBlocks(ID, DIR, false, compact).find(text => text.includes('enki-user-wait-v1'));
+    expect(block).toContain('следующей существенной операц');
+    expect(block).toMatch(/не отчитывайся по таймеру|Не отчитывайся за каждый вызов или по таймеру/);
+  }
+});
+
 it("compact quality block requires a short plan and a verified result", () => {
   const compact = sessionPolicyBlocks(ID, DIR, false, true).join("\n");
   expect(compact).toContain("план из 2–4 пунктов");

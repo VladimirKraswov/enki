@@ -6,7 +6,7 @@ import { partsPresentation, selectedMessageParts } from '../chat/presentation';
 import type { AppState } from '../state/types';
 import { groupToolActivities } from '../chat/activity';
 import { connectedMcp, usedSkills } from '../chat/skills';
-import { toolActivitySummary } from '../chat/activity';
+import { latestCheckpoint, toolActivitySummary } from '../chat/activity';
 import { executionEvidence, executionLabel, type ExecutionEvidence } from '../chat/execution';
 import { lazy, Suspense, memo, useEffect, useId, useMemo, useRef, useState } from "react";
 import { attachmentParts } from '../attachments/archive';
@@ -327,7 +327,8 @@ export const AssistantTurnView = memo(function AssistantTurnView({sessionId, mes
   const imageUrls = generated.flatMap(result => result.images.map(image => image.url));
   const awaitingJob = active && !imageJobs.length && !generated.length && allParts.some(part => part.type === 'tool' && awaitingImageJob(part.state, part.tool));
   const actions = allParts.filter(p => p.type === 'tool').length;
-  const activitySummary = toolActivitySummary(allParts);
+  const checkpoint = active ? latestCheckpoint(allParts) : undefined;
+  const activitySummary = active ? [] : toolActivitySummary(allParts.filter(p => p.state?.status === 'completed'));
   const skills = usedSkills(allParts);
   const mcp = connectedMcp(allParts);
   const errors = allParts.filter(p => p.type === 'tool' && p.state?.status === 'error').length;
@@ -361,7 +362,7 @@ export const AssistantTurnView = memo(function AssistantTurnView({sessionId, mes
     {progress.length > 0 && <button className="turn-progress-toggle" data-scroll-anchor={`disclosure:${progressKey ?? messages[0].id}`} aria-expanded={expanded} aria-controls={regionId} onClick={toggle}>
       <span className={`turn-chevron${expanded ? ' expanded' : ''}`} aria-hidden>›</span>
       {confirmedActive && <span className="tool-spinner" aria-hidden />}
-      <span>{label}</span>{actions > 0 && !runningTool && <span className="turn-count turn-activity-summary">{activitySummary.join(' · ') || `${actions} действий`}</span>}
+      <span>{label}</span>{active ? checkpoint && <span className="turn-count turn-activity-summary">{checkpoint}</span> : actions > 0 && <span className="turn-count turn-activity-summary">{activitySummary.join(' · ') || `${actions} действий`}</span>}
       {partial && <span className="turn-count">продолжение</span>}
       {errors > 0 && <span className="turn-tool-errors">Ошибок инструментов: {errors}</span>}
     </button>}
