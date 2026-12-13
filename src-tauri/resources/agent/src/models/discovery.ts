@@ -14,7 +14,7 @@ export async function discoverConfigured(runtime: SdkModelRuntime, original: str
       if (url.username || url.password || url.search || url.hash || !(url.protocol === 'https:' || url.protocol === 'http:' && ['127.0.0.1','[::1]','localhost'].includes(url.hostname))) continue;
       const model = runtime.getModels(provider).find(m => m.api === p.api && m.baseUrl === p.baseUrl && p.models instanceof Array && p.models.some(row => record(row) && row.id === m.id && !row.headers && !row.baseUrl));
       if (!model || record(p.modelOverrides) && p.modelOverrides[model.id]) continue;
-      const deadline = AbortSignal.any([signal, AbortSignal.timeout(3500)]);
+      const deadline = AbortSignal.any([signal, AbortSignal.timeout(12000)]);
       const auth = await catalogueRequest(runtime,model,deadline);
       if (!auth || new URL(auth.baseURL).href !== url.href) continue;
       url.pathname = url.pathname.replace(/\/+$/,'') + '/models';

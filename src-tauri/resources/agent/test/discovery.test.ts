@@ -12,3 +12,13 @@ it('appends new IDs only; preserves settings on duplicate refresh and timeout',a
  expect((await run(a.content)).content).toBe(a.content);
  const failed=await run(a.content,async()=>{throw Error('secret');});expect(failed.content).toBe(a.content);expect(failed.errors).toHaveLength(1);expect(failed.errors.join()).not.toContain('secret');
 });
+
+it('accepts a valid catalogue that takes longer than the old 3.5 second timeout', async () => {
+ const request: typeof fetch = async (_url, options) => new Promise((resolve,reject) => {
+   const timer = setTimeout(() => resolve(Response.json({data:[{id:'slow-model'}]})), 3700);
+   options?.signal?.addEventListener('abort', () => { clearTimeout(timer); reject(options.signal?.reason); }, {once:true});
+ });
+ const result = await discoverConfigured(rt,text,AbortSignal.timeout(8000),request);
+ expect(result.errors).toEqual([]);
+ expect(JSON.parse(result.content).providers.bridge.models).toContainEqual({id:'slow-model'});
+}, 9000);
