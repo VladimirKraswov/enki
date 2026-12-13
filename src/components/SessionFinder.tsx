@@ -1,0 +1,12 @@
+import {useDeferredValue,useEffect,useMemo,useState} from 'react';
+import {excerpt,indexMessage} from '../chat/requestIndex';
+import type {SessionChatState} from '../state/chatReducer';
+import {store} from '../state/store';
+export function SessionFinder({slot,sid,more,loading,error,onJump,onClose}:{slot:SessionChatState|undefined;sid:string;more:boolean;loading:boolean;error?:string|null;onJump:(id:string)=>void;onClose:()=>void}) {
+ const [input,setInput]=useState(''),[limit,setLimit]=useState(60);const query=useDeferredValue(input.trim());
+ // Cancel scheduling additional pages as soon as the panel closes or its session changes.
+ useEffect(()=>{if(!more||loading||error)return;const t=setTimeout(()=>void store.loadOlderMessages(sid),80);return()=>clearTimeout(t);},[sid,more,loading,error,slot?.messageOrder.length]);
+ const entries=useMemo(()=>slot?slot.messageOrder.flatMap(id=>{const e=indexMessage(slot,id);return e?[e]:[];}):[],[slot?.messageOrder,slot?.parts,slot?.messageRevision,slot?.messageOrder.length]);
+ const rows=useMemo(()=>{const out=[];for(let i=entries.length-1;i>=0&&out.length<=limit;i--){const entry=entries[i];const hit=query?excerpt(entry.text,query):undefined;if(query?!hit:!entry.user)continue;out.push({...entry,hit});}return out;},[entries,query,limit]);
+ return <aside className="session-finder" aria-label="Поиск по чату" onKeyDown={e=>{if(e.key==='Escape')onClose();}}><header><strong>Поиск по чату</strong><button className="btn ghost" onClick={onClose} aria-label="Закрыть поиск">×</button></header><input type="search" autoFocus aria-label="Искать в переписке" placeholder="Искать в переписке…" value={input} onChange={e=>{setInput(e.target.value);setLimit(60);}}/><small>{query?'Совпадения в сообщениях':'История запросов'}</small><div className="finder-list">{rows.slice(0,limit).map(e=><button key={e.id} onClick={()=>onJump(e.id)}><small>{new Date(e.time).toLocaleString('ru-RU',{dateStyle:'short',timeStyle:'short'})} · {e.user?'Вы':'Агент'}</small><span>{e.hit?<>{e.hit.before}<mark>{e.hit.match}</mark>{e.hit.after}</>:e.title}</span></button>)}{rows.length>limit&&<button onClick={()=>setLimit(n=>n+60)}>Ещё результаты</button>}{!rows.length&&!more&&!loading&&!error&&<p>{query?'Совпадений нет':'Пока нет запросов'}</p>}{(more||loading)&&!error&&<small role="status">Просматриваю ранние сообщения…</small>}{error&&<button onClick={()=>void store.loadOlderMessages(sid)}>Не удалось загрузить историю. Повторить</button>}</div></aside>;
+}

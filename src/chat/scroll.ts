@@ -66,6 +66,7 @@ export class ChatScrollController {
     this.top = now;
     if (!this.following) this.capture();
     this.publish();
+    return movement === 0 ? undefined : movement < 0 ? 'up' : 'down';
   }
   schedule() {
     if (this.frame || this.dead) return;

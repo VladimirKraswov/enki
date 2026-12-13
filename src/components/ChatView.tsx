@@ -1,3 +1,4 @@
+import { SessionFinder } from './SessionFinder';
 import { conversationWindow } from '../chat/window';
 import { WorkspacePicker } from './WorkspacePicker';
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -61,15 +62,17 @@ function Conversation({ cacheKey }: { cacheKey: string }) {
   const scrollRef = useRef<HTMLDivElement>(null), contentRef = useRef<HTMLDivElement>(null);
   const progressState = useRef<Record<string, boolean>>(positions.get(cacheKey)?.progress ?? {});
   const controller = useRef<ChatScrollController | null>(null);
-  const [away, setAway] = useState(false);
+  const [away, setAway] = useState(false), [finder,setFinder]=useState(false);
+  const findButton=useRef<HTMLButtonElement>(null), paging=useRef(false);
+  const nearEdge=useRef<((dir:'up'|'down')=>void)|null>(null);
   const following = useRef(positions.get(cacheKey)?.position.following ?? true);
   const tail = useRef(true), jump = useRef(false);
   const first = useRef<string | undefined>(following.current ? undefined : positions.get(cacheKey)?.first);
   const [, redraw] = useState(0);
   if (reveal && order.includes(reveal.messageID)) {
     following.current = false;
-    const range = conversationWindow(order, first.current, false), index = order.indexOf(reveal.messageID);
-    if (index < range.start || index >= range.end) first.current = reveal.messageID;
+    const index = order.indexOf(reveal.messageID);
+    first.current = order[Math.max(0,Math.min(order.length-120,index-60))];
   }
   const {start, end} = conversationWindow(order, first.current, following.current);
   first.current = order[start]; tail.current = end === order.length;
@@ -104,18 +107,18 @@ function Conversation({ cacheKey }: { cacheKey: string }) {
           && (event.deltaY < 0 ? node.scrollTop > 0 : node.scrollTop + node.clientHeight < node.scrollHeight - 1)) return;
         node = node.parentElement;
       }
-      view.intent(event.deltaY < 0 ? 'up' : 'down');
+      const dir=event.deltaY<0?'up':'down';view.intent(dir);nearEdge.current?.(dir);
     };
     const key = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement).closest('textarea,input,[contenteditable="true"]')) return;
-      if (['ArrowUp','PageUp','Home'].includes(e.key) || (e.key === ' ' && e.shiftKey)) view.intent('up');
-      if (['ArrowDown','PageDown','End'].includes(e.key) || (e.key === ' ' && !e.shiftKey)) view.intent('down');
+      if (['ArrowUp','PageUp','Home'].includes(e.key) || (e.key === ' ' && e.shiftKey)) {view.intent('up');nearEdge.current?.('up');}
+      if (['ArrowDown','PageDown','End'].includes(e.key) || (e.key === ' ' && !e.shiftKey)) {view.intent('down');nearEdge.current?.('down');}
     };
     let touchY = 0;
     const touchStart = (e: TouchEvent) => { touchY = e.touches[0]?.clientY ?? 0; };
     const touchMove = (e: TouchEvent) => {
       const y = e.touches[0]?.clientY ?? touchY;
-      if (y !== touchY) view.intent(y > touchY ? 'up' : 'down');
+      if (y !== touchY) {const dir=y>touchY?'up':'down';view.intent(dir);nearEdge.current?.(dir);}
       touchY = y;
     };
     const disclosure = () => view.pause();
@@ -159,11 +162,10 @@ function Conversation({ cacheKey }: { cacheKey: string }) {
     const row = Array.from(scrollRef.current.querySelectorAll<HTMLElement>("[data-message-ids]")).find(el => el.dataset.messageIds?.split(" ").includes(reveal.messageID));
     if (row) {
       controller.current?.pause(); controller.current?.intent("up");
-      const scroll = scrollRef.current; scroll.scrollTop += row.getBoundingClientRect().top - scroll.getBoundingClientRect().top - 24;
-      controller.current?.onScroll();
-      // Keyboard and screen-reader users land on the revealed message, not back on the toolbar.
-      row.tabIndex = -1; row.focus({ preventScroll: true });
-      store.setUi({ revealMessage: null });
+      const exact=()=>Array.from(row.querySelectorAll<HTMLElement>('[data-scroll-anchor]')).find(el=>el.dataset.scrollAnchor===`message:${reveal.messageID}`);
+      const land=()=>{const scroll=scrollRef.current;if(!scroll)return;const target=exact()??row;scroll.scrollTop+=target.getBoundingClientRect().top-scroll.getBoundingClientRect().top-24;controller.current?.onScroll();target.tabIndex=-1;target.focus({preventScroll:true});store.setUi({revealMessage:null});};
+      const toggle=row.querySelector<HTMLButtonElement>('.turn-progress-toggle[aria-expanded="false"]');
+      if(toggle&&(!exact()||exact()?.closest('[hidden]'))){toggle.click();const frame=requestAnimationFrame(land);return()=>cancelAnimationFrame(frame);}land();
     } else if (slot && !historyLoading && !order.includes(reveal.messageID)) {
       // The message left the loaded history (reload, deletion): drop the stale request
       // instead of jumping unexpectedly when it reappears later.
@@ -178,7 +180,7 @@ function Conversation({ cacheKey }: { cacheKey: string }) {
     else if (sessionId) {
       const previous = first.current;
       await store.loadOlderMessages(sessionId);
-      if (!controller.current) return;
+      if (!controller.current || first.current!==previous || following.current) return;
       const next = store.state.chat.sessions[sessionId]?.messageOrder ?? [];
       const index = next.indexOf(previous ?? '');
       if (index > 0) first.current = next[Math.max(0, index - 60)];
@@ -187,7 +189,11 @@ function Conversation({ cacheKey }: { cacheKey: string }) {
   };
   const newer = () => {
     following.current = false; controller.current?.pause();
-    first.current = order[Math.min(order.length - 1,start + 60)]; redraw(n => n + 1);
+    first.current = order[Math.min(Math.max(0,order.length-120),start + 40)]; redraw(n => n + 1);
+  };
+  nearEdge.current=dir=>{const el=scrollRef.current;if(!el||paging.current||historyLoading||reveal)return;const margin=Math.min(420,Math.max(100,el.clientHeight*.65));
+    if(dir==='up'&&el.scrollTop<=margin&&(start>0||more)&&!historyError){paging.current=true;void older().finally(()=>{requestAnimationFrame(()=>{paging.current=false;});});}
+    if(dir==='down'&&el.scrollHeight-el.clientHeight-el.scrollTop<=margin&&end<order.length){paging.current=true;newer();requestAnimationFrame(()=>{paging.current=false;});}
   };
   const latest = () => {
     following.current = true; first.current = order[Math.max(0,order.length - 60)];
@@ -205,7 +211,9 @@ function Conversation({ cacheKey }: { cacheKey: string }) {
   // turns were its own.
   const origin = store.handoffOrigin(sessionId);
   return <div className="chat-viewport">
-    <div className="chat-scroll" ref={scrollRef} onScroll={() => controller.current?.onScroll()} tabIndex={0} aria-label="История чата">
+    {sessionId&&<button ref={findButton} className="finder-open btn ghost" aria-label="Поиск по чату" title="Поиск по чату" aria-expanded={finder} onClick={()=>setFinder(v=>!v)}><Icon name="search" size={16}/></button>}
+    {finder&&sessionId&&<SessionFinder sid={sessionId} slot={slot} more={more} loading={historyLoading} error={historyError} onClose={()=>{setFinder(false);findButton.current?.focus();}} onJump={id=>{setFinder(false);store.setUi({revealMessage:{sessionID:sessionId,messageID:id,directory,server:store.state.prefs.workspaceKey??store.state.prefs.endpoint}});}}/>}
+    <div className="chat-scroll" ref={scrollRef} onScroll={() => {const direction=controller.current?.onScroll();if(direction&&!following.current)nearEdge.current?.(direction);}} tabIndex={0} aria-label="История чата">
       <div className="chat-inner" ref={contentRef}>
         {!sessionId && !historyLoading && <div className="welcome">
           <div className="welcome-mark"><span>⌁</span></div><h1>С чего начнём?</h1><WorkspacePicker />
@@ -221,9 +229,7 @@ function Conversation({ cacheKey }: { cacheKey: string }) {
         {sessionId && historyLoading && !slot && <div className="empty-hint">Загрузка истории…</div>}
         {sessionId && historyError && <div className="msg-error" role="alert">{historyError}{' '}
           <button className="btn small ghost" onClick={() => void store.loadHistory(sessionId, directory!)}>Повторить</button></div>}
-        {(start > 0 || more) && <button className="history-more" disabled={historyLoading} onClick={() => void older()}>
-          {historyLoading ? 'Загрузка…' : start ? `${start} предыдущих сообщений` : 'Загрузить более ранние сообщения'}<Icon name="chevron" size={16} />
-        </button>}
+        {sessionId && slot && historyLoading && start===0 && <small role="status">Загрузка истории…</small>}
         {visibleRows.map((row, index) => {
           const shown = row.kind === 'assistant' ? row.messages : [];
           const firstMessage = row.kind === 'user' ? row.message : shown[0];
@@ -237,7 +243,7 @@ function Conversation({ cacheKey }: { cacheKey: string }) {
               active={end === order.length && index === visibleRows.length - 1 && !!slot && ['busy', 'retry'].includes(slot.status.type)} />}
           </div>;
         })}
-        {end < order.length && <button className="history-more" onClick={newer}>Следующие сообщения · {order.length - end}<Icon name="chevron" size={16}/></button>}
+
         {sessionId && (notSent ?? []).map(n => (
           <div className="history-message" key={`not-sent-${n.id}`}>
             <div className="msg-user"><div className="msg-body"><div className="msg-text">{n.text.length > 4000 ? `${n.text.slice(0, 4000)}…` : n.text}</div></div></div>

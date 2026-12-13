@@ -16,6 +16,8 @@ import { observeTask, type DispatchTiming, type TaskObservation } from '../diagn
 import { describeMessageError, isAbortedError } from '../chat/errors';
 export { describeMessageError } from '../chat/errors';
 
+import { indexMessage } from '../chat/requestIndex';
+
 export interface SessionChatState {
   pendingTiming?: DispatchTiming;
   taskObservations?: Record<string, TaskObservation>;
@@ -145,6 +147,7 @@ function upsertPart(state: SessionChatState, part: MessagePart): void {
       (state.partsByMessage[part.messageID] ??= []).push(part.id);
     }
   }
+  if(part.type==='text' && !part.synthetic && !part.ignored && state.messages[part.messageID]?.role==='user') indexMessage(state,part.messageID);
 }
 
 /** Apply one server event. Mutates `root` (callers keep the outer React state frozen by cloning shallowly). */

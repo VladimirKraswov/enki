@@ -2799,6 +2799,13 @@ kbd {
 
 /* Reading stays anchored during streaming; the viewport controller owns scrolling. */
 .chat-viewport { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; }
+.finder-open { position:absolute; z-index:2; inset-block-start:4px; inset-inline-end:16px; min-width:40px; min-height:40px; background:var(--bg); }
+.session-finder { position:absolute; z-index:5; inset-block:0; inset-inline-start:0; width:min(340px,100%); display:flex; flex-direction:column; gap:10px; padding:12px; box-sizing:border-box; background:var(--panel,var(--bg)); color:var(--text); border-inline-end:1px solid var(--border); }
+.session-finder header { display:flex; justify-content:space-between; align-items:center; }
+.session-finder input { padding:10px; color:var(--text); background:var(--bg); border:1px solid var(--border); border-radius:6px; }
+.finder-list { overflow-y:auto; overscroll-behavior:contain; }
+.finder-list button { display:grid; gap:5px; width:100%; text-align:start; min-height:44px; padding:8px; border:0; border-bottom:1px solid var(--border); background:none; color:inherit; overflow-wrap:anywhere; }
+.finder-list button:hover,.finder-list button:focus-visible { background:var(--bg); } .session-finder small { color:var(--text-dim); }
 .chat-scroll { overflow-anchor: none; scroll-behavior: auto; overscroll-behavior-y: contain; }
 /* The transcript is focusable for keyboard scrolling, but the owner asked for no
    frames around the main chat: neither a ring nor an edge accent. The container

@@ -83,11 +83,12 @@ it('mounts bounded tails across live growth and repeated chat switches, and pres
  expect(ids()).toHaveLength(60);expect(ids()[0]).toBe('a19940');
  for(let n=0;n<100;n++){append(a,'live'+n);publish({});expect(ids()).toHaveLength(60);}
  for(let n=0;n<10;n++){publish({activeSessionId:'b'});expect(ids()).toHaveLength(60);publish({activeSessionId:'a'});expect(ids()).toHaveLength(60);}
- click('предыдущих');expect(ids()).toHaveLength(120);const first=ids()[0];
+ const wheel=(dy:number)=>act(()=>{el.querySelector('.chat-scroll')!.dispatchEvent(new WheelEvent('wheel',{deltaY:dy,bubbles:true}));});
+ expect(el.querySelector('.history-more')).toBeNull();wheel(-100);expect(ids()).toHaveLength(120);const first=ids()[0];
  append(a,'another');publish({});expect(ids()[0]).toBe(first);expect(ids()).toHaveLength(120);
  publish({activeSessionId:'b'});publish({activeSessionId:'a'});expect(ids()[0]).toBe(first);expect(ids()).toHaveLength(120);
- publish({ui:{revealMessage:{sessionID:'a',directory:'fixture',server:'test',messageID:'a500'}}});expect(ids()[0]).toBe('a500');expect(document.activeElement?.getAttribute('data-message-ids')).toBe('a500');
- click('Следующие сообщения');expect(ids()[0]).toBe('a560');expect(ids()).toHaveLength(120);
+ publish({ui:{revealMessage:{sessionID:'a',directory:'fixture',server:'test',messageID:'a500'}}});expect(ids()[0]).toBe('a440');expect(document.activeElement?.getAttribute('data-message-ids')).toBe('a500');
+ wheel(100);expect(ids()[0]).toBe('a480');expect(ids()).toHaveLength(120);
  click('Вниз');expect(ids()).toHaveLength(60);expect(ids().at(-1)).toBe('another');
 });
 it('does not show a terminal banner while the same session is busy again',()=>{
