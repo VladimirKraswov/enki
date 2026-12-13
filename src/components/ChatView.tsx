@@ -12,6 +12,7 @@ import { dayKey, dayLabel } from '../chat/time';
 import { Icon } from './Icon';
 import { platform } from '../native/platform';
 import { sessionBannerError } from '../chat/errors';
+import { workView } from '../chat/workView';
 import { ExecutionCard, executionPhase } from './ExecutionCard';
 
 const positions = new Map<string, { position: ReadingPosition; first?: string; progress?: Record<string, boolean> }>();
@@ -24,11 +25,14 @@ const selectConversation = (s: AppState) => {
   const slot = sessionId ? s.chat.sessions[sessionId] : undefined;
   const order = slot?.messageOrder ?? emptyOrder;
   const last = slot?.messages[order[order.length - 1] ?? ""];
-  let activeTool: string | undefined;
+  let activeTool: string | undefined, activeStart: number | undefined, outputSecond: number | undefined;
   if (last?.role === "assistant" && (!last.time.completed || last.finish === "tool-calls" || last.finish === "tool_calls")) {
     for (const id of slot?.partsByMessage[last.id] ?? []) {
       const part = slot!.parts[id];
-      if (part?.type === "tool" && part.state?.status === "running") { activeTool = part.tool ?? "инструмент"; break; }
+      if (part?.type === "tool" && part.state?.status === "running") { activeTool = part.tool ?? "инструмент";
+        activeStart = part.state.time?.start;
+        outputSecond = Math.floor((part.state.time?.output ?? 0) / 1000);
+        break; }
     }
   }
   const pending = sessionId ? store.pendingInteraction(sessionId) : null;
@@ -37,7 +41,7 @@ const selectConversation = (s: AppState) => {
   const legacySource = sessionId && s.prefs.piSessions?.[sessionId]?.handoffFrom;
   return {
     sessionId, directory, slot, order, count: order.length, metadata: slot?.messageRevision,
-    status: slot?.status, lastError: slot?.lastError, activeTool,
+    status: slot?.status, lastError: slot?.lastError, activeTool, activeStart, outputSecond,
     permission: pending?.permissions[0], question: pending?.questions[0],
     reveal: reveal && reveal.sessionID === sessionId && reveal.directory === directory && reveal.server === workspace ? reveal : null,
     more: !!sessionId && !!s.historyCursors[sessionId] && !s.olderExhausted[sessionId],
@@ -83,7 +87,7 @@ function Conversation({ cacheKey }: { cacheKey: string }) {
   // A live busy/retry status is newer than any terminal banner from an earlier
   // step. Showing both "Ответ остановлен" and "Выполняется команда" is a
   // contradiction; the active status wins until it settles or a new error arrives.
-  const ongoing = status?.type === 'busy' || status?.type === 'retry';
+  const ongoing = status?.type === 'busy' || status?.type === 'retry' || status?.type === 'waiting';
   const bannerError = useMemo(() => ongoing ? null : sessionBannerError(lastError,
     order.slice(-60).flatMap(id => headers?.[id] ? [headers[id]] : [])), [ongoing, lastError, headers, order, metadata]);
   const visibleRows = useMemo(() => groupConversation(messages), [messages]);
@@ -240,7 +244,7 @@ function Conversation({ cacheKey }: { cacheKey: string }) {
               <div className="history-date">{dayLabel(firstMessage.time.created)}</div>}
             {row.kind === 'user' ? <UserMessageView message={row.message} /> : <AssistantTurnView sessionId={sessionId!} messages={shown} progressState={progressState.current} progressKey={row.key}
               partial={(index === 0 && (more || start > 0)) || (index === visibleRows.length - 1 && end < order.length)}
-              active={end === order.length && index === visibleRows.length - 1 && !!slot && ['busy', 'retry'].includes(slot.status.type)} />}
+              active={end === order.length && index === visibleRows.length - 1 && !!slot && ongoing} />}
           </div>;
         })}
 
@@ -255,7 +259,7 @@ function Conversation({ cacheKey }: { cacheKey: string }) {
           </div>
         ))}
         {bannerError && <div className="msg-error" role="alert">{bannerError}</div>}
-        {phase && <ExecutionCard phase={phase} detail={unconfirmed && statusError ? `Не удалось проверить состояние чата: ${statusError}` : undefined}>
+        {phase && <ExecutionCard phase={phase} work={slot && !unconfirmed ? workView(slot) : undefined} detail={unconfirmed && statusError ? `Не удалось проверить состояние чата: ${statusError}` : undefined}>
           {phase.kind === 'settled' && outcome?.commandID && <p>Квитанция: <code>{outcome.commandID}</code></p>}
           {unconfirmed && <>
             <button className="btn" onClick={() => void (statusError ? store.retryProjectAccess() : store.retryConnection())}>{statusError ? "Проверить доступ к проекту" : "Проверить соединение"}</button>

@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
+import type { WorkView } from '../chat/workView';
 import type { SessionStatus } from '../api/types';
 import { InferenceStatus, inferenceLabel } from './InferenceStatus';
 
@@ -24,37 +25,60 @@ export function executionPhase(input: {
   return null;
 }
 
-function ObservedDuration({ open }: { open: boolean }) {
-  const [started] = useState(Date.now);
-  const [now, setNow] = useState(started);
+function duration(seconds: number) {
+  return seconds < 1 ? '< 1 с' : seconds < 60 ? `${seconds} с` : `${Math.floor(seconds / 60)} мин ${seconds % 60} с`;
+}
+function Elapsed({ start, outputAt }: { start?: number; outputAt?: number }) {
+  const [now, setNow] = useState(Date.now);
   useEffect(() => {
-    if (!open) return;
-    setNow(Date.now());
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
-  }, [open]);
-  const seconds = Math.max(0, Math.floor((now - started) / 1000));
-  return <small>Фаза наблюдается в этом окне: {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')}</small>;
+  }, []);
+  if (!start || start < 1e12 || start > now) return null;
+  const last = outputAt && outputAt >= start && outputAt <= now ? outputAt : start;
+  return <time>Идёт {duration(Math.floor((now-start)/1000))}{now-last >= 15000 && ` · Без нового вывода ${duration(Math.floor((now-last)/1000))}`}</time>;
 }
 
-export function ExecutionCard({ phase, detail, children }: {
-  phase: NonNullable<ReturnType<typeof executionPhase>>; detail?: string; children?: ReactNode;
+export function ExecutionCard({ phase, detail, children, work }: {
+  phase: NonNullable<ReturnType<typeof executionPhase>>; detail?: string; children?: ReactNode; work?: WorkView;
 }) {
   const attention = phase.kind === 'question' || phase.kind === 'permission';
   const running = phase.kind === 'tool' || phase.kind === 'busy' || phase.kind === 'retry';
   const [open, setOpen] = useState(false);
-  return <details className="execution-card" onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary><span className={`status-line${attention ? ' waiting-for-user' : ''}`} role={phase.kind === 'unknown' ? 'alert' : 'status'}>
-      {(running || phase.kind === 'model') && <span className="tool-spinner" aria-hidden />}{phase.title}{detail && `: ${detail}`}
-    </span></summary>
+  const settled = phase.kind === 'settled', unknown = phase.kind === 'unknown';
+  const plan = !unknown ? work?.plan : undefined;
+  const next = plan?.steps.find(s => !s.complete);
+  const recent = !settled && !unknown && !attention ? work?.recent : undefined;
+  const caption = attention ? 'Нужно ваше участие' : unknown ? 'Нет подтверждения' : settled ? 'Итог запроса' : phase.kind === 'retry' ? 'Переподключение' : phase.kind === 'waiting' ? 'Ожидание' : 'Сейчас';
+  const title = phase.kind === 'tool' && work?.current ? work.current : phase.kind === 'busy' ? 'Запрос в работе · нет данных о текущем действии' : phase.title;
+  return <section className="execution-card" data-phase={phase.kind} aria-label="Состояние запроса">
+    <div className="work-head">
+      <span className="work-caption">{(running || phase.kind === 'model') && <span className="tool-spinner" aria-hidden />}{caption}</span>
+      {phase.kind === 'tool' && work?.start && <Elapsed key={work.currentId} start={work.start} outputAt={work.outputAt} />}
+      <strong role={unknown ? 'alert' : 'status'}>{title}{detail && `: ${detail}`}</strong>
+    </div>
+    {attention && <p>Ответьте ниже, чтобы агент мог продолжить.</p>}
+    {unknown && <><p>Проверьте связь; не отправляйте тот же запрос повторно, пока его состояние неизвестно.</p>{children}</>}
+    {phase.kind === 'tool' && title === 'Команда в терминале' && <p className="work-explain">Агент ждёт результат команды.</p>}
+    {plan && !attention && <div className="work-plan"><b>По плану агента: {plan.steps.filter(s => s.complete).length} из {plan.steps.length}</b>
+      {next && <span>Открытый этап: {next.title}</span>}
+      {plan.blocked && <span>Агент сообщил о препятствии.</span>}
+      {plan.minutes && <span>Агент запросил повторную проверку через {plan.minutes} мин. Это не подтверждение запуска таймера.</span>}
+    </div>}
+    {!!recent?.length && <ol className="work-events" aria-label="Последние действия">{recent.map(item => <li key={item.id} data-failed={item.failed}>
+      <span aria-hidden>{item.failed ? '!' : '✓'}</span><span>{item.failed ? 'Ошибка: ' : ''}{item.label}</span>
+      {item.duration !== undefined && <time>{duration(item.duration)}</time>}
+    </li>)}</ol>}
+    {!unknown && <details onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary>{plan ? 'Этапы и действия' : 'Подробности запроса'}</summary>
     <div className="execution-detail">
-      {(running || attention || phase.kind === 'waiting') && <ObservedDuration open={open} key={`${phase.kind}:${phase.kind === 'retry' || phase.kind === 'waiting' ? '' : phase.title}`} />}
+      {plan && <ol>{plan.steps.map(s => <li key={s.id}>{s.complete ? 'Выполнено' : 'Открыто'} · {s.title}</li>)}</ol>}
       {phase.kind === 'model' && open && <InferenceStatus progress={phase.progress} />}
-      {phase.kind === 'unknown' && <p>Проверьте связь; не отправляйте тот же запрос повторно, пока его состояние неизвестно.</p>}
-      {(phase.kind === 'question' || phase.kind === 'permission') && <p>Ответьте на карточку под этим статусом, чтобы продолжить.</p>}
+      {attention && <p>Агент ждёт вашего решения. Повторно отправлять задание не нужно.</p>}
       {['tool', 'retry', 'waiting', 'busy'].includes(phase.kind) && <p>Запрос уже обрабатывается. Повторная отправка не нужна.</p>}
       {phase.kind === 'settled' && <p>Статус подтверждает завершение запроса в Enki, а не успешность каждой внешней операции.</p>}
       {children}
     </div>
-  </details>;
+    </details>}
+  </section>;
 }
