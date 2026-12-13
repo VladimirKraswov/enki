@@ -25,6 +25,8 @@ vi.mock("../src/state/store", () => ({
   },
 }));
 import { ContextMeter } from "../src/components/ContextMeter";
+import { ModelContextSettings } from "../src/components/ModelContextSettings";
+function showSettings() { act(() => root.render(createElement(ModelContextSettings))); }
 let root: Root;
 afterEach(() => { if (root) act(() => root.unmount()); document.body.innerHTML = ""; vi.unstubAllGlobals(); fake.running = false; fake.provider = null; fake.limit = undefined; fake.windows = null; fake.quota = null; vi.clearAllMocks(); });
 it("offers native compaction for an idle Pi chat and keeps it disabled while running", () => {
@@ -34,6 +36,7 @@ it("offers native compaction for an idle Pi chat and keeps it disabled while run
   act(() => root.render(createElement(ContextMeter)));
   act(() => document.querySelector<HTMLButtonElement>(".context-trigger")!.click());
   const button = [...document.querySelectorAll("button")].find(b => b.textContent === "Сжать сейчас")!;
+  expect(document.querySelector('.context-popover input')).toBeNull();
   expect(button.disabled).toBe(false); act(() => button.click());
   expect(fake.compact).toHaveBeenCalledWith("pi-chat");
   fake.running = true; act(() => root.render(createElement(ContextMeter)));
@@ -48,6 +51,8 @@ it("shows monthly Enki consumption and the configured limit next to the context 
   const node = document.createElement("div"); document.body.append(node); root = createRoot(node);
   act(() => root.render(createElement(ContextMeter)));
   act(() => document.querySelector<HTMLButtonElement>(".context-trigger")!.click());
+  expect(document.querySelector('.context-popover input')).toBeNull();
+  showSettings();
   await act(async () => { await Promise.resolve(); });
   expect(document.body.textContent).toContain("Месячный расход · Kimi For Coding");
   expect(document.body.textContent).toContain("4\u00A0000");
@@ -62,7 +67,7 @@ it("shows monthly Enki consumption and the configured limit next to the context 
   });
   expect(fake.setMonthlyLimit).toHaveBeenCalledWith("kimi-coding", 10000);
   // Пользователь задал лимит: теперь появляются проценты и остаток.
-  fake.limit = 10000; await act(async () => root.render(createElement(ContextMeter)));
+  fake.limit = 10000; await act(async () => root.render(createElement(ModelContextSettings)));
   expect(document.body.textContent).toContain("Осталось до лимита");
   expect(document.body.textContent).toContain("6\u00A0000");
   expect(document.body.textContent).toContain("Месяц 40%");
@@ -76,12 +81,16 @@ it("says an undeclared context window is a runtime default, not the model's limi
   const node = document.createElement("div"); document.body.append(node); root = createRoot(node);
   act(() => root.render(createElement(ContextMeter)));
   act(() => document.querySelector<HTMLButtonElement>(".context-trigger")!.click());
+  expect(document.querySelector('.context-popover input')).toBeNull();
+  expect(document.querySelector('.context-popover')!.textContent!.length).toBeLessThan(180);
+  expect(document.body.textContent).toContain('Резервное окно');
+  showSettings();
   const text = document.body.textContent ?? "";
   expect(text).toContain("значение среды выполнения по умолчанию");
   expect(text).toContain("не указаны contextWindow и maxTokens");
   expect(text).toContain("Сжатие выполняет сама среда выполнения, а не провайдер");
   fake.model = { id: "gpt-6-sol", providerID: "kz-codex", name: "gpt-6-sol", limit: { context: 400_000, output: 128_000 } };
-  act(() => root.render(createElement(ContextMeter)));
+  showSettings();
   expect(document.body.textContent ?? "").not.toContain("значение среды выполнения по умолчанию");
 });
 
@@ -98,6 +107,7 @@ it("writes declared limits through the runtime writer and never guesses them", a
   const node = document.createElement("div"); document.body.append(node); root = createRoot(node);
   act(() => root.render(createElement(ContextMeter)));
   act(() => document.querySelector<HTMLButtonElement>(".context-trigger")!.click());
+  showSettings();
   const field = (label: string) => document.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
   const type = (input: HTMLInputElement, value: string) => act(() => {
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
@@ -133,6 +143,7 @@ it("refuses to edit limits while imported settings own models.json", async () =>
   const node = document.createElement("div"); document.body.append(node); root = createRoot(node);
   act(() => root.render(createElement(ContextMeter)));
   act(() => document.querySelector<HTMLButtonElement>(".context-trigger")!.click());
+  showSettings();
   const values = { "Окно контекста модели в токенах": "400000", "Предел ответа модели в токенах": "128000" };
   for (const [label, value] of Object.entries(values)) act(() => {
     const input = document.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
@@ -152,6 +163,7 @@ it("does not pretend a provider without an official quota API is still loading",
   const node = document.createElement("div"); document.body.append(node); root = createRoot(node);
   act(() => root.render(createElement(ContextMeter)));
   act(() => document.querySelector<HTMLButtonElement>(".context-trigger")!.click());
+  showSettings();
   await act(async () => { await Promise.resolve(); });
   const text = document.body.textContent ?? "";
   expect(text).toContain("Квота провайдера · openrouter");
@@ -170,6 +182,7 @@ it("shows DeepSeek's official monetary balance without inventing a token quota",
   const node = document.createElement("div"); document.body.append(node); root = createRoot(node);
   act(() => root.render(createElement(ContextMeter)));
   act(() => document.querySelector<HTMLButtonElement>(".context-trigger")!.click());
+  showSettings();
   await act(async () => { await Promise.resolve(); await Promise.resolve(); });
   const text = document.body.textContent ?? "";
   expect(text).toContain("Официальный баланс · DeepSeek");
@@ -196,6 +209,7 @@ it("shows the provider's own quota when it answers, with reset times", async () 
   const node = document.createElement("div"); document.body.append(node); root = createRoot(node);
   act(() => root.render(createElement(ContextMeter)));
   act(() => document.querySelector<HTMLButtonElement>(".context-trigger")!.click());
+  showSettings();
   await act(async () => { await Promise.resolve(); await Promise.resolve(); });
   const text = document.body.textContent ?? "";
   expect(text).toContain("Квота подписки · Kimi For Coding");

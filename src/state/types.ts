@@ -57,6 +57,7 @@ export interface UiState {
   sendError: string | null;
   vcs: VcsInfo | null;
   settingsOpen: boolean;
+  openModelContext?: boolean;
   browserOpen: boolean;
   contextOpen: boolean;
   revealMessage: { server: string; directory: string | null; sessionID: string; messageID: string } | null;

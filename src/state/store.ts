@@ -4302,7 +4302,7 @@ class Store {
   // ---------- ui helpers ----------
 
   setUi(patch: Partial<UiState>): void {
-    this.patchUi(patch);
+    this.patchUi(patch.settingsOpen === false ? {...patch, openModelContext:false} : patch);
     if (patch.settingsOpen === false) this.markReadIfViewing();
   }
 

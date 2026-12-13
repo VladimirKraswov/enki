@@ -28,6 +28,7 @@ import { archiveWireId, projectArchiveMessages } from "../legacy/wire-projection
 import { CutoverJournal, type CutoverSessionRef, type CutoverTarget } from "../migration/cutover.ts";
 import { McpPool } from "../mcp/pool.ts";
 import { ConfigProjection, userModelsPresent, type ConfigStatus } from "../models/config.ts";
+import { applyPendingContext } from '../models/pending-context.ts';
 import { VaultCredentialStore } from "../models/credentials.ts";
 import { adoptAgentDirCredentials as adoptCredentials, adoptProviderCredentials } from "../models/import-credentials.ts";
 import { HubLeases } from "../models/hub.ts";
@@ -217,6 +218,10 @@ export class Runtime {
         runtime.configProjection = await ConfigProjection.load(runtime.config.broker, { agentDir: runtime.paths.agentDir, signal: config.signal });
       config.signal?.throwIfAborted();
       const projection = runtime.configProjection;
+      if (!config.modelRuntime && config.credentials === 'vault' && config.host === 'local' && projection.state === 'none' &&
+          applyPendingContext(runtime.paths.agentDir) === 'rejected') {
+        console.warn('Enki: не удалось применить отложенные окна моделей. Проверьте настройки контекста.');
+      }
       runtime.modelRuntime = config.modelRuntime ?? await createModelRuntime({
         agentDir: runtime.paths.agentDir,
         credentials: config.credentials === "vault" ? { kind: "vault", store: new VaultCredentialStore(runtime.config.broker, projection) } : config.credentials === "memory" ? { kind: "memory" } : { kind: "agent-dir" },

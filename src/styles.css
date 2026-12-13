@@ -2202,6 +2202,14 @@ kbd {
   padding: 16px;
   box-shadow: 0 12px 40px #0006;
 }
+.context-popover .btn-row { display:flex; flex-wrap:wrap; gap:6px; margin-top:12px; }
+.context-settings .setting-card { display:grid; grid-template-columns:minmax(0,1fr); gap:12px; padding:16px; overflow-wrap:anywhere; }
+.context-settings :is(input,select,label,.kv) { min-width:0; max-width:100%; }
+.context-settings select { display:block; width:100%; margin-top:6px; }
+.context-settings .kv { flex-wrap:wrap; gap:6px; }
+.context-settings .model-limits-row { margin:10px 0; }
+.context-settings p { margin:0; color:var(--text-dim); }
+.context-settings .model-limits-error { color:var(--err); }
 .context-popover strong {
   display: block;
   margin-bottom: 12px;
