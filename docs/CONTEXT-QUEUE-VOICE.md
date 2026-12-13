@@ -27,6 +27,8 @@ that runtime; the window only displays state and forwards explicit user intent.
 
 ## Context
 
+В активном чате обычные промежуточные сообщения и текущий статус видны сразу. «Ход работы» раскрывает команды и шаги; пользовательский выбор сохраняется при обновлении ответа. Отдельный блок Markdown с меткой `enki-details` отображается как «Технические подробности»: нажатие или Enter показывает исходный диагностический текст без выполнения HTML. Вопросы, риски и необходимые действия должны оставаться в основном тексте.
+
 The SDK owns automatic compaction, configured per runtime in
 `Настройки → Агент Enki → Среда выполнения` (on/off; reserve and recent-tail
 budgets). Enki never erases messages: a compaction or branch summary is shown as

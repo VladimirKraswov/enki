@@ -227,12 +227,14 @@ export const AssistantMessageView = memo(function AssistantMessageView({
   message,
   active = false,
   historicalError = false,
+  foldTrace = false,
 }: {
   sessionId: string;
   message: AssistantMessage;
   active?: boolean;
   /** A later assistant step already continued this turn. */
   historicalError?: boolean;
+  foldTrace?: boolean;
 }) {
   const ids = useMemo(() => [message.id], [message.id]);
   const stalled = useConnectionStalled();
@@ -253,10 +255,10 @@ export const AssistantMessageView = memo(function AssistantMessageView({
   return (
     <div className="msg-assistant" data-scroll-anchor={`message:${message.id}`}>
       {groupToolActivities(parts).map(item => item.kind === 'tools'
-        ? <div key={`tools:${item.parts[0]?.id}`} data-scroll-anchor={`part:${item.parts[0]?.id}`}>
+        ? <div hidden={foldTrace} key={`tools:${item.parts[0]?.id}`} data-scroll-anchor={`part:${item.parts[0]?.id}`}>
           {item.parts.length === 1 ? <ToolPartView part={item.parts[0]} evidence={evidence}/> : <ToolActivityGroup parts={item.parts} label={item.label} evidence={evidence}/>}
         </div>
-        : <div key={item.part.id} data-scroll-anchor={`part:${item.part.id}`}><PartView part={item.part} evidence={evidence} /></div>)}
+        : <div hidden={foldTrace && item.part.type === 'reasoning'} key={item.part.id} data-scroll-anchor={`part:${item.part.id}`}><PartView part={item.part} evidence={evidence} /></div>)}
       {running && parts.length === 0 && (
         <div className="status-line">
           <span className="tool-spinner" /> Работаю…
@@ -293,8 +295,8 @@ export const AssistantTurnView = memo(function AssistantTurnView({sessionId, mes
   const last = messages[messages.length - 1];
   const parts = snapshot.parts.filter(p => p.messageID === last.id);
   const hasFinal = finalAnswer(last, parts);
-  // Only history opened after completion starts folded. Never collapse a reader's live progress.
-  const [expanded, setExpanded] = useState(() => (progressKey ? progressState?.[progressKey] : undefined) ?? (!last.summary && (active || !hasFinal)));
+  // Keep readable updates visible; opt in to the underlying work trace.
+  const [expanded, setExpanded] = useState(() => (progressKey ? progressState?.[progressKey] : undefined) ?? (!active && !last.summary && !hasFinal));
   useEffect(() => { if (progressState && progressKey) progressState[progressKey] = expanded; }, [progressState, progressKey, expanded]);
   const progress = hasFinal ? messages.slice(0, -1) : messages;
   const allParts = snapshot.parts;
@@ -383,7 +385,7 @@ export const AssistantTurnView = memo(function AssistantTurnView({sessionId, mes
         if (visible) visited.current.add(m.id);
         return <div key={m.id} id={`${regionId}-${m.id}`} data-message-id={m.id} className={isFinal ? `turn-answer${progress.length ? ' after-progress' : ''}` : 'turn-step'}
           hidden={!visible}>
-          {(visible || visited.current.has(m.id)) && <AssistantMessageView sessionId={sessionId} message={m} active={active && !terminal} historicalError={historicalError} />}
+          {(visible || visited.current.has(m.id)) && <AssistantMessageView sessionId={sessionId} message={m} active={active && !terminal} foldTrace={!expanded && !isFinal} historicalError={historicalError} />}
         </div>;
       })}
       {repeatedConnectionFailures.length > 0 && <div className="msg-error" role="alert">

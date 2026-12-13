@@ -2858,6 +2858,9 @@ kbd {
 .turn-skill-badge svg { flex:none; color:var(--accent); }
 .turn-progress-toggle { display:flex; align-items:center; gap:9px; flex-wrap:wrap; width:100%; text-align:left; padding:6px 0; background:none; border:0; color:var(--text-dim); font-size: 0.857143rem; cursor:pointer; }
 .turn-progress-toggle:hover { color:var(--text); }
+.progress-details summary { cursor:pointer; color:var(--text-dim); width:fit-content; padding-block:.45em; }
+.progress-details summary:hover, .progress-details summary:focus-visible { color:var(--text); }
+.progress-details pre { white-space:pre-wrap; overflow-wrap:anywhere; }
 .tool-activity-list { display:flex; flex-direction:column; gap:2px; padding-left:10px; border-left:1px solid var(--border); }
 .tool-activity-list > .fold { margin:0; }
 .composer-change-summary { display:flex; align-items:center; gap:6px; width:max-content; max-width:100%; margin:0 auto 7px; padding:5px 11px; border:1px solid var(--border); border-radius:999px; background:var(--panel); color:var(--text-dim); font-size:.78rem; cursor:pointer; }

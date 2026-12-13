@@ -61,6 +61,14 @@ it('keeps a substantive answer visible when the model calls a tool afterwards',a
  expect(document.body.textContent).toContain('Жду вашего решения.');
 });
 
+it('leaves the result outside the closed diagnostics and treats log text literally',async()=>{
+ parts('a',[{text:'Нашёл причину. Дальше проверю исправление.\n\n```enki-details\nerror fixture <button>not a control</button>\n```'}]); mount([message('a')],true);
+ await vi.waitFor(()=>expect(document.querySelector('.progress-details summary')?.textContent).toBe('Технические подробности'));
+ const details=document.querySelector<HTMLDetailsElement>('.progress-details')!;
+ expect(details.open).toBe(false);expect(details.querySelector('button')).toBeNull();expect(details.querySelector('pre')?.textContent).toContain('<button>');
+ expect(document.querySelector('.turn-step .md p')?.closest('details,[hidden]')).toBeNull();
+});
+
 it('renders a completed task with one final copy/footer and readable, expandable progress',async()=>{
  const clipboard=vi.fn().mockResolvedValue(undefined);Object.defineProperty(navigator,'clipboard',{value:{writeText:clipboard},configurable:true});
  parts('a',[{type:'reasoning',text:'Thinking privately'},{text:'Проверяю сборку'},{type:'tool',tool:'bash',state:{status:'completed',title:'npm test',input:{command:'npm test',description:'Проверка тестов'},output:'PASS',time:{start:100,end:101}}}]);
@@ -79,7 +87,9 @@ it('renders a completed task with one final copy/footer and readable, expandable
 });
 it('keeps live history open and existing anchors/folds intact when the final answer arrives',()=>{
  parts('a',[{type:'reasoning',text:'Reasoning'},{text:'Doing work'}]);mount([message('a')],true);
- act(()=>(document.querySelector('.reasoning button') as HTMLButtonElement).click());
+ expect(toggle().getAttribute('aria-expanded')).toBe('false');
+ expect(document.querySelector('.reasoning button')?.closest('[hidden]')).not.toBeNull();
+ act(()=>toggle().click());act(()=>(document.querySelector('.reasoning button') as HTMLButtonElement).click());
  const step=document.querySelector('[data-scroll-anchor="message:a"]');
  parts('b',[{text:'Final answer'}]);mount([message('a'),message('b','stop')]);
  expect(toggle().getAttribute('aria-expanded')).toBe('true');expect(document.querySelector('[data-scroll-anchor="message:a"]')).toBe(step);
@@ -87,7 +97,7 @@ it('keeps live history open and existing anchors/folds intact when the final ans
 });
 it('keeps explicit collapse through updates while surfacing tool errors and aborted/budget-limited turns',()=>{
  parts('a',[{type:'tool',tool:'bash',state:{status:'error',error:'FAIL'}}]);mount([message('a')],true);
- act(()=>toggle().click());parts('b',[{text:'Partial answer'}]);mount([message('a'),{...message('b','length')}]);
+ act(()=>toggle().click());act(()=>toggle().click());parts('b',[{text:'Partial answer'}]);mount([message('a'),{...message('b','length')}]);
  expect(toggle().getAttribute('aria-expanded')).toBe('false');expect(toggle().textContent).toContain('Ошибок инструментов: 1');
  expect(document.querySelector('.finish-note')?.closest('[hidden]')).toBeNull();expect(document.querySelector('.turn-answer')).toBeNull();
  mount([message('a'),{...message('b','stop'),error:{name:'MessageAbortedError'}}]);
@@ -105,13 +115,13 @@ it('does not keep an abort banner after a later assistant step continues the tur
 
 it('does not show a final copy or phantom whitespace for an in-progress tool-only step',()=>{
  parts('a',[{type:'step-start'},{text:'\n\n'},{type:'tool',tool:'bash',state:{status:'running'}},{type:'step-finish'}]);mount([{...message('a'),time:{created:1000},finish:undefined}],true);
+ expect(toggle().getAttribute('aria-expanded')).toBe('false');act(()=>toggle().click());
  expect(document.querySelectorAll('.msg-assistant > [data-scroll-anchor]')).toHaveLength(1);
  expect(document.querySelector('.message-footer')).toBeNull();expect(document.querySelector('.turn-answer')).toBeNull();
 });
 it('names a running shell tool even when the work trace is collapsed',()=>{
  parts('a',[{type:'tool',tool:'bash',state:{status:'running',time:{start:1000}}}]);
  mount([message('a')],true);
- act(()=>toggle().click());
  expect(toggle().getAttribute('aria-expanded')).toBe('false');
  expect(toggle().textContent).toContain('Выполняю команду');
  parts('a',[{type:'tool',tool:'bash',state:{status:'completed',time:{start:1000,end:2000}}}]);
@@ -122,7 +132,7 @@ it('restores the user disclosure state when returning to a conversation',()=>{
  const progressState:Record<string,boolean>={};parts('a',[{text:'Reading progress'}]);
  mount([message('a')],true);
  act(()=>root!.render(createElement(AssistantTurnView,{sessionId:'s',messages:[message('a')],active:true,progressState,progressKey:'turn:u'})));
- expect(progressState['turn:u']).toBe(true);
+ expect(progressState['turn:u']).toBe(false);act(()=>toggle().click());expect(progressState['turn:u']).toBe(true);
  act(()=>root!.unmount());root=undefined;
  parts('b',[{text:'Done'}]);mount([message('a'),message('b','stop')]);
  // A different key simulates the conversation component remount on navigation.
@@ -200,7 +210,7 @@ it('does not serialize a large tool input while its card is closed',()=>{
  const serialize=vi.fn(()=>({command:'large data'}));
  parts('a',[{type:'tool',tool:'bash',state:{status:'completed',input:{toJSON:serialize},output:'PASS'}}]);
  mount([message('a')],true);
- expect(serialize).not.toHaveBeenCalled();
+ act(()=>toggle().click());expect(serialize).not.toHaveBeenCalled();
  act(()=>(document.querySelector('.tool .fold-head') as HTMLButtonElement).click());
  expect(serialize).toHaveBeenCalledOnce();expect(document.querySelector('.fold-body')?.textContent).toContain('large data');
 });

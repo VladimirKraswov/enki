@@ -57,6 +57,7 @@ const components:Components={
    const text=code.children.map(n=>n.type==='text'?n.value:'').join('').replace(/\n$/,'');
    const classes=Array.isArray(code.properties.className)?code.properties.className:[];
    const language=String(classes.find(x=>String(x).startsWith('language-'))??'').slice(9);
+   if(language==='enki-details') return <details className="progress-details"><summary>Технические подробности</summary><pre tabIndex={0}>{text}</pre></details>;
    return <CodeBlock code={text} language={language}/>;
   }
   return <pre>{children}</pre>;
