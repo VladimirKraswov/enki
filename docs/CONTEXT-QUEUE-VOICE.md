@@ -192,6 +192,8 @@ an uncertain one pauses for the owner to check ([schedules](SCHEDULES.md)).
 
 ## Dictation
 
+После начала записи в основном поле сообщения можно переключаться между чатами одного рабочего пространства. Надпись «Диктовка в исходный чат» показывает, что запись продолжается для первоначального черновика. Остановить её можно и в соседнем чате. Смена компьютера, закрытие интерфейса и поля отдельных вопросов не входят в этот режим.
+
 Settings accept a full transcription URL ending in `/audio/transcriptions`, model, optional language, and optional bearer API key. Compatible contract:
 
 ```

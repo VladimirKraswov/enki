@@ -1,6 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import type { InferenceProgress } from '../../src-tauri/resources/agent/src/inference-progress';
 
+export function inferenceLabel(progress: InferenceProgress) {
+  const phase = progress.phase === 'waiting' ? progress.queued ? 'Модель отвечает другому чату' : 'Ожидаю ответ сервера модели'
+    : progress.phase === 'prefill' ? 'Обрабатываю контекст' : progress.phase === 'reasoning' ? 'Модель обдумывает ответ' : 'Модель формирует ответ';
+  return progress.task === 'compaction' ? `Сжимаю историю · ${phase.toLocaleLowerCase('ru-RU')}` : phase;
+}
+
 export function InferenceStatus({ progress }: { progress: InferenceProgress }) {
   const [now, setNow] = useState(performance.now());
   const received = useRef({ request: progress.requestID, elapsed: progress.elapsedMs, at: performance.now() });
@@ -13,11 +19,7 @@ export function InferenceStatus({ progress }: { progress: InferenceProgress }) {
   const elapsed = seconds < 60 ? `${seconds} с` : `${Math.floor(seconds / 60)} мин ${seconds % 60} с`;
   const n = (value: number) => value.toLocaleString('ru-RU');
   const measured = progress.total !== undefined && progress.processed !== undefined;
-  const phaseLabel = progress.phase === 'waiting' ? progress.queued ? 'Модель отвечает другому чату'
-    : 'Ожидаю ответ сервера модели'
-    : progress.phase === 'prefill' ? 'Обрабатываю контекст'
-    : progress.phase === 'reasoning' ? 'Модель обдумывает ответ' : 'Модель формирует ответ';
-  const label = progress.task === 'compaction' ? `Сжимаю историю · ${phaseLabel.toLocaleLowerCase('ru-RU')}` : phaseLabel;
+  const label = inferenceLabel(progress);
   return <div className="inference-status" role="status" aria-label={label}>
     <div className="status-line"><span className="tool-spinner" aria-hidden />{label}<span className="inference-elapsed">{elapsed}</span></div>
     {progress.phase === 'prefill' && measured && <>

@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import type { SessionStatus } from '../api/types';
-import { InferenceStatus } from './InferenceStatus';
+import { InferenceStatus, inferenceLabel } from './InferenceStatus';
 
 export function executionPhase(input: {
   status?: SessionStatus; activeTool?: string; permission?: boolean; question?: boolean; unconfirmed?: boolean;
@@ -15,7 +15,7 @@ export function executionPhase(input: {
   if (status?.type === 'busy') {
     if (activeTool) return { kind: 'tool', title: activeTool === 'bash' || activeTool === 'powershell'
       ? 'Выполняется команда. Агент ждёт её результат.' : `Выполняется инструмент: ${activeTool}` } as const;
-    if (status.inference) return { kind: 'model', title: 'Ответ модели', progress: status.inference } as const;
+    if (status.inference) return { kind: 'model', title: inferenceLabel(status.inference), progress: status.inference } as const;
     return { kind: 'busy', title: 'Агент работает…' } as const;
   }
   if (input.outcome === 'completed') return { kind: 'settled', title: 'Runtime завершил запрос' } as const;
@@ -45,11 +45,11 @@ export function ExecutionCard({ phase, detail, children }: {
   const [open, setOpen] = useState(false);
   return <details className="execution-card" onToggle={event => setOpen(event.currentTarget.open)}>
     <summary><span className={`status-line${attention ? ' waiting-for-user' : ''}`} role={phase.kind === 'unknown' ? 'alert' : 'status'}>
-      {running && <span className="tool-spinner" aria-hidden />}{phase.title}{detail && `: ${detail}`}
+      {(running || phase.kind === 'model') && <span className="tool-spinner" aria-hidden />}{phase.title}{detail && `: ${detail}`}
     </span></summary>
     <div className="execution-detail">
       {(running || attention || phase.kind === 'waiting') && <ObservedDuration open={open} key={`${phase.kind}:${phase.kind === 'retry' || phase.kind === 'waiting' ? '' : phase.title}`} />}
-      {phase.kind === 'model' && <InferenceStatus progress={phase.progress} />}
+      {phase.kind === 'model' && open && <InferenceStatus progress={phase.progress} />}
       {phase.kind === 'unknown' && <p>Проверьте связь; не отправляйте тот же запрос повторно, пока его состояние неизвестно.</p>}
       {(phase.kind === 'question' || phase.kind === 'permission') && <p>Ответьте на карточку под этим статусом, чтобы продолжить.</p>}
       {['tool', 'retry', 'waiting', 'busy'].includes(phase.kind) && <p>Запрос уже обрабатывается. Повторная отправка не нужна.</p>}

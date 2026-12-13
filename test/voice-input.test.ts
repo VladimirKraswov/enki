@@ -85,11 +85,18 @@ it("records and transcribes even when Web Audio never resumes", async () => {
   expect(started).toHaveBeenCalledOnce();
   expect(document.querySelectorAll('button[aria-label="Остановить диктовку"]')).toHaveLength(1);
   expect(document.querySelector('button[aria-label="Отменить диктовку"]')).toBeNull();
+  const original = (await import('../src/state/prefs')).draftKey('session','/tmp');
+  for (const id of ['other','session','other']) {
+    fake.state.activeSessionId=id;
+    await act(async()=>root.render(createElement(VoiceInput,{disabled:false})));
+    expect(stop).not.toHaveBeenCalled();expect(started).toHaveBeenCalledOnce();
+    expect(document.body.textContent?.includes('в исходный чат')).toBe(id==='other');
+  }
   await click("Остановить диктовку");
   await act(async()=>{await vi.waitFor(()=>expect(stop).toHaveBeenCalledOnce());});
   expect(fake.transcribe).toHaveBeenCalledOnce();
   expect(fake.transcribe.mock.calls[0][0].size).toBe(new Blob(['first-checkpoint', 'fixture-audio']).size);
-  expect(fake.appendDictation).toHaveBeenCalledWith(expect.any(String), expect.any(String), "распознано",expect.any(String));
+  expect(fake.appendDictation).toHaveBeenCalledWith(expect.any(String), original, "распознано",expect.any(String));
   expect(stop).toHaveBeenCalledOnce();
 });
 it("keeps the composer in recording layout until cancellation completes", async () => {

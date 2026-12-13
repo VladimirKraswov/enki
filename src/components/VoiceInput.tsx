@@ -33,7 +33,11 @@ export function VoiceInput({ disabled, onActiveChange, draftTarget, holdForRecov
     const audio = useRef<AudioContext | null>(null);
     const queue = useRef<TranscriptionQueue | null>(null);
     const workspace = store.state.prefs.workspaceKey ?? store.state.prefs.endpoint;
-    const key = draftTarget ?? draftKey(store.state.activeSessionId, store.state.directory);
+    const selectedKey = draftTarget ?? draftKey(store.state.activeSessionId, store.state.directory);
+    // Pin the prompt recorder, not the visible chat. Permission requests, question
+    // answers, workspace changes and unmount still have their original cleanup.
+    const [owner, setOwner] = useState<{workspace:string; key:string} | null>(null);
+    const key = phase !== 'idle' && draftTarget === undefined && owner?.workspace === workspace ? owner.key : selectedKey;
     const scope = dictationScope(workspace, key);
     const currentScope = useRef(scope);
     currentScope.current = scope;
@@ -131,6 +135,7 @@ export function VoiceInput({ disabled, onActiveChange, draftTarget, holdForRecov
         setError(''); setRecognitionError('');
         setSeconds(0); level.current = 0;
         setNoVad(false);
+        setOwner(null);
         setPhase('requesting');
         // Resume while still in the user's click gesture; never await WebKit's
         // sometimes unresolved resume promise before starting actual recording.
@@ -180,6 +185,7 @@ export function VoiceInput({ disabled, onActiveChange, draftTarget, holdForRecov
                 void context?.close().catch(() => { });
                 return;
             }
+            if (draftTarget === undefined) setOwner({workspace,key});
             setPhase('preparing');
             const work = processor();
             const recording = new SegmentedCapture(stream, context, dictationJournal, workspace, key, settings, {
@@ -265,7 +271,7 @@ export function VoiceInput({ disabled, onActiveChange, draftTarget, holdForRecov
             <div className="voice-recording" role="status" aria-label="Надиктовка">
         {phase === 'recording' ? <>
           <VoiceWaveform level={level}/>
-          <span className="voice-ready" role="status">Можно говорить</span>
+          <span className="voice-ready" role="status">{key !== selectedKey ? 'Диктовка в исходный чат' : 'Можно говорить'}</span>
           <span className="voice-timer" title={noVad ? 'Автостоп по тишине недоступен. Остановите запись вручную.' : 'Запись остановится после минуты тишины'}>{Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')}</span>
           <button className="voice-finish voice-stop icon-btn" aria-label="Остановить диктовку" title="Остановить запись и распознать" onClick={finish}><Icon name="stop" size={14}/></button>
         </> : <>
@@ -274,7 +280,7 @@ export function VoiceInput({ disabled, onActiveChange, draftTarget, holdForRecov
             <span className="voice-preparing-bars" aria-hidden="true"><i/><i/><i/><i/><i/></span>
             <span className="voice-preparing-text">
               <b>{phase === 'requesting' ? 'Подключаю микрофон…' : phase === 'preparing' ? 'Готовлю запись…' : 'Распознаю…'}</b>
-              <small>{phase === 'transcribing' ? 'Последние фрагменты' : 'Пока не говорите'}</small>
+              <small>{key !== selectedKey ? 'Диктовка в исходный чат' : phase === 'transcribing' ? 'Последние фрагменты' : 'Пока не говорите'}</small>
             </span>
           </div>
         </>}

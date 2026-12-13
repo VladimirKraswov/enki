@@ -12,6 +12,12 @@ it('does not present an old running tool as live after loss of connection', () =
   expect(html).toContain('Проверить соединение');
 });
 
+it('shows live waiting and a spinner without expanding the card',()=>{
+ const phase=executionPhase({status:{type:'busy',inference:{requestID:'r',phase:'waiting',startedAt:0,elapsedMs:4000}}})!;
+ const html=renderToStaticMarkup(createElement(ExecutionCard,{phase}));const summary=html.split('</summary>')[0];
+ expect(summary).toContain('Ожидаю ответ сервера модели');expect(summary).toContain('tool-spinner');
+});
+
 it('prioritizes confirmed user action over other phases', () => {
   expect(executionPhase({ status: { type: 'retry' }, question: true })?.kind).toBe('question');
   expect(executionPhase({ status: { type: 'busy' }, activeTool: 'read' })?.kind).toBe('tool');
