@@ -132,6 +132,22 @@ it("continuing an archive selects the runtime's continuation with visible proven
   expect(store.state.prefs.handoffOrigins?.rt_late).toBeUndefined();
 });
 
+it('recovers missed budget changes on global stream reconnect without a write',async()=>{
+  const providerID='local-qwen', id='qwen38-flash-next';
+  const limit={context:262144,output:16384,budget:{source:'profile',reserveTokens:52429,triggerTokens:209715,keepRecentTokens:20000,policyKey:'[null,null,null]'}};
+  fx.on('GET','/providers',()=>({all:[{id:providerID,name:providerID,source:'config',models:{[id]:{id,providerID,name:id,limit}}}],connected:[providerID],default:{}}));
+  await store.setDirectory('/p');store.setModelChoice(providerID,id,'medium');
+  store.startGlobalStream(fx.backend,store.connectionGeneration);
+  const stream=fx.globalStreams.at(-1)!;
+  stream.onState?.('open');
+  expect(store.contextInfo().threshold).toBe(209715);
+  stream.onState?.('closed');
+  fx.on('GET','/settings',()=>({compaction:{enabled:true,triggerRatio:0.68}}));
+  stream.onState?.('open');
+  await vi.waitFor(()=>expect(store.contextInfo().threshold).toBe(178257));
+  expect(fx.made('PUT','/settings')).toEqual([]);
+});
+
 it("runtime.settings from the current runtime reaches settings consumers without any write", async () => {
   await store.setDirectory("/p");
   const seen = vi.fn();

@@ -48,7 +48,7 @@ import { applyHeaders, type ConfigProjection } from "../models/config.ts";
 import { InferenceObserver, ModelSlotQueue, stableTools } from './inference-transport.ts';
 import type { InferenceProgress } from '../inference-progress.ts';
 import { providerFetch } from "./local-transport.ts";
-import { compactionBudget, isLocalProvider, LOCAL_COMPACTION_TRIGGER_RATIO } from '../context-budget.ts';
+import { modelBudget, isLocalProvider } from '../context-budget.ts';
 
 export type SdkSession = AgentSession;
 export type SdkSessionRuntime = AgentSessionRuntime;
@@ -338,9 +338,7 @@ export async function openAgentSession(options: OpenSessionOptions): Promise<Ope
     // model at every call (including tool continuations and model switches).
     const stream = created.session.agent.streamFunction;
     const applyBudget = (model: SdkModel) => {
-      const triggerRatio = compactionPolicy?.triggerRatio
-        ?? (isLocalProvider(model.provider) ? LOCAL_COMPACTION_TRIGGER_RATIO : undefined);
-      const { reserveTokens, keepRecentTokens } = compactionBudget(model, { ...compactionPolicy, triggerRatio });
+      const { reserveTokens, keepRecentTokens } = modelBudget(model, compactionPolicy);
       settingsManager.applyOverrides({ compaction: { ...compactionPolicy, reserveTokens, keepRecentTokens } });
     };
     const applyPolicy = (policy: NonNullable<SettingsSpec['compaction']>) => {

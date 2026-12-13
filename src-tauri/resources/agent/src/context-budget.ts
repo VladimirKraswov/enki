@@ -29,3 +29,20 @@ export const LOCAL_COMPACTION_TRIGGER_RATIO = 0.68;
 export function isLocalProvider(provider: string | undefined): boolean {
   return !!provider && provider.startsWith("local-");
 }
+
+export type BudgetPolicy = NonNullable<Parameters<typeof compactionBudget>[1]>;
+export type ContextBudget = ReturnType<typeof compactionBudget> & {
+  source: 'profile' | 'catalog' | 'fallback'; policyKey: string;
+};
+export function policyKey(p: BudgetPolicy) {
+  return JSON.stringify([p.reserveTokens,p.keepRecentTokens,p.triggerRatio]);
+}
+/** Shared by SDK, public catalogue and legacy/offline UI fallback. */
+export function modelBudget(model: {provider:string; id?:string; contextWindow:number; maxTokens:number}, policy: BudgetPolicy = {}) {
+  // Only the measured Flash Next route. At 80% there are 31,949 tokens
+  // beyond the response allowance; other local profiles retain 68%.
+  const flash = model.provider === 'local-qwen' && model.id === 'qwen38-flash-next'
+    && model.contextWindow === 262144 && model.maxTokens === 16384;
+  const triggerRatio = policy.triggerRatio ?? (flash ? 0.80 : isLocalProvider(model.provider) ? LOCAL_COMPACTION_TRIGGER_RATIO : undefined);
+  return compactionBudget(model, {...policy,triggerRatio});
+}

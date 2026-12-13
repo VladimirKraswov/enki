@@ -640,11 +640,14 @@ export function buildRoutes(runtime: Runtime, relay: ClientRelayBroker | null): 
     return (projection.state === "ready" || projection.state === "blocked") && projection.modelsPath
       ? projection.modelsPath : path.join(runtime.paths.agentDir, "models.json");
   };
-  r("GET", "/providers", () => {
-    void runtime.modelAccess?.refresh();
+  const providerSnapshot = () => {
     const access = runtime.modelAccess?.snapshot();
     const first = runtime.modelRuntime.getAvailableSnapshot().find(m => !access || accessFor(access, m.provider, m.id)?.state === "available");
-    return { ...providers(runtime.modelRuntime, first ? { providerID: first.provider, modelID: first.id } : null, access, declaredLimits(modelsFile())), checking: runtime.modelAccess?.checking ?? false };
+    return { ...providers(runtime.modelRuntime, first ? { providerID: first.provider, modelID: first.id } : null, access, declaredLimits(modelsFile()), runtime.settings().compaction), checking: runtime.modelAccess?.checking ?? false };
+  };
+  r("GET", "/providers", () => {
+    void runtime.modelAccess?.refresh();
+    return providerSnapshot();
   });
   /** The provider's own quota (Kimi Code `/usages`): real 5h/weekly/monthly
    * ratios and reset times, resolved with this device's stored credentials. */
@@ -655,9 +658,7 @@ export function buildRoutes(runtime: Runtime, relay: ClientRelayBroker | null): 
   });
   r("GET", "/providers/settled", async request => {
     await runtime.modelAccess?.settled(request.signal);
-    const access = runtime.modelAccess?.snapshot();
-    const first = runtime.modelRuntime.getAvailableSnapshot().find(m => !access || accessFor(access, m.provider, m.id)?.state === "available");
-    return { ...providers(runtime.modelRuntime, first ? { providerID: first.provider, modelID: first.id } : null, access, declaredLimits(modelsFile())), checking: runtime.modelAccess?.checking ?? false };
+    return providerSnapshot();
   });
   r("POST", "/providers/refresh", async (request) => {
     const signal = AbortSignal.any([request.signal, AbortSignal.timeout(30_000)]);

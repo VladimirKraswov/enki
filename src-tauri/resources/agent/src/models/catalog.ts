@@ -6,7 +6,9 @@ import { catalogSnapshot, modelThinkingLevels, type SdkModel, type SdkModelRunti
 import { accessFor } from "./access.ts";
 import { limitProvenance, type DeclaredLimits } from "./limits.ts";
 
-export function modelInfo(model: SdkModel, limits?: DeclaredLimits): ModelInfoDTO {
+import { modelBudget, policyKey, type BudgetPolicy } from '../context-budget.ts';
+
+export function modelInfo(model: SdkModel, limits?: DeclaredLimits, policy?: BudgetPolicy): ModelInfoDTO {
   const levels = modelThinkingLevels(model).filter((level) => level !== "off");
   // Only an owner-provided `models.json` makes this answerable; built-in
   // catalogs state their own limits and need no caveat.
@@ -23,21 +25,23 @@ export function modelInfo(model: SdkModel, limits?: DeclaredLimits): ModelInfoDT
       attachment: model.input.includes("image"),
       input: { text: model.input.includes("text"), image: model.input.includes("image") },
     },
-    limit: { context: model.contextWindow, output: model.maxTokens, ...provenance },
+    limit: { context: model.contextWindow, output: model.maxTokens, ...provenance,
+      ...(policy && {budget:{...modelBudget(model,policy), policyKey:policyKey(policy),
+        source: !declared ? 'catalog' : declared.context ? 'profile' : 'fallback'}}) },
     cost: { input: model.cost.input, output: model.cost.output, cacheRead: model.cost.cacheRead, cacheWrite: model.cost.cacheWrite },
     variants: model.reasoning && levels.length ? Object.fromEntries(levels.map((level) => [level, { id: level }])) : null,
     ...(model.thinkingLevelMap ? { thinkingLevelMap: Object.fromEntries(Object.entries(model.thinkingLevelMap).map(([k, v]) => [k, v ?? null])) } : {}),
   };
 }
 
-export function providers(runtime: SdkModelRuntime, defaults: { providerID: string; modelID: string } | null, access?: Map<string, NonNullable<ModelInfoDTO["access"]>>, limits?: DeclaredLimits): ProvidersDTO {
+export function providers(runtime: SdkModelRuntime, defaults: { providerID: string; modelID: string } | null, access?: Map<string, NonNullable<ModelInfoDTO["access"]>>, limits?: DeclaredLimits, policy?: BudgetPolicy): ProvidersDTO {
   const all: ProviderDTO[] = catalogSnapshot(runtime).map((provider) => ({
     id: provider.id,
     name: provider.name,
     source: "builtin",
     ...(provider.baseUrl ? { options: { baseURL: provider.baseUrl } } : {}),
     auth: { configured: provider.configured },
-    models: Object.fromEntries(provider.models.map((model) => [model.id, { ...modelInfo(model, limits), ...(access ? { access: accessFor(access, provider.id, model.id) } : {}) }])),
+    models: Object.fromEntries(provider.models.map((model) => [model.id, { ...modelInfo(model, limits, policy), ...(access ? { access: accessFor(access, provider.id, model.id) } : {}) }])),
   }));
   return {
     all,

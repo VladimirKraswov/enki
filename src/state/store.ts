@@ -119,7 +119,7 @@ const EMPTY_MCP_STATUSES: RuntimeServerStatus[] = [];
 /** Runtime compaction settings → the context meter's thresholds. */
 function compactionOf(settings: RuntimeSettingsDTO): AppState["compaction"] {
   const c = settings.compaction;
-  return { auto: c.enabled, ...(c.reserveTokens !== undefined ? { reserved: c.reserveTokens } : {}),
+  return { auto: c.enabled, ...(c.triggerRatio !== undefined ? { triggerRatio: c.triggerRatio } : {}), ...(c.reserveTokens !== undefined ? { reserved: c.reserveTokens } : {}),
     ...(c.keepRecentTokens !== undefined ? { preserve_recent_tokens: c.keepRecentTokens } : {}) };
 }
 
@@ -4175,6 +4175,7 @@ class Store {
     const ctrl = new AbortController();
     this.globalAbort = ctrl;
     let opened = false;
+    let reconnect = 0;
     backend.subscribeAll({
       signal: ctrl.signal,
       onEvent: ({ directory, payload }) => {
@@ -4231,6 +4232,18 @@ class Store {
         this.mutate(s => ({connection: {...s.connection, globalStreamState: state === "closed" ? "closed" : state}}));
         if (state === "open") {
           if (opened) {
+            // Settings and catalogue events can be missed during a stream gap.
+            // Do not overwrite newer pushes while the snapshots are in flight.
+            const ticket = ++reconnect, previous = this.state.compaction, catalog = this.state.providers;
+            const current = () => !ctrl.signal.aborted && generation === this.connectionGeneration && backend === this.runtime && ticket === reconnect;
+            if (this.runtime && backend === this.runtime) {
+              void this.runtime.client.settings().then(settings => {
+                if (current() && previous === this.state.compaction) this.runtimeSync.settings?.(settings);
+              }).catch(() => undefined);
+              void backend.providers(ctrl.signal, null).then(snapshot => {
+                if (current() && catalog === this.state.providers) this.mutate({ providers: snapshot.all ?? [], connectedProviderIds: snapshot.connected ?? [], providerDefaults: snapshot.default ?? null, modelCatalogChecking: snapshot.checking === true });
+              }).catch(() => undefined);
+            }
             void taskScheduler().refresh();
             void this.reconcileBackgroundActivity(backend, generation);
             void this.loadRecentSessions(this.state.recentSessionList.archived);

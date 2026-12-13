@@ -1,7 +1,18 @@
 import { expect, it } from "vitest";
-import { compactionBudget, isLocalProvider, LOCAL_COMPACTION_TRIGGER_RATIO } from "../src/context-budget.ts";
+import { modelBudget, compactionBudget, isLocalProvider, LOCAL_COMPACTION_TRIGGER_RATIO } from "../src/context-budget.ts";
 
 const QWEN = { contextWindow: 262_144, maxTokens: 16_384 };
+
+it('raises only the measured Flash Next profile while preserving explicit policy and output headroom',()=>{
+  const flash = {...QWEN,provider:'local-qwen',id:'qwen38-flash-next'};
+  expect(modelBudget(flash)).toEqual({triggerTokens:209715,reserveTokens:52429,keepRecentTokens:20000});
+  expect(modelBudget(flash,{triggerRatio:0.68}).triggerTokens).toBe(178257);
+  expect(modelBudget(flash,{reserveTokens:100000}).triggerTokens).toBe(162144);
+  expect(modelBudget(flash,{triggerRatio:0.99}).triggerTokens).toBe(241664);
+  expect(modelBudget({...flash,id:'other'}).triggerTokens).toBe(178257);
+  expect(modelBudget({...flash,maxTokens:32768}).triggerTokens).toBe(178257);
+  expect(modelBudget({...flash,provider:'other'}).triggerTokens).toBe(241664);
+});
 
 it("keeps the cloud default: compaction only near the full window", () => {
   const b = compactionBudget(QWEN);

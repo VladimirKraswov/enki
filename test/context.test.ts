@@ -1,6 +1,22 @@
 import { expect, it } from "vitest";
 import { contextUsage } from "../src/state/context";
 import { emptySessionChat } from "../src/state/chatReducer";
+it('matches local SDK policy on connect, settings change, switch and reconnect', () => {
+  const local = {id:'qwen38-flash-next',providerID:'local-qwen',limit:{context:262144,output:16384}};
+  expect(contextUsage(undefined,local).threshold).toBe(178257);
+  const budget = {triggerTokens:178257,reserveTokens:83887,keepRecentTokens:20000,source:'profile' as const,policyKey:'[null,null,null]'};
+  const connected = {...local,limit:{...local.limit,budget}};
+  expect(contextUsage(undefined,connected)).toMatchObject({threshold:178257,reserve:83887,source:'profile'});
+  expect(contextUsage(undefined,connected,{reserved:100000}).threshold).toBe(162144);
+  expect(contextUsage(undefined,{...local,providerID:'cloud'}).threshold).toBe(241664);
+  const refreshed = {...connected,limit:{...connected.limit,budget:{...budget,triggerTokens:131072,reserveTokens:131072,policyKey:'[null,null,0.5]'}}};
+  expect(contextUsage(undefined,refreshed,{triggerRatio:0.5}).threshold).toBe(131072);
+  expect(contextUsage(undefined,connected).threshold).toBe(178257);
+  const chat=emptySessionChat();
+  chat.messages.a={id:'a',sessionID:'s',role:'assistant',modelID:'other',time:{created:1},tokens:{total:200000}};
+  chat.messageOrder=['a'];chat.compaction={at:2,tokensBefore:200000,tokensAfter:48000};
+  expect(contextUsage(chat,connected).used).toBeNull();
+});
 const model = {
   id: "qwen",
   providerID: "local",

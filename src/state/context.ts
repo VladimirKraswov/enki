@@ -1,10 +1,11 @@
 import type { AssistantMessage, ModelInfo } from "../api/types";
 import type { SessionChatState } from "./chatReducer";
-import { compactionBudget } from '../../src-tauri/resources/agent/src/context-budget';
+import { modelBudget, policyKey } from '../../src-tauri/resources/agent/src/context-budget';
 export interface CompactionConfig {
   auto?: boolean;
   prune?: boolean;
   reserved?: number;
+  triggerRatio?: number;
   preserve_recent_tokens?: number;
   tail_turns?: number;
 }
@@ -16,8 +17,14 @@ export function contextUsage(
   config: CompactionConfig = {},
 ) {
   const limit = model?.limit?.context ?? 0;
-  const threshold = limit ? compactionBudget({ contextWindow: limit, maxTokens: model?.limit?.output || 32000 },
-    { reserveTokens: config.reserved, keepRecentTokens: config.preserve_recent_tokens }).triggerTokens : 0;
+  const policy = {reserveTokens:config.reserved, keepRecentTokens:config.preserve_recent_tokens, triggerRatio:config.triggerRatio};
+  const reported = model?.limit?.budget;
+  // A settings event may arrive ahead of a catalogue refresh. Never reuse a stale policy.
+  const budget = reported && reported.policyKey === policyKey(policy) && reported.triggerTokens + reported.reserveTokens === limit
+    // Older runtimes without a budget still use 68% for every local model.
+    ? reported : modelBudget({provider:model?.providerID ?? '', id:reported ? model?.id : undefined,
+        contextWindow:limit, maxTokens:model?.limit?.output || 32000},policy);
+  const threshold = limit ? budget.triggerTokens : 0;
   // Rendered on every streamed delta: walk back from the tail without copying
   // the whole transcript; the newest measured reply is usually the last one.
   let latest: AssistantMessage | undefined;
@@ -40,7 +47,7 @@ export function contextUsage(
   // latest measured assistant message still describes the OLD input. Use that
   // estimate until a newer measured reply exists.
   const compacted = chat?.compaction;
-  const compactedIsNewer = !!compacted && (!latest || latest.time.created <= compacted.at || !!latest.summary);
+  const compactedIsNewer = measuredForSelected && !!compacted && (!latest || latest.time.created <= compacted.at || !!latest.summary);
   const measured = t
     ? t.total ||
       (t.input ?? 0) +
@@ -61,6 +68,8 @@ export function contextUsage(
   return {
     limit,
     threshold,
+    reserve: limit ? budget.reserveTokens : 0,
+    source: reported?.source ?? (model?.limit?.contextIsDefault ? 'fallback' : 'unknown'),
     used,
     remaining: used === null ? null : Math.max(0, threshold - used),
     percent:

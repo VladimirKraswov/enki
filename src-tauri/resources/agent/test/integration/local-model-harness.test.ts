@@ -1,6 +1,7 @@
 // Local providers get the compact per-turn policy and bounded head+tail command
 // output. This runs the REAL pinned SDK loop with a faux provider whose id has
 // the owner-configured `local-` prefix; no GPU or network is involved.
+import type { ProvidersDTO } from '../../src/protocol.ts';
 import { afterEach, expect, it } from "vitest";
 import { fauxProvider } from "@earendil-works/pi-ai";
 import { fauxAssistantMessage, fauxToolCall, withTranscript, type FauxResponseStep } from "../../src/sdk/testing.ts";
@@ -22,6 +23,20 @@ async function localHarness() {
   return faux;
 }
 const MODEL = { providerID: "local-scripted", modelID: "local-large" };
+
+it('publishes SDK budgets on initial and settled catalogues, including settings updates', async()=>{
+  await localHarness();
+  const read = async (endpoint:string) => {
+    const result=await h.request<ProvidersDTO>('GET',endpoint);
+    expect(result.status).toBe(200);
+    return result.body.all.find(p=>p.id===MODEL.providerID)?.models[MODEL.modelID].limit;
+  };
+  expect(await read('/providers')).toMatchObject({context:200000,budget:{triggerTokens:136000,reserveTokens:64000,source:'catalog'}});
+  h.runtime.saveSettings({...h.runtime.settings(),compaction:{enabled:true,reserveTokens:90000}});
+  expect(await read('/providers/settled')).toMatchObject({budget:{triggerTokens:110000,reserveTokens:90000}});
+  h.runtime.saveSettings({...h.runtime.settings(),compaction:{enabled:true,triggerRatio:0.5}});
+  expect(await read('/providers')).toMatchObject({budget:{triggerTokens:100000,reserveTokens:100000}});
+});
 
 it('local advice follows the current task, not insertion order or other directories', async () => {
   const faux = await localHarness();

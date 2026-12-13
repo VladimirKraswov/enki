@@ -8,7 +8,9 @@ export function ContextMeter() {
   const [open, setOpen] = useState(false);
   const { activeSessionId } = useAppState();
   const c = store.contextInfo(), choice = store.getModelChoice();
-  const fallback = choice && store.modelInfo(choice.providerID, choice.modelID)?.limit?.contextIsDefault;
+  const fallback = c.source === 'fallback' || (choice && store.modelInfo(choice.providerID, choice.modelID)?.limit?.contextIsDefault);
+  const origin = c.source === 'profile' ? 'Профиль' : c.source === 'catalog' ? 'Каталог' : fallback ? 'Резервное окно' : 'Контекст';
+  const budgetHint = c.limit && c.auto ? `${origin}: ${n(c.limit)} · Резерв: ${n(c.reserve)} · Порог: ${n(c.threshold)}` : origin;
   const title = `Контекст: ${n(c.used)} / ${n(c.limit)} токенов${fallback ? ' (резервное окно)' : ''}`;
   return <div className="context-meter">
     <button ref={ref} className="context-trigger" aria-label={title} title={title}
@@ -24,7 +26,7 @@ export function ContextMeter() {
     {open && <FloatingPopover anchor={ref.current} className="context-popover" role="dialog"
       label="Контекст диалога" onClose={() => setOpen(false)}>
       <div className="kv"><span>{fallback ? 'Резервное окно' : 'Контекст'}</span><b>{n(c.used)} / {n(c.limit)}</b></div>
-      <div className="kv"><span>Автосжатие</span><b>{!c.auto ? 'Выключено' : c.limit ? `при ${Math.round(c.threshold / c.limit * 100)}%` : 'Включено'}</b></div>
+      <div className="kv" title={budgetHint}><span>Автосжатие</span><b>{!c.auto ? 'Выключено' : c.limit ? `при ${Math.round(c.threshold / c.limit * 100)}%` : 'Включено'}</b></div>
       <div className="btn-row">
         {store.conversation().capabilities.compaction && <button className="btn small"
           disabled={!activeSessionId || store.isRunning() || c.compacting}

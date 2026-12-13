@@ -68,7 +68,7 @@ export interface RuntimeSettingsDTO {
   useUserPiResources: boolean;
   noDiscoveredExtensions: boolean;
   gitProgram: string | null;
-  compaction: { enabled: boolean; reserveTokens?: number; keepRecentTokens?: number };
+  compaction: { enabled: boolean; reserveTokens?: number; keepRecentTokens?: number; triggerRatio?: number };
   browserEnabled: boolean;
   /** Absent on an older runtime (then LSP followed only its config file). */
   lspEnabled?: boolean;
