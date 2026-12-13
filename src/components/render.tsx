@@ -327,21 +327,18 @@ export const AssistantTurnView = memo(function AssistantTurnView({sessionId, mes
   const imageUrls = generated.flatMap(result => result.images.map(image => image.url));
   const awaitingJob = active && !imageJobs.length && !generated.length && allParts.some(part => part.type === 'tool' && awaitingImageJob(part.state, part.tool));
   const actions = allParts.filter(p => p.type === 'tool').length;
-  const checkpoint = active ? latestCheckpoint(allParts) : undefined;
+  const written = new Set(allParts.filter(p => p.type === 'text' && !p.synthetic && !p.ignored && p.text?.trim()).map(p => p.messageID));
+  const notes = progress.filter(m => !m.summary && written.has(m.id));
+  const newestNote = notes[notes.length - 1]?.id;
+  const checkpoint = active && !newestNote ? latestCheckpoint(allParts) : undefined;
   const activitySummary = active ? [] : toolActivitySummary(allParts.filter(p => p.state?.status === 'completed'));
   const skills = usedSkills(allParts);
   const mcp = connectedMcp(allParts);
   const errors = allParts.filter(p => p.type === 'tool' && p.state?.status === 'error').length;
   const metrics = turnMetrics(messages);
   const terminal = !!last.time.completed && last.finish !== 'tool-calls' && last.finish !== 'tool_calls';
-  const connected = snapshot.connected;
-  const confirmedActive = active && connected && !snapshot.waitingForUser;
-  const runningTool = confirmedActive && !terminal && snapshot.status === 'busy' && parts.find(p =>
-    p.type === 'tool' && p.state?.status === 'running' && p.state.time?.start);
-  const toolLabel = runningTool && (runningTool.tool === 'bash' || runningTool.tool === 'powershell'
-    ? 'Выполняю команду' : 'Выполняю инструмент');
-  const label = last.summary ? 'Сжатие контекста' : active && connected && snapshot.waitingForUser ? 'Ожидает вашего ответа'
-    : confirmedActive ? toolLabel || 'Работаю' : active ? 'Ожидаю подтверждения состояния' : 'Ход работы';
+  // The live phase (and any request for user input) belongs to ExecutionCard.
+  const label = last.summary ? 'Сжатие контекста' : notes.length > 1 ? 'Предыдущие шаги и подробности' : 'Ход работы';
   const toggle = () => {
     // Explicit disclosure is reader navigation, not new streaming content to follow to the tail.
     document.getElementById(regionId)?.dispatchEvent(new Event('conversation-disclosure', {bubbles:true}));
@@ -361,10 +358,9 @@ export const AssistantTurnView = memo(function AssistantTurnView({sessionId, mes
     </ul>}
     {progress.length > 0 && <button className="turn-progress-toggle" data-scroll-anchor={`disclosure:${progressKey ?? messages[0].id}`} aria-expanded={expanded} aria-controls={regionId} onClick={toggle}>
       <span className={`turn-chevron${expanded ? ' expanded' : ''}`} aria-hidden>›</span>
-      {confirmedActive && <span className="tool-spinner" aria-hidden />}
       <span>{label}</span>{active ? checkpoint && <span className="turn-count turn-activity-summary">{checkpoint}</span> : actions > 0 && <span className="turn-count turn-activity-summary">{activitySummary.join(' · ') || `${actions} действий`}</span>}
-      {partial && <span className="turn-count">продолжение</span>}
-      {errors > 0 && <span className="turn-tool-errors">Ошибок инструментов: {errors}</span>}
+      {partial && expanded && <span className="turn-count">Показана часть истории</span>}
+      {errors > 0 && (expanded || (!active && !hasFinal)) && <span className="turn-tool-errors">Ошибок инструментов: {errors}</span>}
     </button>}
     <div id={regionId} className="turn-content">
       {recoveredFailures.length > 0 && <details className="msg-meta recovered-model-errors">
@@ -381,7 +377,7 @@ export const AssistantTurnView = memo(function AssistantTurnView({sessionId, mes
         // A step where the assistant actually wrote an answer is content, not work
         // trace: folding it away hides substantive replies merely because the model
         // called one more tool afterwards.
-        const wroteAnswer = !m.summary && !!answerText(allParts.filter(pt => pt.messageID === m.id)).trim();
+        const wroteAnswer = !m.summary && written.has(m.id) && (m.id === newestNote || !!m.error || !active);
         const visible = isFinal || expanded || problem || wroteAnswer;
         if (visible) visited.current.add(m.id);
         return <div key={m.id} id={`${regionId}-${m.id}`} data-message-id={m.id} className={isFinal ? `turn-answer${progress.length ? ' after-progress' : ''}` : 'turn-step'}

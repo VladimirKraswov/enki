@@ -76,6 +76,15 @@ it('shows one confirmed checkpoint in the closed active turn, not tool input or 
  expect(toggle().textContent).toContain('Получен результат команды');expect(toggle().textContent).not.toMatch(/ChatView|private|прошла/);
 });
 
+it('keeps only the latest live update on stage and restores earlier notes and tool failures on demand',async()=>{
+ parts('a',[{text:'Сначала проверил загрузку.'},{type:'tool',tool:'edit',state:{status:'error',error:'fixture failure'}}]);
+ parts('b',[{text:'Нашёл расхождение. Теперь проверяю выход.'}]);mount([message('a'),message('b')],true);
+ await vi.waitFor(()=>expect(document.querySelector('[data-message-id="b"]')?.textContent).toContain('проверяю выход'));
+ expect(document.querySelector('[data-message-id="a"]')?.hasAttribute('hidden')).toBe(true);
+ expect(toggle().textContent).not.toMatch(/Работаю|Ошибок инструментов|продолжение/);expect(toggle().querySelector('.tool-spinner')).toBeNull();
+ act(()=>toggle().click());expect(document.querySelector('[data-message-id="a"]')?.hasAttribute('hidden')).toBe(false);expect(toggle().textContent).toContain('Ошибок инструментов: 1');
+});
+
 it('renders a completed task with one final copy/footer and readable, expandable progress',async()=>{
  const clipboard=vi.fn().mockResolvedValue(undefined);Object.defineProperty(navigator,'clipboard',{value:{writeText:clipboard},configurable:true});
  parts('a',[{type:'reasoning',text:'Thinking privately'},{text:'Проверяю сборку'},{type:'tool',tool:'bash',state:{status:'completed',title:'npm test',input:{command:'npm test',description:'Проверка тестов'},output:'PASS',time:{start:100,end:101}}}]);
@@ -126,11 +135,11 @@ it('does not show a final copy or phantom whitespace for an in-progress tool-onl
  expect(document.querySelectorAll('.msg-assistant > [data-scroll-anchor]')).toHaveLength(1);
  expect(document.querySelector('.message-footer')).toBeNull();expect(document.querySelector('.turn-answer')).toBeNull();
 });
-it('names a running shell tool even when the work trace is collapsed',()=>{
+it('leaves live command status to ExecutionCard while the disclosure describes history',()=>{
  parts('a',[{type:'tool',tool:'bash',state:{status:'running',time:{start:1000}}}]);
  mount([message('a')],true);
  expect(toggle().getAttribute('aria-expanded')).toBe('false');
- expect(toggle().textContent).toContain('Выполняю команду');
+ expect(toggle().textContent).toBe('›Ход работы');expect(toggle().querySelector('.tool-spinner')).toBeNull();
  parts('a',[{type:'tool',tool:'bash',state:{status:'completed',time:{start:1000,end:2000}}}]);
  mount([{...message('a')}],true);
  expect(toggle().textContent).not.toContain('Выполняю команду');
