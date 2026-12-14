@@ -298,11 +298,11 @@ export function taskExtension(current:()=>{task:TaskState;goal?:FinishGoal;last?
       const {task,goal}=active;
       const contract=task.contract;
       if(!compacted&&!task.restored&&!task.data.changes.length){
-        if(!contract.format&&!contract.tools&&!contract.target)return;
+        if(!contract.format&&contract.tools?.length!==0&&!contract.target)return;
         const messages=[...event.messages],i=messages.findLastIndex(m=>m.role==='user'),user=messages[i];
         if(user?.role!=='user')return;
         const content=typeof user.content==='string'?[{type:'text' as const,text:user.content}]:user.content;
-        const hint=[contract.tools?.length===0?'Ответь по тексту, инструменты не нужны.':'',contract.target?'Перед правкой прочитай указанный файл через read. Чтение не заменяет правку.':'',contract.format?'Итог строго в запрошенном формате без пояснений и Markdown. Не утверждай неподтверждённый успех.':''].filter(Boolean).join(' ');
+        const hint=[contract.tools?.length===0?'Без инструментов.':'',contract.target?'Перед правкой нужен read. Чтение не заменяет правку.':'',contract.format?'Соблюдай формат без пояснений. Не заявляй непроверенный успех.':''].filter(Boolean).join(' ');
         messages[i]={...user,content:[...content,{type:'text',text:`Ограничения текущей задачи: ${hint}`}]};
         return {messages};
       }
