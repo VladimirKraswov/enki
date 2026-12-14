@@ -14,7 +14,7 @@ const CODE_LIMIT = "Код слишком большой. Лимит — 8 Ки�
 const RESULT_LIMIT = "Результат слишком большой. Верните краткий объект до 64 КиБ UTF-8.";
 const SERVICE_ERROR = "Сервис изображений не выполнил запрос. Проверьте связь и состояние задания.";
 const TIMEOUT = "Скрипт достиг лимита времени. Если задание принято, проверьте его через $.image.status.";
-const METHODS = ["draw", "generate", "edit", "status", "get", "cancel", "inputs"];
+const METHODS = ["draw", "generate", "edit", "status", "get", "cancel", "inputs", "animate", "audit"];
 const TERMINAL = new Set(["completed", "failed", "cancelled"]);
 const JOB_ID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 /** Фразы сервиса и настроек, которые можно показать: они описывают состояние сервиса
@@ -97,6 +97,7 @@ export function makeImageApi(run, context, signal, onProgress, onVision) {
     catch (error) {
       stop(signal);
       const reason = String(error?.message ?? "");
+      if (reason.startsWith('Спрайт:')) throw new PublicError(reason.slice(0,240));
       if (/\b413\b|слишком (?:больш|велик)/i.test(reason))
         throw new PublicError("Сервис отклонил размер запроса. Уменьшите исходное изображение или параметры запроса.");
       if (reason.startsWith("Текущая модель не поддерживает Vision."))
@@ -164,6 +165,12 @@ export function makeImageApi(run, context, signal, onProgress, onVision) {
     },
     async cancel(job) { return call("cancel_image", { job_id: jobId(job) }); },
     async inputs() { return call("image_inputs", {}); },
+    async animate(opts = {}) {
+      const {vision,...result} = await call('animate_sprite',optionsOf(opts,['source','size','frames','motions','fps','hip','split','shoulder','view']));
+      if (vision?.length) onVision?.(vision);
+      return result;
+    },
+    async audit(opts = {}) { return call('audit_sheet',optionsOf(opts,['source','frames','loop'])); },
     async draw(prompt, opts = {}) {
       opts = optionsOf(opts, [...GENERATED_OPTIONS, "preset", "include_vision"]);
       const { include_vision, ...generation } = opts;
@@ -379,5 +386,6 @@ export async function execute(code, run, context, signal, options = {}) {
 export const MANIFEST = `Code Mode выполняет тело async-функции с SDK $.image. Лимит кода 8 КиБ UTF-8, результата 64 КиБ UTF-8.
   await $.image.draw(prompt, {quality, preset, width, height, seed, variants, request_key, include_vision}) — создать, дождаться и получить результат. Успех: {id,state:"completed",enkiImages:1,status:"completed",images:[{name,url,width,height}]}. Отказ или отмена возвращают состояние задания. При истечении ожидания возвращается {id,state:"pending",progress} с объяснением по замерам сервиса: задание не отменяется, проверьте его через status и get. Для долгой best-генерации сначала используйте generate, затем отдельные status и get.
   await $.image.generate(prompt, {quality, preset, width, height, seed, variants, request_key}) — как и draw, вместо размеров принимает preset: draft (512), detail (1024), hd (1536×1024, fast, один кадр), icon или sprite (512). Для PNG с альфой начните описание с «@cutout »; для отделения готового объекта без перерисовки — edit('@isolate',{source:'latest'}). Лента движения — в «Студии PNG» — создать задание. await $.image.edit(instruction, {source,strength,quality,width,height,seed,variants,request_key}) — создать правку. strength 0…1 смешивает готовую правку с исходником: 1 (или без него) — полная правка, 0.2 оставляет почти весь исходник, середина — полутень; измерено на движке. Оба возвращают {id,state}. source: "latest" или "attachment:N".
+  await $.image.animate({source:'latest',motions:['idle','walk','run','jump','fall','land'],size:96,frames:8,fps:12}) — локальные PNG-ленты из одного прозрачного персонажа с раздельными ногами и руками у боков. source также attachment:1–4 (RGBA PNG). Не рисуй лист поз. view: 'front' (по умолчанию) или 'side' для бега вправо. Высоты shoulder,hip и центр между ног split — доли силуэта. 4–12 кадров, 32–256 px, ширина ≤2048. Два комплекта на сообщение, latest остаётся эталоном. Проверка чужой горизонтальной ленты: await $.image.audit({source:'attachment:1',frames:8,loop:true}).
   await $.image.status(job, waitSeconds) — состояние с progress.phase, progress.step, progress.steps, progress.percent, progress.eta_seconds и progress.preview, когда их сообщает сервис. waitSeconds: 0–20. await $.image.get(job, includeVision) — сохранить PNG и вернуть ссылки. Без флага Vision получает первый PNG текущего задания для сверки с запросом; false отключает просмотр. При явной ошибке допустима одна правка: для draw/edit/generate укажите correction_reason (до 240 символов по-русски: что не так и что меняете). Вкусовые сомнения — не повод повторять. await $.image.cancel(job) — отменить. await $.image.inputs() — доступные исходники.
   job — id строкой или объект {id}, {job_id} или {jobId}. Явно ожидайте каждый вызов SDK и возвращайте только JSON-совместимое значение.`;

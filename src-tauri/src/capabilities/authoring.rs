@@ -6,6 +6,7 @@ use std::{fs, path::Path};
 const CATALOG: &str = include_str!("../../resources/skills/create-shared-skill/scripts/catalog.py");
 const FRONTEND: &str = include_str!("../../resources/skills/frontend-implementation/SKILL.md");
 const SEARCH: &str = include_str!("../../resources/skills/reliable-web-search/SKILL.md");
+const MOTION: &str = include_str!("../../resources/skills/game-sprite-motion/SKILL.md");
 const ID: &str = "arvela-authoring";
 const SKILL: &str = include_str!("../../resources/skills/create-shared-skill/SKILL.md");
 
@@ -55,6 +56,7 @@ pub(super) fn ensure(root: &Path) -> Result<(), String> {
                 SKILL.as_bytes(),
                 CATALOG.as_bytes(),
                 SEARCH.as_bytes(),
+                MOTION.as_bytes(),
                 FRONTEND.as_bytes()
             ]
             .concat()
@@ -93,6 +95,7 @@ pub(super) fn ensure(root: &Path) -> Result<(), String> {
     for (name, expected) in [
         ("reliable-web-search", SEARCH),
         ("frontend-implementation", FRONTEND),
+        ("game-sprite-motion", MOTION),
     ] {
         let dir = source.join(name);
         private(&dir)?;

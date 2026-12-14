@@ -9,6 +9,14 @@ even if the generator stays enabled and the presence of the key does not change.
 An unexpected health status is shown as unconfirmed readiness, not as proof that
 ComfyUI is down.
 
+## Local sprite motion (2.0.281)
+
+The bundled `game-sprite-motion` skill covers planning, preparation and in-game checks. Call `return await $.image.animate({source:'latest', motions:['idle','walk','run','jump','fall','land'], size:96, frames:8, fps:12})` **before** generating the background. Use an upright isolated biped (non-interlaced 8-bit RGBA PNG), arms down and feet visibly separated. An explicit `attachment:1`–`attachment:4` is also accepted. `view:'side'` selects horizontal foot travel instead of the default front view. `hip`, `shoulder`, `split` are optional fractions of visible bounds. This is a cutout deformation rig, not pose estimation or reconstruction of hidden anatomy. Jump height comes from the game.
+
+One call returns up to six ordinary local PNG files with `clip` metadata: square cell 32–256, 4–12 cells left to right (≤2048 px total), playback 2–30 FPS, anchor and loop flag. Code Mode passes at most one strip to Vision. No HTTP generation, no replacement of `latest`, no agent loop. Two distinct local builds per message; identical parameters reuse immutable files. Local sheets are not uploaded to Hub; use them on the originating host. In chat use play/pause, step, seek and FPS controls; playback stops off screen. The older manual PNG studio remains separate.
+
+`return await $.image.audit({source:'attachment:1',frames:8,loop:true})` checks equal horizontal cells for empty frames, clipping, adjacent changes, opposite lower silhouettes, area and wrap discontinuities. These are heuristics, not proof of foot contact, anatomy or quality. For generated @cutout and @isolate images the PNG client checks the matte itself rather than just its colour type.
+
 ## HD and isolated objects (2.0.280)
 
 `preset:'hd'` samples 1536×1024 directly, not through the PNG scaler. Above 1,048,576 pixels only a single fast text-to-image request is allowed. Maximum area 1,572,864. The client checks the live contract before reserving the job.

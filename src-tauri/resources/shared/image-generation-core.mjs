@@ -108,6 +108,13 @@ export function createImages({ configFile, cwd = process.cwd(), fetcher = fetch,
       return { bytes: raw, mime: 'image/png', ref, sha256: latest.sha256, job_id: latest.job_id, width: size.width, height: size.height };
     };
 
+    if (name === 'animate_sprite' || name === 'audit_sheet') {
+      const ctx = requireContext();
+      const input = await source(args.source ?? 'latest');
+      const {animation} = await import('./animation.mjs');
+      return animation(name,args,ctx,input,signal);
+    }
+
     if (name === 'image_inputs') {
       const ctx = requireContext(), latest = await latestImage(ctx);
       const attempts = await withImageState(ctx, state => state.requests[ctx.messageID]?.length ?? 0);
@@ -193,7 +200,10 @@ export function createImages({ configFile, cwd = process.cwd(), fetcher = fetch,
         if (!raw?.length) throw Error('Сервис не вернул файл изображения');
         const url = await saveImage(cwd, args.job_id, image.name, raw);
         if (context && state.state === 'completed' && image.name === 'image-01.png') await rememberImage(context, args.job_id, image.name, raw);
-        images.push({ name: image.name, url, prompt: image.prompt, seed: image.seed, ...assertPng(raw), bytes: raw.length, ...(raw[25] === 6 || raw[25] === 4 ? { alpha:true } : {}) });
+        const cutout = image.prompt === '@isolate' || (typeof image.prompt === 'string' && image.prompt.startsWith('@cutout '));
+        const matte = cutout ? (await import('./motion-png.mjs')).matteReport(raw) : undefined;
+        images.push({ name: image.name, url, prompt: image.prompt, seed: image.seed, ...assertPng(raw), bytes: raw.length,
+          ...(raw[25] === 6 || raw[25] === 4 ? { alpha:true } : {}), ...(matte ? {matte} : {}) });
         if (args.include_vision || (auto && !vision.length)) vision.push(raw.toString('base64'));
       }
       const metadata = state.state === 'completed' && images.length

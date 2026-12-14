@@ -1,4 +1,16 @@
-export interface GeneratedImage {name:string;url:string;width?:number;height?:number;alpha?:boolean}
+export interface MotionClip {
+ motion:'idle'|'walk'|'run'|'jump'|'fall'|'land'; size:number; frames:number; fps:number; loop:boolean; anchor:number[]; warnings:string[];
+}
+export interface GeneratedImage {name:string;url:string;width?:number;height?:number;alpha?:boolean;matte?:{warning?:string|null};clip?:MotionClip}
+export function motionClip(image:GeneratedImage) {
+ const c=image.clip;
+ if(!c || !['idle','walk','run','jump','fall','land'].includes(c.motion) || !Number.isInteger(c.size) || c.size<32 || c.size>256
+   || !Number.isInteger(c.frames)||c.frames<4||c.frames>12||c.frames*c.size>2048||image.width!==c.frames*c.size||image.height!==c.size
+   || !Number.isInteger(c.fps)||c.fps<2||c.fps>30||typeof c.loop!=='boolean'||!Array.isArray(c.anchor)||c.anchor.length!==2
+   || !c.anchor.every(n=>Number.isFinite(n)&&n>=0&&n<=c.size)||!Array.isArray(c.warnings)||c.warnings.length>8
+   || !c.warnings.every(w=>typeof w==='string'&&w.length<=160))return undefined;
+ return c;
+}
 export interface ImageResult {
  enkiImages:1;status:string;images:GeneratedImage[];
  review?:{attempt:number; images_supplied:number; correction_reason?:string; previous_id?:string};

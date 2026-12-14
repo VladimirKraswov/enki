@@ -78,6 +78,18 @@ const FILES: &[(&str, &str)] = &[
         include_str!("../resources/shared/image-generation-http.mjs"),
     ),
     (
+        "animation.mjs",
+        include_str!("../resources/shared/animation.mjs"),
+    ),
+    (
+        "motion-png.mjs",
+        include_str!("../resources/shared/motion-png.mjs"),
+    ),
+    (
+        "sprite-motion.mjs",
+        include_str!("../resources/shared/sprite-motion.mjs"),
+    ),
+    (
         "image-generation-png.mjs",
         include_str!("../resources/shared/image-generation-png.mjs"),
     ),
