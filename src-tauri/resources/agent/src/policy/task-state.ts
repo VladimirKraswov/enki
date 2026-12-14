@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import {contractFor,formatMismatch,restrictPayload,type Contract} from './precision.ts';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
 import type {Database} from '../store/db.ts';
@@ -51,6 +52,49 @@ function fingerprint(root:string,file:string):string|undefined {
 }
 export function forgetTask(db:Database,session:string){db.run('DELETE FROM meta WHERE key IN (?,?)',key(session),`proofs-v1:${session}`);}
 export class TaskState {
+  contract:Contract={};
+  private original?:string;
+  private onlyRead=true;
+  recovering=false;
+  private attempted=false;
+  allowedTools(){
+    if(this.reviewing)return [];
+    if(!this.recovering)return this.contract.tools;
+    return this.attempted?[]:['edit','safe_edit'].filter(name=>!this.contract.tools||this.contract.tools.includes(name));
+  }
+  // Before the ordinary permission gate: only narrow, never approve a call.
+  restrict(name:string,input:Record<string,unknown>){
+    const allowed=this.allowedTools();
+    if(allowed&&!allowed.includes(name))return 'Инструмент не входит в ограничения текущего запроса.';
+    if(name!=='read')this.onlyRead=false;
+    if(this.recovering){
+      const target=this.contract.target;
+      if(!target||typeof input.path!=='string'||path.resolve(this.data.directory,input.path)!==path.resolve(this.data.directory,target)||
+        this.original!==fingerprint(this.data.directory,target))return 'Цель или содержимое изменились. Повтор не выполняется.';
+      this.attempted=true;
+    }
+  }
+  canResumeEdit(){
+    const file=this.contract.target;
+    return !this.recovering&&this.onlyRead&&!!file&&!!this.original&&!this.data.version&&
+      !this.analysisOnly()&&fingerprint(this.data.directory,file)===this.original&&
+      !/(?:если|сначала спроси|не (?:надо|нужно)|план|отмен|позже|подожди|согласован|разрешени)/iu.test(this.data.objective.replace(/ответь только [^,]+, если файл изменён, иначе [^\s]+$/iu,''));
+  }
+  enablePrecision(){
+    if(!this.restored&&!this.data.changes.length)this.contract=contractFor(this.data.objective);
+  }
+  needsRead(name:string,input:Record<string,unknown>){
+    const target=this.contract.target,file=input.path??input.filePath;
+    return !!target&&!this.original&&classify(name,input)==='write'&&typeof file==='string'&&
+      path.resolve(this.data.directory,file)===path.resolve(this.data.directory,target);
+  }
+  changedTarget(){
+    const file=this.contract.target;
+    if(!file)return false;
+    const rel=path.normalize(file),digest=this.data.files[rel];
+    return !!this.original&&!!digest&&digest!==this.original&&fingerprint(this.data.directory,rel)===digest;
+  }
+  mismatch(text:string){return formatMismatch(this.contract,text,this.changedTarget());}
   // Transient: the next explicit request may proceed, but never auto-continue
   // an unresolved question, failed action or denied permission on this turn.
   pauseRecovery=false;
@@ -93,6 +137,9 @@ export class TaskState {
   }
   clarify(text:string,goal?:FinishGoal){
     const s=this.data;
+    // An in-flight clarification can invalidate the expected answer but cannot
+    // silently expand the original set of tools.
+    this.contract={tools:this.contract.tools};
     s.changes=[...s.changes,clip(text)].slice(-5);s.revision++;
     if(!goal)s.requirements=[...s.requirements,clip(text)].slice(-8);
     s.constraints=[...s.constraints,...constraints(text)].slice(-8);
@@ -106,6 +153,10 @@ export class TaskState {
     s.pending.push(operation);this.save();
   }
   observe(operation:string,name:string,input:Record<string,unknown>,error:boolean){
+    if(!error&&name==='read'&&this.contract.target&&typeof input.path==='string'&&
+      path.resolve(this.data.directory,input.path)===path.resolve(this.data.directory,this.contract.target)){
+      this.original??=fingerprint(this.data.directory,this.contract.target);
+    }
     if(!error&&(name==='desktop_browser_browser_take_screenshot'||(name==='desktop_browser_browser_observe'&&input.kind==='screenshot')))this.visual=true;
     if(['bash','powershell'].includes(name)&&/\b(?:restart|reload|deploy|migrate|restore|reboot|apply|upgrade)\b/i.test(String(input.command)))this.risk=true;
     const kind=classify(name,input);if(!kind)return;
@@ -162,6 +213,9 @@ export class TaskState {
     const changed=files.some(([file,digest])=>fingerprint(s.directory,file)!==digest);
     if(changed)warnings.push('Артефакт удалён или изменён после записи.');
     const readOnly=analysisOnly(request);
+    if(this.contract.target&&!readOnly&&!this.changedTarget()){
+      enforce=true;warnings.push('Нет подтверждения изменения указанного файла. Чтение не считается правкой.');
+    }
     for(const kind of ['test','build'] as const){
       const proof=last(kind),label=kind==='test'?'Тесты':'Сборка';
       const required=!readOnly&&(kind==='test'?/(?:прогони|запусти|выполни|запустить|прогнать) (?:все )?тесты|(?:^|\n)npm test(?:\s|$)/iu:/собери проект|(?:^|\n)npm run build(?:\s|$)/iu).test(targets);
@@ -192,13 +246,32 @@ export function taskExtension(current:()=>{task:TaskState;goal?:FinishGoal;last?
     let compacted=false;
     pi.on('before_agent_start',()=>{compacted=false;});
     pi.on('session_compact',()=>{compacted=true;});
+    pi.on('before_provider_request',event=>{
+      const task=current()?.task;
+      return restrictPayload(event.payload,task?.allowedTools());
+    });
     pi.on('agent_before_settle',event=>{
       const active=current();
       if(!active||active.stopping||event.continue||event.outcome!=='completed'||active.goal||active.last?.stopReason!=='stop')return;
       const {task,last}=active;
-      if(task.reviewMode!=='strict'||task.reviewing||task.pauseRecovery||task.data.pending.length||task.data.changes.length)return;
+      if(task.reviewing||task.pauseRecovery||task.data.pending.length||task.data.changes.length)return;
       const reply=last.content.filter(c=>c.type==='text').map(c=>c.text).join(' ');
       if(!reply.trim()||/[?]|нужен ответ|нет доступа|жду |останов|не удалось|требуется|не могу|подтверждени[ея]/iu.test(reply))return;
+      if(task.canResumeEdit()&&/(?:^|\s)(?:готово|исправлено|сделано|выполнено|патч|прочитал|прочитано)(?:$|[.!\s,])/iu.test(reply)&&!/(?:нет|не |невозможно|отказ|отмен|без изменений|нельзя|уточни|ожидаю|блокиров)/iu.test(reply)){
+        task.recovering=true;
+        return {continue:true,entries:[...event.entries,{type:'custom_message',customType:'enki.edit-gap',display:false,
+          content:'Файл только прочитан. Если исходная правка однозначна, выполни её через edit или safe_edit в указанном файле. Одна попытка. Не меняй ничего другого. При сомнении укажи ограничение.'}]};
+      }
+      if(task.contract.format){
+        if(!task.mismatch(reply)||task.verify().warnings.length||task.analysisOnly()||/(?:не выполн|не сделан|не исправ|невозможно|нет данных|не знаю|не подтвержд|отказ|нельзя|неизвестно)/iu.test(reply))return;
+        // Never solicit a bare success token that the assistant did not claim.
+        if(task.contract.format==='literal'&&
+           !reply.includes(task.contract.values![0])&&!task.changedTarget())return;
+        task.reviewing=true;
+        return {continue:true,entries:[...event.entries,{type:'custom_message',customType:'enki.format',display:false,
+          content:'Исправь только формат последнего ответа по явному требованию пользователя. Не добавляй пояснений. Не меняй смысл и не заявляй неподтверждённый успех. Без инструментов и повторных действий.'}]};
+      }
+      if(task.reviewMode!=='strict')return;
       const gap=task.review();if(!gap)return;
       task.reviewing=true;task.reviewReason=gap;
       return {continue:true,entries:[...event.entries,{type:'custom_message',customType:'enki.review',display:false,content:reviewMessage(gap)}]};
@@ -223,7 +296,16 @@ export function taskExtension(current:()=>{task:TaskState;goal?:FinishGoal;last?
     pi.on('context',event=>{
       const active=current();if(!active)return;
       const {task,goal}=active;
-      if(!compacted&&!task.restored&&!task.data.changes.length)return;
+      const contract=task.contract;
+      if(!compacted&&!task.restored&&!task.data.changes.length){
+        if(!contract.format&&!contract.tools&&!contract.target)return;
+        const messages=[...event.messages],i=messages.findLastIndex(m=>m.role==='user'),user=messages[i];
+        if(user?.role!=='user')return;
+        const content=typeof user.content==='string'?[{type:'text' as const,text:user.content}]:user.content;
+        const hint=[contract.tools?.length===0?'Ответь по тексту, инструменты не нужны.':'',contract.target?'Перед правкой прочитай указанный файл через read. Чтение не заменяет правку.':'',contract.format?'Итог строго в запрошенном формате без пояснений и Markdown. Не утверждай неподтверждённый успех.':''].filter(Boolean).join(' ');
+        messages[i]={...user,content:[...content,{type:'text',text:`Ограничения текущей задачи: ${hint}`}]};
+        return {messages};
+      }
       const messages=[...event.messages],i=messages.findLastIndex(m=>m.role==='user'),user=messages[i];
       if(user?.role!=='user')return;
       const content=typeof user.content==='string'?[{type:'text' as const,text:user.content}]:user.content;

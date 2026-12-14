@@ -7,6 +7,7 @@ export interface HarnessProfile {
   tools?:'compact'|'full';
   memory?:'relevant'|'off';
   hints?:boolean;
+  precision?:'on'|'off';
   review?:'standard'|'guided'|'strict';
   threshold?:number;
   note?:string;
@@ -19,6 +20,7 @@ export function resolveHarness(profiles:readonly HarnessProfile[]|undefined,prov
   const p=profileFor(profiles,provider,id);
   const legacy=provider.startsWith('local-');
   return {
+    precision:p?.precision?p.precision==='on':provider==='local-qwen'&&id==='qwen38-flash-next',
     compact:p?.instructions?p.instructions==='compact':legacy,
     project:p?.context?p.context==='adaptive':legacy,
     compactTools:p?.tools?p.tools==='compact':legacy,
@@ -26,7 +28,7 @@ export function resolveHarness(profiles:readonly HarnessProfile[]|undefined,prov
     hints:p?.hints??false,review:p?.review??'standard',note:p?.note??'',threshold:p?.threshold,
   };
 }
-const enums:Record<string,readonly string[]>={instructions:['compact','full'],context:['adaptive','original'],tools:['compact','full'],memory:['relevant','off'],review:['standard','guided','strict']};
+const enums:Record<string,readonly string[]>={precision:['on','off'],instructions:['compact','full'],context:['adaptive','original'],tools:['compact','full'],memory:['relevant','off'],review:['standard','guided','strict']};
 export function validProfiles(value:unknown):value is HarnessProfile[]{
   if(!Array.isArray(value)||value.length>128)return false;
   const seen=new Set<string>();

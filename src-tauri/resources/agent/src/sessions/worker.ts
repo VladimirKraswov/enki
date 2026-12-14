@@ -269,8 +269,16 @@ export class SessionWorker {
       settings: deps.settings(),
       resources: { ...resources, extensions: [
         {name:'enki-review-lock',factory:pi=>{
-          pi.on('tool_call',()=>{
-            if(instance?.task?.reviewing)return {block:true,terminate:true,reason:'Ревью выполняется без инструментов.'};
+          pi.on('tool_call',event=>{
+            const task=instance?.task;
+            if(task?.reviewing)return {block:true,terminate:true,reason:'Ревью выполняется без инструментов.'};
+            if(!task)return;
+            const reason=task.restrict(event.toolName,event.input);
+            if(reason){task.pauseRecovery=true;return {block:true,terminate:true,reason};}
+            if(task.needsRead(event.toolName,event.input)){
+              task.pauseRecovery=true;
+              return {block:true,terminate:true,reason:'Для проверки правки сначала нужен read указанного файла.'};
+            }
           });
         }},
         ...resources.extensions, dictationContext(() => instance?.dictatedMessage),
@@ -287,7 +295,7 @@ export class SessionWorker {
           const task=instance.task;
           if(task){
             const {data}=task;
-            if(task.reviewing||task.pauseRecovery||data.pending.length||task.analysisOnly()||data.changes.length||data.proofs.at(-1)?.result==='failed')return;
+            if(task.reviewing||task.recovering||task.contract.target||task.contract.tools||task.contract.format||task.pauseRecovery||data.pending.length||task.analysisOnly()||data.changes.length||data.proofs.at(-1)?.result==='failed')return;
             instance.workProgress??=WorkProgress.forRequest(data.objective,{restored:task.restored,pending:data.pending.length,readOnly:false,changed:data.version>0});
           }
           if(!instance.workProgress)return;
@@ -619,7 +627,10 @@ export class SessionWorker {
       const requestText=command.payload.parts.flatMap(p=>p.type==='text'&&!p.synthetic?[p.text]:[]).join('\n');
       if(this.deps.taskStore && (resumed || !command.payload.source || command.payload.source==='manual')){
         this.task=TaskState.open({...this.deps.taskStore,session:this.id,directory:this.directory},command.id,resumed?.objective??objective??requestText,this.finishGoal);
-        this.task.reviewMode=resolveHarness(this.runtimeProfiles?.(),command.payload.model.providerID,command.payload.model.modelID).review;
+        const profile=resolveHarness(this.runtimeProfiles?.(),command.payload.model.providerID,command.payload.model.modelID);
+        this.task.reviewMode=profile.review;
+        const single=command.payload.parts.length===1?command.payload.parts[0]:undefined;
+        if(profile.precision&&!this.finishGoal&&single?.type==='text'&&!single.synthetic)this.task.enablePrecision();
         if(objective&&this.task.restored&&this.task.data.goal&&!resumed)this.finishGoal=FinishGoal.restore(this.task.data.goal);
       }
       this.goalModel = this.finishGoal ? command.payload.model : undefined;
@@ -746,11 +757,14 @@ export class SessionWorker {
     if(task&&accepted){
       try {
         const check=task.verify();
+        const reply=assistant?.content.filter(p=>p.type==='text').map(p=>p.text).join('').trim()??'';
+        const mismatch=task.mismatch(reply);
+        if(mismatch)check.summary=['Ответ не соответствует запрошенному формату.',check.summary].filter(Boolean).join(' ');
         const review=task.reviewReason??task.review();
         verification=[review,check.summary].filter(Boolean).join(' ').slice(0,420)||undefined;
         evidence=check.details;
         const claimsSuccess=assistant?.content.some(p=>p.type==='text'&&/(?:^|\s)(?:готово|выполнено|исправлено|все тесты прошли|тесты прошли|успешно собран)(?:[.!\s,]|$)/iu.test(p.text));
-        if(outcome.state==='completed'&&!stop&&!goal?.wait&&check.warnings.length&&!check.readOnly&&(goal||claimsSuccess||check.enforce)){
+        if(outcome.state==='completed'&&!stop&&!goal?.wait&&(mismatch||(check.warnings.length&&!check.readOnly&&(goal||claimsSuccess||check.enforce)))){
           outcome={commandId,state:'failed',reason:'verification',error:`Результат не подтверждён. ${check.summary}`};
         }
         task.data.status=outcome.state==='completed'&&!goal?.wait?'done':outcome.reason??outcome.state;

@@ -8,6 +8,7 @@ const choices={
   tools:['Инструменты',{compact:'Краткая диагностика и контроль повторов',full:'Стандартный вывод SDK'}],
   memory:['Память проекта',{relevant:'По теме запроса',off:'Не подсказывать уроки'}],
   hints:['Навыки и MCP',{yes:'Предлагать по задаче',no:'Только каталог'}],
+  precision:['Точность исполнения',{on:'Проверять ограничения, правку и формат',off:'Без дополнительного контроля'}],
   review:['Проверка результата',{standard:'Обычная',guided:'Сценарий и замечания',strict:'Сценарий и выборочное ревью'}],
 } as const;
 export function HarnessSettings({providerID,modelID}:ProfileTarget){
@@ -52,6 +53,7 @@ export function HarnessSettings({providerID,modelID}:ProfileTarget){
           {Object.entries(options).map(([id,title])=><option value={id} key={id}>{title}</option>)}
         </select></label>;
       })}
+      <p>Контроль точности по умолчанию включён для локальной Qwen Flash Next. Для исправления формата возможен один дополнительный ответ без инструментов.</p>
       {draft.review==='strict'&&<p>При риске или расхождении возможен один дополнительный ответ той же модели без действий. Это расходует токены.</p>}
       <label>Порог сжатия, %<input aria-label="Порог сжатия, %" type="number" min={30} max={95} step={1} placeholder="Наследовать" value={draft.threshold??''} onChange={e=>update('threshold',e.target.value?Number(e.target.value):undefined)}/></label>
       <p>От 30 до 95%. Резерв ответа может снизить фактический порог.</p>
