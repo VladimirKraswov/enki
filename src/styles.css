@@ -2866,6 +2866,8 @@ kbd {
    stays focusable (keyboard scrolling works), it simply paints nothing. */
 .chat-scroll:focus-visible, .chat-scroll:focus { outline: none; box-shadow: none; }
 .chat-inner { flex-shrink: 0; }
+.chat-inner[data-history-tail="true"] { margin-block-start: auto; }
+.history-previous-steps { align-self: center; }
 .history-message { min-width: 0; }
 .history-date { color: var(--text-faint); font-size: 0.857143rem; text-align: center; margin: 14px 0 22px; }
 .history-more { display: flex; align-items: center; gap: 8px; width: 100%; padding: 12px 0; border: 0; border-bottom: 1px solid var(--border); background: transparent; color: var(--text-dim); text-align: left; font-size: 0.928571rem; cursor: pointer; }

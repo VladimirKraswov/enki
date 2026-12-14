@@ -36,6 +36,24 @@ function append(slot:SessionChatState,id:string){slot.messageOrder.push(id);slot
 function chat(prefix:string,n:number):SessionChatState{const slot={...emptySessionChat(),status:{type:'busy'} as const};for(let i=0;i<n;i++)append(slot,prefix+i);return slot;}
 let cleanup=()=>{};
 afterEach(()=>{cleanup();vi.unstubAllGlobals();document.body.innerHTML='';fixture.listeners.clear();});
+it('keeps the live tail on tiny upward gestures over a folded turn, with explicit access to older steps',async()=>{
+ vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);vi.stubGlobal('ResizeObserver',class{observe(){}disconnect(){}});
+ const a=chat('fold',400);
+ for(const id of a.messageOrder.slice(-198))Object.assign(a.messages[id],{role:'assistant',parentID:'one'});
+ fixture.state={prefs:{endpoint:'test'},directory:'fixture',activeSessionId:'fold',chat:{sessions:{fold:a}},ui:{},connection:{streamState:'open'},historyCursors:{},olderExhausted:{}};
+ const el=document.createElement('div');document.body.append(el);const root=createRoot(el);cleanup=()=>act(()=>root.unmount());
+ act(()=>root.render(createElement(ChatView)));
+ const scroll=el.querySelector<HTMLElement>('.chat-scroll')!;
+ Object.defineProperties(scroll,{clientHeight:{value:876},scrollHeight:{value:876}});
+ const last=()=>el.querySelector<HTMLElement>('[data-message-ids]:last-of-type')?.dataset.messageIds?.split(' ').at(-1);
+ for(const deltaY of [-5,-6,-1]){
+  await act(async()=>{scroll.dispatchEvent(new WheelEvent('wheel',{deltaY,bubbles:true}));await new Promise(r=>requestAnimationFrame(r));});
+  expect(last()).toBe('fold399');
+ }
+ const button=el.querySelector<HTMLButtonElement>('.history-previous-steps');expect(button).toBeTruthy();
+ act(()=>button!.click());expect(last()).not.toBe('fold399');
+ act(()=>el.querySelector<HTMLButtonElement>('.jump-latest')!.click());expect(last()).toBe('fold399');
+});
 it('does not render visible rows for an unrelated chat delta',()=>{
  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);vi.stubGlobal('ResizeObserver',class{observe(){}disconnect(){}});
  const visible=chat('visible',60),other=chat('other',4);

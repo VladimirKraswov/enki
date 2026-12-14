@@ -78,9 +78,18 @@ function Conversation({ cacheKey }: { cacheKey: string }) {
     const index = order.indexOf(reveal.messageID);
     first.current = order[Math.max(0,Math.min(order.length-120,index-60))];
   }
-  const {start, end} = conversationWindow(order, first.current, following.current);
-  first.current = order[start]; tail.current = end === order.length;
+  const range = conversationWindow(order, first.current, following.current);
   const headers = slot?.messages;
+  const end=range.end, last=headers?.[order[end-1]];
+  // A whole page of tool calls can render as a single collapsed row. Fill
+  // from the preceding page without ever exceeding the reader's 120 entries.
+  const foldedTail=following.current && range.start>0 && last?.role==='assistant' && !last.summary &&
+    order.slice(range.start,end).every(id=>{
+      const step=headers?.[id];
+      return step?.role==='assistant'&&!step.summary&&step.parentID===last.parentID;
+    });
+  const start=foldedTail?Math.max(0,range.start-60):range.start;
+  first.current = order[start]; tail.current = end === order.length;
   // Streamed parts have their own subscriptions in the message views. They
   // don't change headers or grouping, unless the reducer bumps messageRevision.
   const messages = useMemo(() => order.slice(start, end).flatMap(id => headers?.[id] ? [headers[id]] : []), [headers, order, start, end, metadata]);
@@ -148,7 +157,8 @@ function Conversation({ cacheKey }: { cacheKey: string }) {
   // The layout watches structural changes here and asynchronous text growth
   // through ResizeObserver, independently of the rows' token subscriptions.
   const layoutInputs = useRef<readonly unknown[]>([]);
-  const inputs: unknown[] = [start, end, permission, question, bannerError, more, historyLoading, historyError];
+  const [manualPage,setManualPage]=useState(false);
+  const inputs: unknown[] = [start, end, permission, question, bannerError, more, historyLoading, historyError,manualPage];
   for (const message of messages) {
     inputs.push(message);
     for (const id of slot?.partsByMessage[message.id] ?? []) inputs.push(slot!.parts[id]);
@@ -195,12 +205,30 @@ function Conversation({ cacheKey }: { cacheKey: string }) {
     following.current = false; controller.current?.pause();
     first.current = order[Math.min(Math.max(0,order.length-120),start + 40)]; redraw(n => n + 1);
   };
-  nearEdge.current=dir=>{const el=scrollRef.current;if(!el||paging.current||historyLoading||reveal)return;const margin=Math.min(420,Math.max(100,el.clientHeight*.65));
-    if(dir==='up'&&el.scrollTop<=margin&&(start>0||more)&&!historyError){paging.current=true;void older().finally(()=>{requestAnimationFrame(()=>{paging.current=false;});});}
-    if(dir==='down'&&el.scrollHeight-el.clientHeight-el.scrollTop<=margin&&end<order.length){paging.current=true;newer();requestAnimationFrame(()=>{paging.current=false;});}
+  const canPage=(start>0||more)&&!historyError&&!historyLoading&&!reveal;
+  const loadPrevious=()=>{
+    if(paging.current||!canPage)return;
+    setManualPage(false);paging.current=true;
+    void older().finally(()=>{requestAnimationFrame(()=>{paging.current=false;});});
+  };
+  nearEdge.current=dir=>{const el=scrollRef.current;if(!el||paging.current||historyLoading||reveal)return;
+    const travel=Math.max(0,el.scrollHeight-el.clientHeight);
+    const margin=Math.min(420,Math.max(100,el.clientHeight*.65),travel/2);
+    if(dir==='up'&&el.scrollTop<=margin&&canPage){
+      // Never let a small wheel gesture evict visible steps. In a short
+      // folded window both edges coincide; paging would jump a full turn.
+      if(el.clientHeight>0&&end-start>60){
+        const cut=order[start+60];
+        const row=Array.from(el.querySelectorAll<HTMLElement>('[data-message-ids]')).find(n=>n.dataset.messageIds?.split(' ').includes(cut));
+        const step=Array.from(row?.querySelectorAll<HTMLElement>('[data-message-id]')??[]).find(n=>n.dataset.messageId===cut&&n.offsetHeight>0);
+        if(!travel||!row||(step??row).getBoundingClientRect().top<el.getBoundingClientRect().bottom){setManualPage(true);return;}
+      }
+      loadPrevious();
+    }
+    if(dir==='down'&&travel-Math.max(0,el.scrollTop)<=margin&&end<order.length){setManualPage(false);paging.current=true;newer();requestAnimationFrame(()=>{paging.current=false;});}
   };
   const latest = () => {
-    following.current = true; first.current = order[Math.max(0,order.length - 60)];
+    setManualPage(false);following.current = true; first.current = order[Math.max(0,order.length - 60)];
     jump.current = true; redraw(n => n + 1);
   };
   // The runtime's event stream is the only source of live status: while it is
@@ -218,7 +246,8 @@ function Conversation({ cacheKey }: { cacheKey: string }) {
     {sessionId&&<button ref={findButton} className="finder-open btn ghost" aria-label="Поиск по чату" title="Поиск по чату" aria-expanded={finder} onClick={()=>setFinder(v=>!v)}><Icon name="search" size={16}/></button>}
     {finder&&sessionId&&<SessionFinder sid={sessionId} slot={slot} more={more} loading={historyLoading} error={historyError} onClose={()=>{setFinder(false);findButton.current?.focus();}} onJump={id=>{setFinder(false);store.setUi({revealMessage:{sessionID:sessionId,messageID:id,directory,server:store.state.prefs.workspaceKey??store.state.prefs.endpoint}});}}/>}
     <div className="chat-scroll" ref={scrollRef} onScroll={() => {const direction=controller.current?.onScroll();if(direction&&!following.current)nearEdge.current?.(direction);}} tabIndex={0} aria-label="История чата">
-      <div className="chat-inner" ref={contentRef}>
+      <div className="chat-inner" ref={contentRef} data-history-tail={sessionId&&end===order.length&&(start>0||more)?'true':undefined}>
+        {manualPage&&canPage&&<button type="button" className="btn small history-previous-steps" onClick={loadPrevious}>Показать предыдущие шаги</button>}
         {!sessionId && !historyLoading && <div className="welcome">
           <div className="welcome-mark"><span>⌁</span></div><h1>С чего начнём?</h1><WorkspacePicker />
           <p className="welcome-context">{store.isProjectless() ? 'Задайте вопрос или поручите любую задачу' : 'Работа с файлами выбранного проекта'}</p>
