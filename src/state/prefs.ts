@@ -123,6 +123,7 @@ export interface Prefs {
   projectlessDirectories?: string[];
   projectlessSessions?: Session[];
   projectlessRoot?: string;
+  projectlessRoots?: string[];
   newChatMode?: "project" | "projectless";
   // Completion attention belongs to this server and survives app restarts.
   unreadSessions?: Record<string, { time: number; directory?: string }>;

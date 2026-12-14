@@ -1603,12 +1603,18 @@ class Store {
   /** Move a chat into a project, or out of it into its own projectless folder.
    * The runtime refuses to move a session that is still working. */
   async moveSessionToProject(sessionID: string, directory: string | null): Promise<void> {
-    const client = this.client;
-    let target = directory;
-    if (!target) target = (await client.prepareChatWorkspace(crypto.randomUUID())).directory;
+    const backend = this.backend, client = backend.client;
+    const workspace = directory ? null : await client.prepareChatWorkspace(crypto.randomUUID());
+    const target = workspace?.directory ?? directory;
+    if (!target || backend !== this.runtime) return;
     await client.moveSession(sessionID, target);
+    if (backend !== this.runtime) return;
+    if (workspace) {
+      this.mutate(s => ({ prefs: { ...s.prefs, ...this.workspacePrefs(workspace) } }));
+      this.persistPrefs();
+    }
     await this.refreshProjects();
-    if (this.state.activeSessionId === sessionID) await this.setDirectory(target, { sessionId: sessionID });
+    if (backend === this.runtime && this.state.activeSessionId === sessionID) await this.setDirectory(target, { sessionId: sessionID });
   }
 
   async setDirectory(
@@ -1991,11 +1997,21 @@ class Store {
     }
   }
 
+  private workspacePrefs(workspace: { root: string; directory: string }) {
+    const prefs = this.state.prefs;
+    return {
+      projectlessRoot: workspace.root,
+      projectlessRoots: [...new Set([...(prefs.projectlessRoots ?? []), ...(prefs.projectlessRoot ? [prefs.projectlessRoot] : []), workspace.root])],
+      projectlessDirectories: [...new Set([...(prefs.projectlessDirectories ?? []), workspace.directory])],
+    };
+  }
+
   isProjectlessDirectory(dir: string): boolean {
     const root = this.state.prefs.projectlessRoot;
     return (
       (this.state.prefs.projectlessDirectories ?? []).includes(dir) ||
-      (!!root && pathIsWithin(dir, root))
+      (!!root && pathIsWithin(dir, root)) ||
+      (this.state.prefs.projectlessRoots ?? []).some(parent => !!parent && pathIsWithin(dir, parent))
     );
   }
   isProjectless(): boolean {
@@ -2096,13 +2112,7 @@ class Store {
         this.mutate((s) => ({
           prefs: {
             ...s.prefs,
-            projectlessRoot: workspace.root,
-            projectlessDirectories: [
-              ...new Set([
-                ...(s.prefs.projectlessDirectories ?? []),
-                workspace.directory,
-              ]),
-            ],
+            ...this.workspacePrefs(workspace),
             drafts: {
               ...s.prefs.drafts,
               [draftKey(null, workspace.directory)]: draft,

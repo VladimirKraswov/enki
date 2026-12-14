@@ -37,7 +37,7 @@ import { HubLeases } from "../models/hub.ts";
 import { RemoteControl } from "../remote.ts";
 import { ModelSlotQueue } from "../sdk/inference-transport.ts";
 import { findGit, GitService } from "../platform/git.ts";
-import { ownedSessionPath, runtimePaths, sessionDirFor, SESSION_LAYOUT, validDirectory, type RuntimePaths } from "../platform/paths.ts";
+import { chatWorkspace, ownedSessionPath, runtimePaths, sessionDirFor, SESSION_LAYOUT, validDirectory, type RuntimePaths } from "../platform/paths.ts";
 import { PtyService, type PtyModule } from "../platform/pty.ts";
 import { rotatePairs, rotateVersions } from "../platform/local-retention.ts";
 import { openOwnedFileForSync } from "../platform/owned-sync.ts";
@@ -659,8 +659,8 @@ export class Runtime {
   /** Stable project orientation; unrelated chat titles must not change the
    * prompt prefix or be disclosed to the provider. */
   private projectContext(directory: string): string | null {
-    const chatsRoot = path.join(this.paths.data, "chats");
-    if (directory.startsWith(chatsRoot + path.sep)) return null;
+    if ([this.paths.chats, this.paths.legacyChats, path.join(this.paths.data, 'chats')]
+      .some(root => directory.startsWith(root + path.sep))) return null;
     return `<enki-project-v1 directory="${encodeURIComponent(directory)}">Проект: ${path.basename(directory)} (${directory}). Работайте в этой папке; AGENTS.md и инструкции проекта авторитетны.</enki-project-v1>`;
   }
 
@@ -987,18 +987,7 @@ export class Runtime {
 
   /** Projectless chat folder owned by the runtime on this host. */
   prepareChatWorkspace(id: string): { directory: string; root: string } {
-    if (!/^[A-Za-z0-9-]{12,80}$/.test(id)) throw new Error("Некорректный идентификатор рабочего каталога.");
-    const dir = path.join(this.paths.chats, id);
-    fs.mkdirSync(this.paths.chats, { recursive: true, mode: 0o700 });
-    // A retried request (lost response) gets the same folder; a link or file
-    // under that name is never adopted.
-    try { fs.mkdirSync(dir, { recursive: false, mode: 0o700 }); }
-    catch (error) {
-      const stat = (error as NodeJS.ErrnoException).code === "EEXIST" ? fs.lstatSync(dir) : null;
-      if (!stat?.isDirectory() || stat.isSymbolicLink()) throw error;
-    }
-    const real = fs.realpathSync(dir);
-    return { directory: real, root: path.dirname(real) };
+    return chatWorkspace(this.paths, id);
   }
 
   /** Text parts helper for API-originated prompts. */

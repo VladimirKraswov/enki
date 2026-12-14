@@ -69,6 +69,22 @@ it("the first projectless send creates an isolated runtime workspace and routes 
   expect(store.state.prefs.drafts["new::"]).toBeUndefined();
 });
 
+it('keeps legacy paths out of projects after a new workspace and a move', async () => {
+  store.state.prefs.projectlessRoot = '/home/test/chats';
+  const root = '/home/test/workspaces/chats';
+  fx.on('POST', '/workspaces/chat', () => ({root, directory: root+'/fresh'}));
+  await store.newSession();
+  expect(await store.sendPrompt('new')).toBe(true);
+  expect(commands()[0].directory).toBe(root+'/fresh');
+  expect(store.isProjectlessDirectory('/home/test/chats/old')).toBe(true);
+  expect(store.isProjectlessDirectory(root+'/fresh')).toBe(true);
+  expect(store.isProjectlessDirectory(root+'-other/project')).toBe(false);
+  fx.on('POST', '/workspaces/chat', () => ({root, directory: root+'/moved'}));
+  fx.on('POST', '/sessions/another/move', () => session('another',root+'/moved'));
+  await store.moveSessionToProject('another',null);
+  expect(store.state.prefs.projectlessDirectories).toContain(root+'/moved');
+});
+
 it("sends a prepared file with the prompt and removes only the accepted attachments", async () => {
   const { attachmentDrafts, attachmentScope } = await import("../src/attachments/drafts");
   await store.setDirectory("/project");

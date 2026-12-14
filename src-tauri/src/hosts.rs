@@ -195,6 +195,38 @@ pub fn ssh_aliases() -> Vec<String> {
     out
 }
 
+fn local_chat_dir(base: &Path, id: &str) -> Result<std::path::PathBuf, String> {
+    let old = base.join("chats");
+    let work = base.join("workspaces");
+    let root = work.join("chats");
+    let legacy = old.join(id);
+    let next = root.join(id);
+    for p in [&old, &work, &root, &legacy, &next] {
+        match p.symlink_metadata() {
+            Ok(m) if m.is_dir() && !m.is_symlink() => (),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+            _ => return Err("Недопустимый путь чата".into()),
+        }
+    }
+    if legacy.is_dir() {
+        if next.exists() {
+            return Err("Два рабочих каталога одного чата".into());
+        }
+        return Ok(legacy);
+    }
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder
+        .recursive(true)
+        .create(&next)
+        .map_err(|e| e.to_string())?;
+    Ok(next)
+}
+
 #[tauri::command]
 pub async fn prepare_chat_workspace(
     id: String,
@@ -210,23 +242,45 @@ pub async fn prepare_chat_workspace(
             let mut c = ssh_probe(&target)?;
             // Only the restricted, app-generated ID is interpolated. No arbitrary shell input.
             let remote = crate::paths::REMOTE_CHATS_SUBPATH;
-            let script = format!("umask 077; d=\"$HOME/{remote}/{id}\"; mkdir -p -- \"$d\" && cd -- \"$d\" && pwd -P");
+            let script = format!(
+                r#"set -eu; umask 077
+old="$HOME/{remote}"; work="${{old%/chats}}/workspaces"; new="$work/chats"
+for p in "$old" "$work" "$new" "$old/{id}" "$new/{id}"; do
+  [ ! -L "$p" ] && {{ [ ! -e "$p" ] || [ -d "$p" ]; }} || exit 1
+done
+if [ -d "$old/{id}" ]; then
+  [ ! -e "$new/{id}" ] || exit 1; cd -- "$old/{id}"
+else
+  mkdir -p -- "$new/{id}"; cd -- "$new/{id}"
+fi
+pwd -P"#
+            );
             c.arg(&target).arg(script);
             let directory = output_timeout(c)?;
-            if !directory.starts_with('/') || directory.contains('\n') { return Err("SSH вернул некорректный рабочий путь.".into()); }
-            let root = directory.rsplit_once('/').ok_or("Некорректный путь")?.0.to_string();
+            if !directory.starts_with('/') || directory.contains('\n') {
+                return Err("SSH вернул некорректный рабочий путь.".into());
+            }
+            let root = directory
+                .rsplit_once('/')
+                .ok_or("Некорректный путь")?
+                .0
+                .to_string();
             Ok(Workspace { directory, root })
         } else {
             let home = crate::paths::user_home()?;
-            if fs::canonicalize(&home).ok() != fs::canonicalize(&server_home).ok() || !home.is_absolute() {
-                return Err("Сервер работает на другой машине. Выберите подключение SSH для создания чата.".into());
+            if fs::canonicalize(&home).ok() != fs::canonicalize(&server_home).ok()
+                || !home.is_absolute()
+            {
+                return Err(
+                    "Сервер работает на другой машине. Выберите подключение SSH для создания чата."
+                        .into(),
+                );
             }
-            let root = crate::paths::app_data_dir()?.join("chats");
-            fs::create_dir_all(&root).map_err(|e| e.to_string())?;
-            let dir = root.join(&id);
-            fs::create_dir(&dir).map_err(|e| e.to_string())?;
-            #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?; }
-            let directory = fs::canonicalize(dir).map_err(|e| e.to_string())?.to_string_lossy().to_string();
+            let dir = local_chat_dir(&crate::paths::app_data_dir()?, &id)?;
+            let directory = fs::canonicalize(dir)
+                .map_err(|e| e.to_string())?
+                .to_string_lossy()
+                .to_string();
             let root = Path::new(&directory)
                 .parent()
                 .ok_or("Некорректный путь")?
@@ -234,7 +288,9 @@ pub async fn prepare_chat_workspace(
                 .to_string();
             Ok(Workspace { directory, root })
         }
-    }).await.map_err(|e| e.to_string())?
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Where the remote Linux runtime artifact is installed (see
@@ -586,6 +642,20 @@ mod tests {
 
 #[cfg(test)]
 mod workspace_tests {
+    #[test]
+    fn new_chat_root_preserves_previous_ids() {
+        let base = tempfile::tempdir().unwrap();
+        let root = base.path();
+        let old = root.join("chats/previous-chat");
+        std::fs::create_dir_all(&old).unwrap();
+        assert_eq!(super::local_chat_dir(root, "previous-chat").unwrap(), old);
+        let new = root.join("workspaces/chats/new-chat-001");
+        for _ in 0..2 {
+            assert_eq!(super::local_chat_dir(root, "new-chat-001").unwrap(), new);
+        }
+        std::fs::create_dir_all(root.join("chats/new-chat-001")).unwrap();
+        assert!(super::local_chat_dir(root, "new-chat-001").is_err());
+    }
     use super::*;
     #[tokio::test]
     async fn workspace_id_cannot_escape_the_managed_root_or_inject_remote_commands() {

@@ -43,6 +43,7 @@ export function migrateDirectoryPrefs(prefs: Prefs, aliases: Record<string, stri
   return { ...prefs, selectedDirectory: prefs.selectedDirectory && move(prefs.selectedDirectory),
     workshop, pinnedProjects: list(prefs.pinnedProjects), hiddenProjects: list(prefs.hiddenProjects),
     expandedProjects: keyed(prefs.expandedProjects), projectlessDirectories: list(prefs.projectlessDirectories),
+    projectlessRoots: list(prefs.projectlessRoots),
     projectlessRoot: prefs.projectlessRoot && move(prefs.projectlessRoot), projectlessSessions: prefs.projectlessSessions?.map(session),
     lastSessionByDir: keyed(prefs.lastSessionByDir), drafts: keyed(prefs.drafts, true), modelChoice: keyed(prefs.modelChoice),
     agentChoice: keyed(prefs.agentChoice), ptyIds: keyed(prefs.ptyIds),

@@ -9,7 +9,7 @@
 //   <data>/legacy/<archive-id>/      immutable legacy snapshots + manifests
 //   <data>/staging/                  in-progress imports (journaled)
 //   <data>/pi-agent/                 default Enki-owned Pi agentDir
-//   <data>/../chats/<id>/            projectless chat folders (historical location)
+//   <data>/../workspaces/chats/<id>/ new projectless work; ../chats/<id> stays in place
 
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -54,6 +54,7 @@ export interface RuntimePaths {
   staging: string;
   agentDir: string;
   chats: string;
+  legacyChats: string;
 }
 
 export function runtimePaths(data: string, agentDir?: string): RuntimePaths {
@@ -65,13 +66,37 @@ export function runtimePaths(data: string, agentDir?: string): RuntimePaths {
     legacy: path.join(data, "legacy"),
     staging: path.join(data, "staging"),
     agentDir: agentDir && path.isAbsolute(agentDir) ? agentDir : path.join(data, "pi-agent"),
-    // Projectless chat folders keep their historical location next to the
-    // runtime data (<app data>/chats locally, ~/.local/share/enki/chats remotely).
-    chats: path.join(path.dirname(data), "chats"),
+    chats: path.join(path.dirname(data), "workspaces", "chats"),
+    legacyChats: path.join(path.dirname(data), "chats"),
   };
-  for (const dir of [paths.data, paths.sessions, paths.legacy, paths.staging, paths.agentDir, paths.chats])
+  for (const dir of [paths.data, paths.sessions, paths.legacy, paths.staging, paths.agentDir])
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   return paths;
+}
+
+// Check every managed component separately: recursive mkdir would follow a
+// replaced parent before we could validate the returned directory.
+function folder(dir: string, create = false): boolean {
+  if (create) {
+    try { fs.mkdirSync(dir, { mode: 0o700 }); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
+  }
+  const stat = fs.lstatSync(dir, { throwIfNoEntry: false });
+  if (!stat && !create) return false;
+  if (!stat?.isDirectory() || stat.isSymbolicLink()) throw Error('Unsafe workspace directory');
+  return true;
+}
+
+export function chatWorkspace(paths: RuntimePaths, id: string) {
+  if (!/^[A-Za-z0-9-]{12,80}$/.test(id)) throw Error('Некорректный идентификатор рабочего каталога.');
+  const legacy = path.join(paths.legacyChats, id), next = path.join(paths.chats, id);
+  const parent = path.dirname(paths.chats);
+  const old = folder(paths.legacyChats) && folder(legacy);
+  const current = folder(parent) && folder(paths.chats) && folder(next);
+  if (old && current) throw Error('Ambiguous workspace identity');
+  if (!old && !current) { folder(parent, true); folder(paths.chats, true); folder(next, true); }
+  const directory = fs.realpathSync(old ? legacy : next);
+  return { directory, root: path.dirname(directory) };
 }
 
 /** The ONE directory identity of the session store.

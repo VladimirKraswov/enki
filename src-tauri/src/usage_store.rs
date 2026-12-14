@@ -28,7 +28,30 @@ fn store_path(name: &str) -> Result<PathBuf, String> {
     let dir = crate::paths::app_data_dir()?;
     fs::create_dir_all(&dir)
         .map_err(|_| "Не удалось создать каталог данных приложения".to_string())?;
-    let path = dir.join(name);
+    usage_path(&dir, name)
+}
+
+// Keep existing files and the non-reconstructible accounting ledger in place.
+fn usage_path(dir: &Path, name: &str) -> Result<PathBuf, String> {
+    let original = dir.join(name);
+    let path = if name == "usage-cache.json"
+        && matches!(original.symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+    {
+        let cache = dir.join("cache");
+        match fs::create_dir(&cache) {
+            Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(e.to_string()),
+            _ => {}
+        }
+        if !cache
+            .symlink_metadata()
+            .is_ok_and(|m| m.is_dir() && !m.is_symlink())
+        {
+            return Err("Недопустимый каталог кэша".into());
+        }
+        cache.join(name)
+    } else {
+        original
+    };
     if path
         .symlink_metadata()
         .is_ok_and(|m| m.file_type().is_symlink())
@@ -142,6 +165,30 @@ mod tests {
             ));
             fs::create_dir_all(&base).unwrap();
             base
+        }
+    }
+
+    #[test]
+    fn only_new_usage_cache_is_disposable() {
+        let root = tempfile::tempdir().unwrap();
+        let base = root.path();
+        let cache = "usage-cache.json";
+        assert_eq!(
+            usage_path(base, cache).unwrap(),
+            base.join("cache").join(cache)
+        );
+        assert_eq!(
+            usage_path(base, "usage-ledger.json").unwrap(),
+            base.join("usage-ledger.json")
+        );
+        fs::write(base.join(cache), "original").unwrap();
+        assert_eq!(usage_path(base, cache).unwrap(), base.join(cache));
+        #[cfg(unix)]
+        {
+            fs::remove_file(base.join(cache)).unwrap();
+            fs::remove_dir(base.join("cache")).unwrap();
+            std::os::unix::fs::symlink(base, base.join("cache")).unwrap();
+            assert!(usage_path(base, cache).is_err());
         }
     }
 
