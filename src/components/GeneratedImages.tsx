@@ -1,10 +1,12 @@
-import { memo, useEffect, useRef, useState } from "react";
+import { lazy, memo, Suspense, useEffect, useRef, useState } from "react";
 import type { GeneratedImage, ImageResult } from "../images/results";
 import { imageRatio, imageThumbnailBlob, useImageVisibility } from "../images/preview";
 import { attachmentBlob, type AttachmentSource } from "../attachments/preview";
 import { capabilityNative } from "../capabilities/integration";
 import { AttachmentViewer } from "./AttachmentViewer";
 import { Icon } from "./Icon";
+
+const ImageStudio = lazy(() => import('./ImageStudio'));
 
 async function loadGeneratedImage(file: AttachmentSource): Promise<Blob> {
   const url = await capabilityNative<string>("image_asset", { fileUrl: file.url });
@@ -47,14 +49,29 @@ const Thumb = memo(function Thumb({ image, onOpen }: { image: GeneratedImage; on
   </div>;
 });
 
-export default memo(function GeneratedImages({ result }: { result: ImageResult }) {
+export default memo(function GeneratedImages({ result, revision }: { result: ImageResult; revision?: ImageResult }) {
   const [opened,setOpened] = useState<string | null>(null);
-  const files = result.images.map(image => ({ key: image.url, name: image.name, mime: "image/png", url: image.url, width: image.width, height: image.height }));
+  const [studio,setStudio] = useState<string | null>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const images = revision ? [...result.images,...revision.images] : result.images;
+  const selected = images.find(item => item.url === studio);
+  const review = (revision ?? result).review;
+  const files = images.map(image => ({ key: image.url, name: image.name, mime: "image/png", url: image.url, width: image.width, height: image.height }));
   return <section className={`image-job-card generated-images${files.length > 1 ? " multi" : ""}`} aria-label="Созданные изображения">
-    <header className="image-card-header"><span className="image-card-title">{files.length === 1 ? "Изображение" : `Изображения · ${files.length}`}</span>
-      <span className="image-card-state"><Icon name="check" size={15} />Готово</span></header>
-    <div className="generated-images-grid">{result.images.map(image => <Thumb key={image.url} image={image} onOpen={setOpened}/>)}</div>
-    <small className="generated-image-location" title=".enki/generated-images">PNG сохранены в рабочей папке</small>
+    <header className="image-card-header"><span className="image-card-title">{revision ? 'Сравнение версий' : files.length === 1 ? 'Изображение' : `Изображения · ${files.length}`}</span>
+      <span className="image-card-state"><Icon name="check" size={15} />Готово · PNG</span></header>
+    {typeof review?.correction_reason==='string' && <p className="asset-reason"><strong>Причина правки · </strong>{review.correction_reason.slice(0,240)}</p>}
+    <div className="generated-images-grid">{images.map((image,i) => <div key={image.url} className="asset-tile">
+      {revision && <strong>{i<result.images.length ? '1 · Исходный вариант' : '2 · После правки'}</strong>}
+      <Thumb image={image} onOpen={setOpened}/>
+      <div className="asset-actions">
+        <button className="btn small" type="button" onClick={()=>setOpened(image.url)}>Оригинал</button>
+        <button className="btn small" type="button" aria-haspopup="dialog" onClick={event=>{trigger.current=event.currentTarget; setStudio(image.url);}}>Студия PNG</button>
+      </div>
+    </div>)}</div>
+    {review && Number.isInteger(review.images_supplied) && <small className="asset-review">{review.images_supplied > 0 ? `Передано модели для проверки: ${review.images_supplied} из ${(revision ?? result).images.length}` : 'Без передачи пикселей на проверку'}</small>}
+    <small className="generated-image-location" title=".enki/generated-images">PNG сохранены в рабочей папке · В студии: фон, цвет, размер и анимация</small>
+    {selected && <Suspense fallback={<span role="status">Открываю студию…</span>}><ImageStudio key={selected.url} image={selected} close={()=>{setStudio(null); requestAnimationFrame(()=>trigger.current?.focus());}} load={()=>loadGeneratedImage({key:selected.url,name:selected.name,mime:'image/png',url:selected.url})}/></Suspense>}
     {opened && <AttachmentViewer files={files} initialKey={opened} loadBlob={loadGeneratedImage} generated onClose={() => setOpened(null)} />}
   </section>;
 });

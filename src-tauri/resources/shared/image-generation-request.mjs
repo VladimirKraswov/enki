@@ -59,7 +59,10 @@ export function buildJobPayload({ health, config, args, items = [], input = null
   const model = health.model ?? {};
   const modelId = pickModel({ health, config, args, editing: !!input });
   const qualities = model.qualities ?? {};
-  const quality = args.quality ?? model.default_quality ?? 'fast';
+  const mode = input ? 'image-edit' : 'text-to-image';
+  const preset = model.quality_by_mode?.[mode] ?? model.default_quality ?? 'fast';
+  // The expensive preset is opt-in, even when advertised as the edit default.
+  const quality = args.quality ?? (preset === 'best' ? (qualities.balanced ? 'balanced' : 'fast') : preset);
   if (Object.keys(qualities).length && !qualities[quality]) {
     throw Error('Неизвестное качество: ' + quality + '. Доступно: ' + Object.keys(qualities).join(', '));
   }
@@ -96,6 +99,7 @@ export function isSameRequest(metadata, payload) {
     && JSON.stringify(metadata.request.items ?? []) === JSON.stringify(payload.items ?? [])
     && metadata.request.width === payload.width && metadata.request.height === payload.height
     && metadata.request.seed === payload.seed
+    && (!metadata.request.quality || metadata.request.quality === payload.quality)
     && (metadata.request.strength ?? null) === (payload.strength ?? null)
     && metadata.request.source === !!payload.source_image;
 }

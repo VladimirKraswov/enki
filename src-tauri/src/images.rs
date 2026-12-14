@@ -667,7 +667,7 @@ pub async fn image_export(
             .dialog()
             .file()
             .set_parent(&window)
-            .set_title("Сохранить оригинал PNG")
+            .set_title("Сохранить PNG")
             .set_file_name(&name)
             .add_filter("PNG", &["png"])
             .blocking_save_file();
@@ -684,19 +684,26 @@ pub async fn image_export(
 
 fn export_png(name: &str, data_url: &str) -> Result<Vec<u8>, String> {
     use base64::Engine as _;
-    const MAX_PNG: usize = 4 * 1024 * 1024;
-    if !asset_name(name) {
+    // A 2048² RGBA canvas can exceed 16 MiB including PNG framing.
+    let max_png: usize = if let Some(original) = name.strip_prefix("asset-") {
+        if !asset_name(original) {
+            return Err("Недопустимое имя PNG".into());
+        }
+        17 * 1024 * 1024
+    } else if asset_name(name) {
+        4 * 1024 * 1024
+    } else {
         return Err("Недопустимое имя PNG".into());
-    }
+    };
     let payload = data_url
         .strip_prefix("data:image/png;base64,")
-        .filter(|payload| payload.len() <= MAX_PNG.div_ceil(3) * 4)
-        .ok_or("Нужен оригинал PNG размером до 4 МБ")?;
+        .filter(|payload| payload.len() <= max_png.div_ceil(3) * 4)
+        .ok_or("Нужен PNG допустимого размера")?;
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(payload)
         .map_err(|_| "Повреждённый PNG")?;
-    if bytes.len() > MAX_PNG || !valid_png(&bytes) {
-        return Err("Повреждённый PNG или файл больше 4 МБ".into());
+    if bytes.len() > max_png || !valid_png(&bytes) {
+        return Err("Повреждённый или слишком большой PNG".into());
     }
     Ok(bytes)
 }
@@ -716,7 +723,9 @@ fn export_is_a_byte_exact_png_copy_and_rejects_wrong_format() {
     );
     assert!(export_png("../../image-01.png", &data).is_err());
     assert!(export_png("image-01.png", "data:image/png;base64,YQ==").is_err());
+    assert!(export_png("asset-../image-01.png", &data).is_err());
     let decoded = export_png("image-01.png", &data).unwrap();
+    assert_eq!(export_png("asset-image-01.png", &data).unwrap(), decoded);
     let root = tempfile::tempdir().unwrap();
     let other = root.path().join("existing.txt");
     fs::write(&other, b"unchanged").unwrap();

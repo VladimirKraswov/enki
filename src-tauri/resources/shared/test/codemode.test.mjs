@@ -20,6 +20,36 @@ function fakeRun() {
   return { run, calls };
 }
 
+test('draw hands pixels to the model separately, honours opt-out and carries correction progress', async () => {
+  const events=[], frames=[];
+  const api=makeImageApi(async (name,args)=>{
+    if(name==='generate_image')return {id:'b',state:'queued',correction_reason:args.correction_reason};
+    if(name==='image_status')return {id:'b',state:'completed'};
+    return {status:'completed',images:[],vision:args.auto_review?['fixture']:[]};
+  },CTX,undefined,e=>events.push(e),images=>frames.push(...images));
+  const result=await api.draw('change',{correction_reason:'Шарф оранжевый вместо розового'});
+  assert.equal(result.vision,undefined);
+  assert.equal(events.at(-1).correction_reason,'Шарф оранжевый вместо розового');
+  await api.get('b',false);
+  assert.deepEqual(frames,['fixture']);
+});
+
+test('game presets reach the ordinary request path without duplicate jobs', async () => {
+  const {run,calls} = fakeRun();
+  for (const preset of ['sprite','icon','draft','detail']) {
+    const result = await execute(`return await $.image.generate('robot', {preset:'${preset}'})`,run,CTX);
+    assert.equal(result.ok,true);
+    const {args} = calls.at(-1);
+    assert.equal(args.width,preset==='detail'?1024:512);
+    assert.equal(args.height,args.width);
+    assert.equal(args.prompt.includes('chroma key'),['sprite','icon'].includes(preset));
+    assert.equal(args.preset,undefined);
+  }
+  const bad = await execute(`return await $.image.draw('x',{preset:'icon',width:512})`,run,CTX);
+  assert.equal(bad.ok,false);
+  assert.equal(calls.length,4);
+});
+
 test("draw orchestrates generate -> status -> get and returns JSON-safe images", async () => {
   const { run, calls } = fakeRun();
   const r = await execute(`return await $.image.draw("blue square", { quality: "fast" });`, run, CTX, undefined);

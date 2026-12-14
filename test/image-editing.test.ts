@@ -27,6 +27,26 @@ async function fixture(){
  const call=(name:string,args:any={})=>run(name,{...args,__enkiImageContext:identity});
  return {dir,configFile,run,call,posts,stage,identity,cleanup:()=>fs.rm(dir,{recursive:true,force:true})};
 }
+it('reviews only this request, stops after a correction and never claims text-only review',async()=>{
+ const f=await fixture();try{
+  const get=()=>f.call('get_images',{job_id:job,auto_review:true});
+  expect((await get()).vision).toEqual([]);
+  await f.call('generate_image',{prompt:'robot',request_key:'one'});
+  const first=await get();
+  expect(first.vision).toEqual([png.toString('base64')]);
+  expect(first.images[0]).toMatchObject({width:1,height:1});
+  expect(first.review).toMatchObject({attempt:1,attempts_remaining:1,images_supplied:1});
+  const next=await f.call('edit_image',{source:'latest',prompt:'fix',correction_reason:'Цвет шарфа',request_key:'two'});
+  expect(next.correction_reason).toBe('Цвет шарфа');
+  expect(f.posts[1]).not.toHaveProperty('correction_reason');
+  expect((await get()).review.attempts_remaining).toBe(0);
+  await expect(f.call('generate_image',{prompt:'again',request_key:'three'})).rejects.toThrow('две попытки');
+  await f.stage('other',false,true);expect((await get()).vision).toEqual([]);
+  await f.stage('text',false,false);await f.call('generate_image',{prompt:'robot',request_key:'one'});
+  expect((await get()).review.images_supplied).toBe(0);
+ }finally{await f.cleanup();}
+});
+
 it('uses actual attachment bytes, remembers latest across process restart and edits the previous output',async()=>{
  const f=await fixture();try{
   expect((await f.call('image_inputs')).inputs[0].source).toBe('attachment:1');

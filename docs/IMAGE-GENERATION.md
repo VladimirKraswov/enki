@@ -9,6 +9,14 @@ even if the generator stays enabled and the presence of the key does not change.
 An unexpected health status is shown as unconfirmed readiness, not as proof that
 ComfyUI is down.
 
+## Chat studio and review (2.0.279)
+
+Code Mode `draw` / `generate` accept `preset` instead of dimensions: `draft` 512, `detail` 1024, `icon` and `sprite` 512 with a contrasting solid background. The client requests balanced for edits when the server advertises best as its default; explicit best requires agreement. Hub only reports ready with GPU memory. Warmup sends one actual sigma interval; normal requests retain all eight. New PNGs report their IHDR dimensions and variant seeds.
+
+`draw` and `get` default to returning the first PNG of the current request to a Vision-capable model outside JSON. Explicit false opts out. The existing atomic limit is two jobs per user message; there is no second agent. Check only explicit requirements. A concrete discrepancy merits at most one correction; pass `correction_reason` in plain Russian. The card compares two linked results in the same turn, never unrelated jobs. Receipt of pixels is not a quality verdict.
+
+**Студия PNG** works on a copy. Use a contrasting flat background and check the transparency grid: chroma key affects matching colours everywhere, not semantic segmentation. Choose an icon or a nearest-neighbour sprite, change a colour with the eyedropper, or play/export a four-frame vertical bob in a horizontal PNG strip. This is not generative motion. A 2048 px export scales existing pixels, not native 2K inference. No extra GPU jobs. Original export stays byte-exact.
+
 ## In chat
 
 The image card keeps its canvas during queueing, generation and PNG delivery.
@@ -96,9 +104,9 @@ An out-of-memory failure is retried exactly once: the Hub asks ComfyUI `POST /fr
 (unload models, free VRAM) and reruns the same prompt; a second OOM fails the job with
 the engine message, and non-memory errors are never retried.
 
-`variants` (1–4) renders the same prompt one seed apart for a choice. `best` is the default for edits, not a special request: on this model it is 8 steps at CFG 8, about 31 s.
+`variants` (1–4) renders the same prompt one seed apart for a choice. `best` is the raw server default for edits (see client policy above): on this model it is 8 steps at CFG 8, about 31 s.
 
-States: `queued → running → completed | failed | cancelled`. Progress is real: step counters arrive from ComfyUI over its WebSocket, so `sampling 1/4 … 4/4` and percent are actual sampling, not a timer. `eta_seconds` appears from the second step on: the Hub divides the measured interval between the last two step events by the remaining steps. It is absent before the first interval (a single point measures nothing) and is never derived from a wall clock in the UI. While sampling, ComfyUI also pushes coarse pictures of
+States: `queued → running → completed | failed | cancelled`. Progress is real: step counters arrive from ComfyUI over its WebSocket, so `sampling 1/8 … 8/8` and percent are actual sampling, not a timer. `eta_seconds` appears from the second step on: the Hub divides the measured interval between the last two step events by the remaining steps. It is absent before the first interval (a single point measures nothing) and is never derived from a wall clock in the UI. While sampling, ComfyUI also pushes coarse pictures of
 the canvas: the Hub keeps the newest one in memory per job, sets `progress.preview` in the job view and
 serves the bytes at `/jobs/{id}/preview`. That flag is what tells a client to ask, so a device whose engine
 sends no frames makes no preview requests at all, and a stored frame is dropped as soon as the job reaches

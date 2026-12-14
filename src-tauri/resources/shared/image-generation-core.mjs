@@ -156,7 +156,7 @@ export function createImages({ configFile, cwd = process.cwd(), fetcher = fetch,
       const health = await ready(c, signal);
       const payload = buildJobPayload({ health, config: c, args, items, input });
       const reserved = await reserveImage(ctx, args.request_key,
-        { ...payload, ...(input ? { source_image: { sha256: input.sha256, ref: input.ref } } : {}) }, order);
+        { ...payload, ...(input ? { source_image: { sha256: input.sha256, ref: input.ref } } : {}) }, order, args.correction_reason);
       if (reserved.cached) return reserved.cached;
       if (reserved.pending) {
         const previous = await recover(c, payload, signal);
@@ -166,7 +166,7 @@ export function createImages({ configFile, cwd = process.cwd(), fetcher = fetch,
       const result = await request(c, '/jobs', { method: 'POST', body: payload, signal, timeout: 60000 });
       if (!result?.id) throw Error('Сервис не вернул идентификатор задания; проверьте очередь перед повтором.');
       await recordImage(ctx, args.request_key, result);
-      return result;
+      return reserved.correction_reason ? { ...result, correction_reason:reserved.correction_reason } : result;
     }
 
     if (name === 'get_images') {
@@ -176,19 +176,36 @@ export function createImages({ configFile, cwd = process.cwd(), fetcher = fetch,
       if (!TERMINAL.includes(state.state)) return state;
       if (!Array.isArray(state.images) || state.images.length > 8) throw Error('Некорректный список изображений');
       const images = [], vision = [];
+      // Automatic review never forwards an arbitrary job or another turn's pixels.
+      const review = context && state.state === 'completed' ? await withImageState(context, store => {
+        const rows = store.requests[context.messageID] ?? [];
+        const index = rows.findIndex(row => (row.result?.id ?? row.result?.job_id) === args.job_id);
+        if (index < 0) return null;
+        return { attempt:index+1, attempts:rows.length, ...(rows[index].correction_reason ? {
+          correction_reason:rows[index].correction_reason, previous_id:rows[0].result?.id
+        } : {}) };
+      }) : null;
+      const attempts = review?.attempts ?? 0;
+      const auto = args.auto_review === true && context?.supportsVision === true && attempts > 0;
       for (const image of state.images) {
         if (!image || typeof image.name !== 'string' || !IMAGE_NAME.test(image.name)) throw Error('Некорректное имя файла');
         const raw = await request(c, '/jobs/' + args.job_id + '/images/' + image.name, { signal, timeout: 120000, raw: true });
         if (!raw?.length) throw Error('Сервис не вернул файл изображения');
         const url = await saveImage(cwd, args.job_id, image.name, raw);
         if (context && state.state === 'completed' && image.name === 'image-01.png') await rememberImage(context, args.job_id, image.name, raw);
-        images.push({ name: image.name, url, prompt: image.prompt, seed: image.seed, width: image.width, height: image.height, bytes: image.bytes });
-        if (args.include_vision) vision.push(raw.toString('base64'));
+        images.push({ name: image.name, url, prompt: image.prompt, seed: image.seed, ...assertPng(raw), bytes: raw.length });
+        if (args.include_vision || (auto && !vision.length)) vision.push(raw.toString('base64'));
       }
       const metadata = state.state === 'completed' && images.length
         ? await request(c, '/jobs/' + args.job_id + '/metadata', { signal }).catch(() => null) : null;
       return {
         enkiImages: 1, status: state.state, images, vision,
+        ...(attempts ? { review: {
+          ...review, images_supplied: vision.length, attempts_remaining: Math.max(0, ATTEMPT_LIMIT - attempts),
+          instruction: !vision.length ? 'Пиксели не переданы. Не заявляй о визуальной проверке и не перерисовывай вслепую.'
+            : attempts >= ATTEMPT_LIMIT ? 'Сравни с первой версией и запросом, укажи лучший вариант и остаточные недостатки. Стоп: больше не генерируй.'
+            : 'Проверь переданные пиксели: предметы, количество, цвет, текст, стиль и сохранность исходника. При явном нарушении скажи пользователю, что не так, исправь один раз с correction_reason по-русски (что не так и что меняешь, до 240 символов), иначе заверши.'
+        } } : {}),
         variant: images.length > 1 ? 'set' : undefined,
         model: metadata?.inference?.model, inference: metadata?.inference,
         source: metadata?.request?.source ? { mode: 'image-edit', strength: metadata.request.strength ?? null } : undefined,

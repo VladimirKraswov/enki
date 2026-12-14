@@ -98,7 +98,7 @@ export default function ImageJobProgress({ jobId, directory, hasImages, knownSta
   };
   const active = jobActive(state), running = active && !pollError;
   const reported = currentJob?.progress?.percent;
-  const percent = typeof reported === "number" && Number.isFinite(reported) ? Math.max(0, Math.min(100, reported)) : undefined;
+  const percent = state !== 'queued' && typeof reported === "number" && Number.isFinite(reported) ? Math.max(0, Math.min(100, reported)) : undefined;
   // Only the service's measured ETA is shown; the card never runs its own clock.
   const reportedEta = currentJob?.progress?.eta_seconds;
   const eta = typeof reportedEta === "number" && Number.isFinite(reportedEta) && reportedEta > 0 ? Math.round(reportedEta) : undefined;
@@ -111,8 +111,9 @@ export default function ImageJobProgress({ jobId, directory, hasImages, knownSta
   const animate = (running || (state === "completed" && !!directory && !resultError)) && !preview;
   const announcement = running && !cancelling && currentJob?.progress?.phase === "sampling" ? "Рисую изображение" : label;
   return <section className={`image-job-card${failed ? " failed" : ""}`} aria-label="Генерация изображения">
+    {liveJob?.correctionReason && <p className="asset-reason"><strong>Что меняется · </strong>{liveJob.correctionReason}</p>}
     <header className="image-card-header">
-      <span className="image-card-title">{currentJob?.mode === "edit" ? "Правка изображения" : "Изображение"}</span>
+      <span className="image-card-title">{liveJob?.correctionReason ? 'Версия 2' : currentJob?.mode === "edit" || currentJob?.mode === 'image-edit' ? "Правка изображения" : "Изображение"}</span>
       <span className="image-card-state"><span className={`image-job-dot ${running ? "active" : state}`} aria-hidden />{label}</span>
     </header>
     <span className="sr-only" role="status">{announcement}</span>

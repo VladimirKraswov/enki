@@ -45,6 +45,29 @@ class ImagesService(unittest.TestCase):
         self.assertEqual(health["model"]["qualities"]["best"]["steps"], 8)
         self.assertEqual(health["queue"], {"pending": 0, "running": 0})
 
+    def test_cpu_only_or_missing_gpu_is_not_ready(self):
+        for device in ([], [{'name': 'cpu', 'type': 'cpu', 'vram_total': 100}], [{'name': 'cuda', 'vram_total': 0}]):
+            with patch.object(images, '_json_request', return_value={'devices': device}):
+                self.assertEqual(self.service.health()['status'], 'degraded')
+
+    def test_engine_png_dimensions_and_actual_variant_seeds(self):
+        self._queue('output-size')
+        with self.service._connection() as db:
+            db.execute('UPDATE jobs SET prompts=? WHERE id=?', (json.dumps(['a','b']), 'output-size'))
+        png = b'\x89PNG\r\n\x1a\n\0\0\0\rIHDR' + images.struct.pack('>II', 768, 768) + bytes(9)
+        with patch.object(self.service, '_generate', return_value=png):
+            self.service._run('output-size')
+        job = self.service.job('output-size')
+        self.assertEqual((job['width'], job['height']), (768,768))
+        self.assertEqual([(i['width'],i['height'],i['seed']) for i in job['images']], [(768,768,1),(768,768,2)])
+
+    def test_actual_warmup_schedule_is_one_interval(self):
+        self._queue('warm-schedule', {'warmup': True, 'quality': 'fast'})
+        row = self.service._row('warm-schedule')
+        with patch.object(self.service, '_submit_graph', side_effect=RuntimeError('test')) as submit, self.assertRaises(RuntimeError):
+            self.service._generate(row, self.service._request_of(row), 'warmup', 'warm-schedule', 1, None)
+        self.assertEqual(submit.call_args.args[1]['sigmas']['inputs']['sigmas'], '1.0, 0')
+
     def test_database_connections_are_closed_after_each_operation(self):
         original_connect = self.service._connect
         opened = []

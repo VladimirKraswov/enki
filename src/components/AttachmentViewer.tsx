@@ -114,10 +114,11 @@ export function AttachmentViewer({ files, initialKey, onClose, loadMore, loading
   </dialog>, document.body);
 }
 
-function OriginalExport({ file, data }: { file: AttachmentSource; data: { blob: Blob; url: string } }) {
+export function OriginalExport({ file, data, copy }: { file: AttachmentSource; data: { blob: Blob; url: string }; copy?: boolean }) {
   const [state, setState] = useState<"idle" | "saving" | "saved" | "failed">("idle");
   const busy = useRef(false);
-  if (!isNative()) return <a className="btn small" href={data.url} download={safeLabel(file.name)}>Скачать PNG</a>;
+  const name = copy ? 'asset-' + file.name : file.name;
+  if (!isNative()) return <a className="btn small" href={data.url} download={safeLabel(name)}>Скачать PNG</a>;
   const save = async () => {
     if (busy.current) return;
     busy.current = true;
@@ -129,14 +130,14 @@ function OriginalExport({ file, data }: { file: AttachmentSource; data: { blob: 
         reader.onerror = () => reject(reader.error);
         reader.readAsDataURL(data.blob);
       });
-      const saved = await capabilityNative<boolean>("image_export", { name: file.name, dataUrl });
+      const saved = await capabilityNative<boolean>("image_export", { name, dataUrl });
       setState(saved ? "saved" : "idle");
     } catch { setState("failed"); }
     finally { busy.current = false; }
   };
   return <>
     <button className="btn small" type="button" disabled={state === "saving"} onClick={() => void save()}>
-      {state === "saving" ? "Сохранение…" : "Сохранить PNG…"}
+      {state === "saving" ? "Сохранение…" : copy ? "Сохранить копию…" : "Сохранить PNG…"}
     </button>
     {state === "saved" && <span role="status">Копия сохранена</span>}
     {state === "failed" && <span role="alert">Не удалось сохранить копию. Выберите другую папку или повторите.</span>}

@@ -87,7 +87,17 @@ def _json_request(path: str, body: dict | None = None, timeout: float = 1800) ->
 
 def _binary_request(path: str, timeout: float = 120) -> bytes:
     with urllib.request.urlopen(COMFY + path, timeout=timeout) as response:
-        return response.read()
+        png = response.read(8 * 1024 * 1024 + 1)
+        if len(png) > 8 * 1024 * 1024 or not png_size(png):
+            raise ImagesError(502, 'engine_png', 'Движок не вернул PNG допустимого размера')
+        return png
+
+
+def png_size(png: bytes) -> tuple[int, int] | None:
+    if len(png) < 33 or not png.startswith(b'\x89PNG\r\n\x1a\n\0\0\0\rIHDR'):
+        return None
+    w, h = struct.unpack_from('>II', png, 16)
+    return (w, h) if 0 < w <= 2048 and 0 < h <= 2048 else None
 
 
 def preview_jpeg(frame: bytes) -> bytes | None:
@@ -693,7 +703,8 @@ class Images:
             "started_at": row["started"],
             "finished_at": row["finished"],
             "progress": progress_of(row, model_of(row).steps(self._request_of(row).get("quality"))),
-            "width": row["width"], "height": row["height"], "seed": row["seed"],
+            "width": images[0].get('width', row['width']) if images else row['width'],
+            "height": images[0].get('height', row['height']) if images else row['height'], "seed": row["seed"],
             "images": [{**image, "url": f"/api/images/jobs/{row['id']}/images/{image['name']}"} for image in images],
         }
         # Clients poll a preview only after the service says one exists, so the
@@ -725,7 +736,8 @@ class Images:
         engine, status = {}, "degraded"
         try:
             stats = _json_request("/system_stats", timeout=8)
-            device = (stats.get("devices") or [{}])[0]
+            device = next(d for d in stats.get('devices', []) if d.get('name') and
+                          d.get('type', 'cuda') == 'cuda' and d.get('vram_total', 0) > 0)
             engine = {"name": "ComfyUI", "device": device.get("name"),
                       "vram_total_mib": round((device.get("vram_total") or 0) / 2**20),
                       "vram_free_mib": round((device.get("vram_free") or 0) / 2**20)}
@@ -896,8 +908,9 @@ class Images:
             png = self._generate_with_retry(row, request, prompt, job_id, index, image_name)
             name = f"image-{index:02d}.png"
             (self.files / job_id / name).write_bytes(png)
-            produced.append({"name": name, "prompt": prompt, "seed": row["seed"], "width": row["width"],
-                             "height": row["height"], "bytes": len(png)})
+            width, height = png_size(png) or (row['width'], row['height'])
+            produced.append({"name": name, "prompt": prompt, "seed": row["seed"] + index - 1,
+                             "width": width, "height": height, "bytes": len(png)})
             self._update(job_id, images=json.dumps(produced, ensure_ascii=False))
         if self._state(job_id) == "cancelled":
             return
@@ -925,6 +938,9 @@ class Images:
         graph = model.graph(width=row["width"], height=row["height"], seed=row["seed"] + index - 1,
                             prompt=prompt, cfg=model.guidance(quality), reference=image_name,
                             strength=request.get("strength"))
+        if request.get('warmup'):
+            # The progress reader's step count does not change ComfyUI's graph.
+            graph['sigmas']['inputs']['sigmas'] = '1.0, 0'
         client_id = f"hub-{job_id[:8]}"
         prompt_id = self._submit_graph(job_id, graph, client_id)
         entry = self._watch(job_id, prompt_id, client_id, steps)

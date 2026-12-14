@@ -3,6 +3,20 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
 import GeneratedImages from "../src/components/GeneratedImages";
 
+import { correctionPair, type ImageResult } from '../src/images/results';
+
+it('compares only a linked correction and keeps the model note plain text',()=>{
+  const id='01234567-1234-1234-1234-123456789abc';
+  const first: ImageResult = {enkiImages:1,status:'completed',images:[{name:'image-01.png',url:`file:///tmp/.enki/generated-images/${id}/image-01.png`}],review:{attempt:1,images_supplied:1}};
+  const second = {...first,images:[{name:'image-01.png',url:'file:///other'}],review:{attempt:2,images_supplied:1,previous_id:id,correction_reason:'<b>Лишний предмет</b>'}};
+  expect(correctionPair([first,second])).toBe(true);
+  expect(correctionPair([second,first])).toBe(false);
+  expect(correctionPair([first,{...second,review:{...second.review,previous_id:'other'}}])).toBe(false);
+  const html=renderToStaticMarkup(createElement(GeneratedImages,{result:first,revision:second}));
+  expect(html).toContain('Сравнение версий'); expect(html).toContain('&lt;b&gt;Лишний предмет');
+  expect(html).toContain('После правки'); expect(html).not.toContain('Проверено');
+});
+
 it("reserves each image's aspect ratio before a PNG is requested", () => {
   const html = renderToStaticMarkup(createElement(GeneratedImages, { result: {
     enkiImages: 1, status: "completed", images: [

@@ -54,7 +54,7 @@ export async function withImageState(context,fn){
  }finally{clearTimeout(timer);lines.close();child.stdin.destroy();child.kill();}
 }
 export function imageRequestKey(context,key){return 'enki-'+hash(JSON.stringify([context.directory,context.engine,context.sessionID,context.messageID,key]));}
-export async function reserveImage(context,key,payload,order){
+export async function reserveImage(context,key,payload,order,reason){
  const fingerprint=hash(JSON.stringify(payload));
  return withImageState(context,state=>{
   const attempts=state.requests[context.messageID]??=[];
@@ -62,9 +62,10 @@ export async function reserveImage(context,key,payload,order){
   if(previous){if(previous.fingerprint!==fingerprint)throw Error('Этот request_key уже относится к другим параметрам. Не изменяйте принятый запрос.');if(previous.result)return {cached:previous.result};return {pending:true};}
   if(attempts.length>=2)throw Error('Достигнут предел: две попытки генерации на одну просьбу. Покажите лучший результат и его ограничения; следующую правку начните только после нового сообщения пользователя.');
   state.sequence=(state.sequence??0)+1;
-  attempts.push({key,fingerprint,sequence:state.sequence,...(order!==undefined?{order}:{})});
+  const correction_reason=attempts.length===1 && attempts[0].result?.id && typeof reason==='string' ? reason.trim().slice(0,240) : '';
+  attempts.push({key,fingerprint,sequence:state.sequence,...(order!==undefined?{order}:{}),...(correction_reason?{correction_reason}:{})});
   const messages=Object.keys(state.requests);while(messages.length>32)delete state.requests[messages.shift()];
-  return {};
+  return correction_reason ? {correction_reason} : {};
  });
 }
 export async function recordImage(context,key,result){

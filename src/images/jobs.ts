@@ -7,7 +7,7 @@ const TERMINAL = new Set(['completed', 'failed', 'cancelled']);
 
 export interface ImageJobProgressFields { phase?: string; step?: number; steps?: number; percent?: number; eta_seconds?: number; preview?: boolean }
 export interface ImageJobRef {
-  id: string; state: string; mode?: string; width?: number; height?: number; progress?: ImageJobProgressFields; live?: boolean;
+  id: string; state: string; correctionReason?:string; mode?: string; width?: number; height?: number; progress?: ImageJobProgressFields; live?: boolean;
 }
 
 export const codeImageTool = (tool?: string) => tool === 'code_execute' || tool === 'mesh_codemode_code_execute';
@@ -21,10 +21,12 @@ export function imageJobRefs(parts: readonly MessagePart[]): ImageJobRef[] {
     if (part.type !== 'tool' || !part.tool || (!codeMode && !JOB_TOOLS.has(part.tool.replace(/^mesh_enki_images_/, '')))) continue;
     const output = part.state?.output;
     if (typeof output !== 'string' || output.length > 32768 || !output.includes('"id"')) continue;
-    let parsed: { id?: unknown; state?: unknown; mode?: unknown; width?: unknown; height?: unknown; progress?: ImageJobProgressFields };
+    let parsed: { id?: unknown; correction_reason?:unknown; state?: unknown; mode?: unknown; width?: unknown; height?: unknown; progress?: ImageJobProgressFields };
     try { parsed = JSON.parse(output); } catch { continue }
     if (!parsed || typeof parsed.id !== 'string' || !JOB_ID.test(parsed.id) || typeof parsed.state !== 'string') continue;
     const value: ImageJobRef = { id: parsed.id, state: parsed.state, ...(typeof parsed.mode === 'string' ? { mode: parsed.mode } : {}) };
+    const reason = typeof parsed.correction_reason === 'string' ? parsed.correction_reason.trim().slice(0,240) : byId.get(parsed.id)?.correctionReason;
+    if (reason) value.correctionReason = reason;
     if (codeMode) {
       value.live = part.state?.status === 'running';
       value.width = finite(parsed.width); value.height = finite(parsed.height);

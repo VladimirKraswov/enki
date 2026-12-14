@@ -1,6 +1,6 @@
 import { useStreamStalled } from "./useStreamStalled";
 import {ResultLinks} from './ResultLinks';
-import {turnImageResults} from "../images/results";
+import {correctionPair, turnImageResults} from "../images/results";
 import {imageJobRefs} from "../images/jobs";
 import { imageReference } from '../../src-tauri/resources/agent/src/policy/image-reference';
 import { partsPresentation, selectedMessageParts } from '../chat/presentation';
@@ -327,6 +327,7 @@ export const AssistantTurnView = memo(function AssistantTurnView({sessionId, mes
   const generated = turnImageResults(allParts);
   const imageJobs = imageJobRefs(allParts);
   const imageUrls = generated.flatMap(result => result.images.map(image => image.url));
+  const paired = correctionPair(generated);
   const awaitingJob = active && !imageJobs.length && !generated.length && allParts.some(part => part.type === 'tool' && awaitingImageJob(part.state, part.tool));
   const actions = allParts.filter(p => p.type === 'tool').length;
   const written = new Set(allParts.filter(p => p.type === 'text' && !p.synthetic && !p.ignored && p.text?.trim()).map(p => p.messageID));
@@ -396,8 +397,8 @@ export const AssistantTurnView = memo(function AssistantTurnView({sessionId, mes
       </div>}
     </div>
     {awaitingJob && <div className="turn-image-jobs"><ImageCardPlaceholder label="Отправляю задание…" /></div>}
+    {generated.length>0 && <div className="turn-generated-results"><Suspense fallback={<ImageCardPlaceholder label="Загрузка результата…" />}>{(paired ? generated.slice(0,1) : generated).map((result,i)=><GeneratedImages key={result.images[0]?.url??i} result={result} revision={paired ? generated[1] : undefined}/>)}</Suspense></div>}
     {imageJobs.length>0 && <Suspense fallback={generated.length ? null : <ImageCardPlaceholder label="Загрузка статуса…" />}><ImageJobs jobs={imageJobs} imageUrls={imageUrls}/></Suspense>}
-    {generated.length>0 && <div className="turn-generated-results"><Suspense fallback={<ImageCardPlaceholder label="Загрузка результата…" />}>{generated.map((result,i)=><GeneratedImages key={result.images[0]?.url??i} result={result}/>)}</Suspense></div>}
     {terminal && !last.summary && <ResultLinks session={sessionId} parts={allParts} answer={answerText(parts)} images={turnImageResults(allParts.filter(p=>p.sessionID===sessionId && p.state?.status==='completed')).flatMap(r=>r.images.map(i=>i.url))}/>}
     {terminal && <div className="message-footer turn-footer">
       {!!answerText(parts).trim() && <CopyButton text={answerText(parts)} label={last.summary ? "Копировать сводку" : hasFinal ? "Копировать весь ответ" : "Копировать незавершённый ответ"} compact />}

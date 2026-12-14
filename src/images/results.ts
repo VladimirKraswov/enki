@@ -1,5 +1,15 @@
 export interface GeneratedImage {name:string;url:string;width?:number;height?:number}
-export interface ImageResult {enkiImages:1;status:string;images:GeneratedImage[]}
+export interface ImageResult {
+ enkiImages:1;status:string;images:GeneratedImage[];
+ review?:{attempt:number; images_supplied:number; correction_reason?:string; previous_id?:string};
+}
+export function correctionPair(results:readonly ImageResult[]) {
+ if (results.length !== 2) return false;
+ const review=results[1].review;
+ return results[0].review?.attempt===1 && review?.attempt===2 && typeof review.correction_reason==='string' && !!review.correction_reason.trim()
+  && typeof review.previous_id==='string' && /^[a-f0-9-]{36}$/.test(review.previous_id)
+  && results[0].images[0]?.url.includes('/'+review.previous_id+'/') === true;
+}
 const generated=/\/\.enki\/generated-images\/[a-f0-9-]{36}\/image-\d{2}\.png$/;
 export function generatedFileUrl(value:unknown):value is string{
  if(typeof value!=='string'||value.length>8192)return false;
