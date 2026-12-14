@@ -2,7 +2,7 @@ import { catalogueRequest, type SdkModelRuntime } from '../sdk/adapter.ts';
 import { readCatalogueJson } from './access.ts';
 
 const record = (x: unknown): x is Record<string,unknown> => !!x && typeof x === 'object' && !Array.isArray(x);
-/** Only accept IDs and bounded standard context windows. Never enable extended context implicitly. */
+/** Accept IDs, explicit text/image inputs and bounded standard context windows. Never enable extended context implicitly. */
 export async function discoverConfigured(runtime: SdkModelRuntime, original: string, signal: AbortSignal, request = fetch) {
   const errors: string[] = []; let changed = false;
   const root: unknown = original ? JSON.parse(original) : null;
@@ -29,8 +29,13 @@ export async function discoverConfigured(runtime: SdkModelRuntime, original: str
           ids.add(row.id); p.models.push(entry); entries.set(row.id,entry); changed=true;
         }
         const entry = entries.get(row.id), window = row.context_window;
-        if (!entry || 'contextWindow' in entry || entry.baseUrl || entry.headers || entry.api && entry.api !== p.api ||
+        if (!entry || entry.baseUrl || entry.headers || entry.api && entry.api !== p.api ||
             record(p.modelOverrides) && p.modelOverrides[row.id]) continue;
+        const inputs=row.input_modalities;
+        if(!('input' in entry)&&Array.isArray(inputs)&&inputs.includes('text')&&inputs.includes('image')){
+          entry.input=['text','image'];changed=true;
+        }
+        if('contextWindow' in entry)continue;
         if (typeof window !== 'number' || !Number.isSafeInteger(window) || window < 4096 || window > 2_097_152 ||
             window <= (typeof entry.maxTokens === 'number' ? entry.maxTokens : 16384) ||
             typeof row.max_context_window === 'number' && window > row.max_context_window) continue;

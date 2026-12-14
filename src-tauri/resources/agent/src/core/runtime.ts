@@ -221,9 +221,11 @@ export class Runtime {
         runtime.configProjection = await ConfigProjection.load(runtime.config.broker, { agentDir: runtime.paths.agentDir, signal: config.signal });
       config.signal?.throwIfAborted();
       const projection = runtime.configProjection;
-      if (!config.modelRuntime && config.credentials === 'vault' && config.host === 'local' && projection.state === 'none' &&
-          applyPendingContext(runtime.paths.agentDir) === 'rejected') {
-        console.warn('Enki: не удалось применить отложенные окна моделей. Проверьте настройки контекста.');
+      if (!config.modelRuntime && config.credentials === 'vault' && config.host === 'local' && projection.state === 'none') {
+        if(applyPendingContext(runtime.paths.agentDir) === 'rejected')
+          console.warn('Enki: не удалось применить отложенные окна моделей. Проверьте настройки контекста.');
+        if(applyPendingContext(runtime.paths.agentDir,'pending-vision.json') === 'rejected')
+          console.warn('Enki: профиль изменился. Поддержка изображений не обновлена.');
       }
       runtime.modelRuntime = config.modelRuntime ?? await createModelRuntime({
         agentDir: runtime.paths.agentDir,
@@ -452,7 +454,7 @@ export class Runtime {
             this.journal.append(record.directory, record.id, { type: "mcp.status", properties: { sessionID: record.id, servers: snapshot.servers, ...(error ? { error } : {}) } });
           } }),
         localAgentExtension(this, record.id),
-        hubExchangeExtension(this.config.broker, record.id, () => this.registry.live(record.id)?.activeGoal()),
+        hubExchangeExtension(this.config.broker, record.id, () => this.registry.live(record.id)?.activeGoal(),this),
         // Cross-device control is a Workshop capability. Registering it in
         // every normal chat would add its schema to every context budget.
         ...(record.workshop ? [hubRemoteExtension(this.config.broker)] : []),
@@ -733,7 +735,8 @@ export class Runtime {
       ready: (sessionID) => this.admission.open() && !this.dispatcher.inFlight(sessionID) && !this.interactions.hasPending(sessionID) && this.writable(sessionID),
       streaming: (sessionID) => this.admission.open() && !!this.registry.live(sessionID)?.streaming(),
       submit: (kind, item) => this.dispatcher.submit({ id: item.commandId, kind, sessionID: item.sessionID, directory: item.directory,
-        payload: { parts: item.parts, model: item.model, source: "queue", sourceId: item.itemId, ...(hubRoute(item.model) ? { hubRoute: true } : {}) } }).receipt,
+        payload: { parts: item.parts, model: item.model, source: "queue", sourceId: item.itemId, ...(hubRoute(item.model) ? { hubRoute: true } : {}) } },
+        {source:'queue',sourceId:item.itemId}).receipt,
     });
     this.scheduler.bind({
       blocker: (sessionID) => !this.admission.open() ? "Enki Runtime обновляется" : this.dispatcher.inFlight(sessionID) ? "Ожидает завершения текущей работы агента"

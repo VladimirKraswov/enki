@@ -16,6 +16,13 @@ function fixture() {
   tool('read',{status:'completed',input:{path:'old.txt'}},'old');
   return {slot,tool};
 }
+it('distinguishes diagnostic logging from actual workshop receipts without exposing the submitted text',()=>{
+  const {slot,tool}=fixture();
+  tool('hub_exchange',{status:'completed',input:{action:'log'},output:'{"accepted":true}'});
+  tool('hub_exchange',{status:'completed',input:{action:'workshop',text:'PRIVATE'},output:'{"state":"queued"}'});
+  tool('hub_exchange',{status:'completed',input:{action:'workshop'},output:'{"state":"running"}'});
+  expect(workView(slot).recent.map(r=>r.label)).toEqual(['Журнал Hub · без запуска задачи','Мастерская · в очереди','Мастерская · начата']);
+});
 const report = JSON.stringify({goalId:'test',state:'continue',steps:[{id:'G1',title:'Собрать приложение',complete:true,evidence:'sensitive'},{id:'G2',title:'Проверить запуск',complete:false}],wait:{operation:'sensitive',minutes:10}});
 it('does not display a cancelled step as the next task',()=>{
   const {slot,tool}=fixture();

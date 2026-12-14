@@ -22,6 +22,12 @@ it('fills only missing standard windows, not opt-in maximums or owner values',as
  expect((await run(first.content)).content).toBe(first.content);
 });
 
+it('retains declared image inputs independently of context and respects an explicit text-only profile',async()=>{
+ const original=JSON.stringify({providers:{bridge:{...config.providers.bridge,models:[{id:'old',contextWindow:872000},{id:'manual',input:['text']}]}}});
+ const data=['old','manual','new'].map(id=>({id,input_modalities:['text','image']}));
+ const result=await discoverConfigured(rt,original,AbortSignal.timeout(5000),async()=>Response.json({data}));
+ expect(JSON.parse(result.content).providers.bridge.models).toEqual([{id:'old',contextWindow:872000,input:['text','image']},{id:'manual',input:['text']},{id:'new',input:['text','image']}]);
+});
 it('accepts a valid catalogue that takes longer than the old 3.5 second timeout', async () => {
  const request: typeof fetch = async (_url, options) => new Promise((resolve,reject) => {
    const timer = setTimeout(() => resolve(Response.json({data:[{id:'slow-model'}]})), 3700);

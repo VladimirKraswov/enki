@@ -7,9 +7,25 @@ const labels = new Map<string, string>([
   ['get_goal', 'Чтение плана'], ['update_goal', 'Обновление плана'], ['use_skill', 'Подключение навыка'],
   ['question', 'Вопрос пользователю'], ['hub_exchange', 'Обмен с Hub'], ['desktop_schedule', 'Работа с таймером'],
 ]);
+export function exchangeLabel(part: MessagePart) {
+  const input=part.state?.input;
+  if(part.tool==='hub_exchange'&&input&&typeof input==='object'&&'action' in input){
+    if(input.action==='log')return 'Журнал Hub · без запуска задачи';
+    if(input.action==='send')return 'Сообщение · без запуска задачи';
+    if(input.action==='workshop'){
+      const output=part.state?.output;
+      if(part.state?.status==='completed'&&output&&output.length<4096)try{
+        const state=JSON.parse(output)?.state;
+        const status=new Map([['queued','в очереди'],['accepted','принято'],['dispatching','отправляется'],['running','начата'],['completed','ход завершён'],['paused','очередь на паузе'],['failed','ошибка'],['cancelled','отменено'],['rejected','отклонено']]);
+        return 'Мастерская · '+(status.get(state)??'статус не подтверждён');
+      }catch{/* No inferred success for an incomplete receipt. */}
+      return 'Обращение в Мастерскую';
+    }
+  }
+}
 function action(part: MessagePart) {
   const tool = part.tool ?? '';
-  const label = labels.get(tool) ?? (tool.startsWith('desktop_browser_') ? 'Действие в браузере' : tool.includes('search') ? 'Поиск' : 'Вызов инструмента');
+  const label = exchangeLabel(part) ?? labels.get(tool) ?? (tool.startsWith('desktop_browser_') ? 'Действие в браузере' : tool.includes('search') ? 'Поиск' : 'Вызов инструмента');
   const input = part.state?.input;
   if (['read','write','edit','safe_edit'].includes(tool) && input && typeof input === 'object' && 'path' in input && typeof input.path === 'string') {
     const name = input.path.split(/[\\/]/).pop();

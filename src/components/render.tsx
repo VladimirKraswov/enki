@@ -86,6 +86,7 @@ function truncate(s: string, n = 6000): string {
   return s.length > n ? `${s.slice(0, n)}\n… truncated (${s.length} chars)` : s;
 }
 
+import { exchangeLabel } from '../chat/workView';
 export const ToolPartView = memo(function ToolPartView({
   part, evidence = "active",
 }: {
@@ -99,7 +100,7 @@ export const ToolPartView = memo(function ToolPartView({
   const description = typeof fields.description === 'string' && fields.description.trim() ? fields.description : st.title;
   const label = (
     <>
-      <span className="tool-name">{part.tool ?? "tool"}</span>
+      <span className="tool-name">{exchangeLabel(part) ?? part.tool ?? "tool"}</span>
       {description ? <span> {description}</span> : null}
       {st.status === "error" && <span className="tool-state-error"> — ошибка</span>}
       {running && <span className="tool-state-run"> — {executionLabel(evidence)}</span>}
