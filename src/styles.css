@@ -3512,6 +3512,8 @@ button.message-file{display:inline-flex;align-items:center;gap:10px;color:var(--
 .generated-image-preview{display:block;width:100%;padding:0;background:none;color:var(--text);border:0;text-align:left;border-radius:8px;cursor:zoom-in}
 .generated-image-preview:hover .generated-image-meta{background:var(--bg-input);color:var(--text)}
 .generated-image-preview:focus-visible,.image-job-actions button:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.image-canvas.generated-image-frame{background:repeating-conic-gradient(#adb3bf 0 25%,#e9ecf1 0 50%) 0 0/20px 20px}
+.generated-image-frame .generated-image-error{color:#171a21;background:#fff;border-radius:6px}
 .generated-image-frame img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;opacity:0;transition:opacity 180ms ease-out}
 .generated-image-frame img.ready{opacity:1}
 .generated-image-error{padding:12px;text-align:center;color:var(--text-dim);font-size:.9rem}

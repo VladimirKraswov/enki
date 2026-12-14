@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { geometry, keyPixels, rgb, sample, type Layout } from '../images/studio';
+import { geometry, isSheet, keyPixels, rgb, sample, stride, visibleBounds, type Layout } from '../images/studio';
 import { OriginalExport } from './AttachmentViewer';
 import type { GeneratedImage } from '../images/results';
 
@@ -14,6 +14,8 @@ const sizes = [16,24,32,48,64,96,128,256,512,1024,1536,2048];
 type Output = {url:string; blob:Blob; width:number; height:number; cleared:number};
 export default function ImageStudio({ image, load, close }: { image:GeneratedImage; load:()=>Promise<Blob>; close:()=>void }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const [trim,setTrim] = useState(true);
+  const [hip,setHip] = useState(68), [split,setSplit] = useState(50);
   const [source,setSource] = useState<ImageData>(), [error,setError] = useState('');
   const [layout,setLayout] = useState<Layout>('fit'), [side,setSide] = useState(512);
   const [background,setBackground] = useState('#ffffff'), [alpha,setAlpha] = useState(false);
@@ -46,11 +48,26 @@ export default function ImageStudio({ image, load, close }: { image:GeneratedIma
         const pixels = new ImageData(new Uint8ClampedArray(source.data),width,height);
         const cleared = !pick && alpha ? keyPixels(pixels.data,rgb(background),tolerance) : 0;
         if (!pick && paint) keyPixels(pixels.data,rgb(from),tolerance,rgb(to));
-        const input = canvas(width,height); input.putImageData(pixels,0,0);
-        const g = geometry(width,height,pick ? Math.max(width,height) : side,pick ? 'fit' : layout);
+        const crop = !pick && trim && layout !== 'fit' ? visibleBounds(pixels.data,width,height) : {left:0,top:0,width,height};
+        if (!crop) return setError('Объект не виден. Уменьшите допуск или отключите обрезку.');
+        const input = canvas(crop.width,crop.height); input.putImageData(pixels,-crop.left,-crop.top);
+        const g = geometry(crop.width,crop.height,pick ? Math.max(width,height) : side,pick ? 'fit' : layout);
         const ctx = canvas(g.width,g.height); ctx.imageSmoothingEnabled = layout !== 'sprite' && layout !== 'bounce';
         ctx.imageSmoothingQuality = 'high';
-        for (const frame of g.frames) ctx.drawImage(input.canvas,frame.x,frame.y,g.w,g.h);
+        if (!pick && layout==='walk') {
+          const scaled=canvas(g.w,g.h); scaled.imageSmoothingEnabled=false;
+          scaled.drawImage(input.canvas,0,0,g.w,g.h);
+          const joint=Math.floor(g.h*hip/100), mid=Math.floor(g.w*split/100);
+          g.frames.forEach(({x,y},index)=>{
+            ctx.drawImage(scaled.canvas,0,0,g.w,joint,x,y,g.w,joint);
+            for(let row=joint;row<g.h;row++){
+              const delta=stride(index,Math.min(side, (g.h-joint)*4),(row-joint)/Math.max(1,g.h-joint-1));
+              const left=Math.max(0,delta), right=Math.max(0,-delta);
+              ctx.drawImage(scaled.canvas,0,row,mid,1,x-Math.round(left*.45),y+row-left,mid,1);
+              ctx.drawImage(scaled.canvas,mid,row,g.w-mid,1,x+mid+Math.round(right*.45),y+row-right,g.w-mid,1);
+            }
+          });
+        } else for (const frame of g.frames) ctx.drawImage(input.canvas,frame.x,frame.y,g.w,g.h);
         ctx.canvas.toBlob(blob => {
           if (stopped) return;
           if (!blob) return setError('Не удалось подготовить PNG. Уменьшите размер.');
@@ -60,8 +77,8 @@ export default function ImageStudio({ image, load, close }: { image:GeneratedIma
       } catch { setError('Не удалось обработать PNG. Проверьте размер.'); }
     },70);
     return () => { stopped = true; clearTimeout(timer); if (url) URL.revokeObjectURL(url); };
-  },[source,side,layout,alpha,background,paint,from,to,tolerance,pick]);
-  const sheet = layout === 'bounce', pixel = sheet || layout === 'sprite';
+  },[source,side,layout,alpha,background,paint,from,to,tolerance,pick,hip,split,trim]);
+  const sheet = isSheet(layout), pixel = sheet || layout === 'sprite';
   const originalSize = source && Math.max(source.width,source.height);
   const file = {key:image.url,url:image.url,name:image.name,mime:'image/png'};
   return createPortal(<dialog ref={dialog} className="asset-studio" aria-label="Студия PNG" onCancel={e=>{e.preventDefault(); close();}}>
@@ -87,11 +104,15 @@ export default function ImageStudio({ image, load, close }: { image:GeneratedIma
         <label>Формат<select value={layout} onChange={e=>{
           const next=e.target.value as Layout; setLayout(next); setPlay(false); setPick(undefined);
           setSide(next==='fit'?originalSize!:next==='icon'?256:64);
-        }}><option value="fit">Фото · пропорции оригинала</option><option value="icon">Иконка · квадрат</option><option value="sprite">Спрайт · чёткие пиксели</option><option value="bounce">Анимация · покачивание</option></select></label>
+        }}><option value="fit">Фото · пропорции оригинала</option><option value="icon">Иконка · квадрат</option><option value="sprite">Спрайт · чёткие пиксели</option><option value="bounce">Анимация · покачивание</option><option value="jump">Анимация · прыжок</option><option value="walk">Анимация · шаг</option></select></label>
+        {layout==='walk' && <><small>Для персонажа в полный рост на прозрачном фоне. Настройте линию бёдер и границу между ногами.</small>
+          <label>Бёдра · {hip}%<input type="range" min="35" max="90" value={hip} onChange={e=>setHip(Number(e.target.value))}/></label>
+          <label>Центр · {split}%<input type="range" min="25" max="75" value={split} onChange={e=>setSplit(Number(e.target.value))}/></label></>}
         <label>{layout==='fit'?'Длинная сторона':'Сторона кадра'}<select value={side} onChange={e=>setSide(Number(e.target.value))}>
           {[...new Set([...sizes,originalSize!])].sort((a,b)=>a-b).filter(n=>!sheet||n<=512).map(n=><option key={n} value={n}>{n} px{n===originalSize?' · исходный':''}</option>)}
         </select></label>
         {side>originalSize! && <small>Масштабирование, без новых деталей.</small>}
+        {layout!=='fit' && <label><input type="checkbox" checked={trim} onChange={e=>setTrim(e.target.checked)}/> Обрезать прозрачные поля</label>}
         <label><input type="checkbox" checked={alpha} onChange={e=>{setAlpha(e.target.checked);setPick(undefined);}}/> Убрать однотонный фон</label>
         {alpha && <div><input type="color" aria-label="Цвет фона" value={background} onChange={e=>setBackground(e.target.value)}/><button className="btn small" onClick={()=>setPick('background')}>Выбрать фон</button></div>}
         <label><input type="checkbox" checked={paint} onChange={e=>{setPaint(e.target.checked);setPick(undefined);}}/> Заменить цвет</label>

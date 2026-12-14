@@ -9,6 +9,14 @@ even if the generator stays enabled and the presence of the key does not change.
 An unexpected health status is shown as unconfirmed readiness, not as proof that
 ComfyUI is down.
 
+## HD and isolated objects (2.0.280)
+
+`preset:'hd'` samples 1536×1024 directly, not through the PNG scaler. Above 1,048,576 pixels only a single fast text-to-image request is allowed. Maximum area 1,572,864. The client checks the live contract before reserving the job.
+
+When `alpha_modes` is advertised, prefix the prompt with `@cutout ` to segment the generated image, or use `edit('@isolate',{source:'latest'})` on a photo or existing character. The latter uses only LoadImage → BiRefNet → inverted transparency mask → JoinImageWithAlpha → SaveImage, not a diffusion redraw. This preserves the underlying colours including hidden background pixels: **not suitable for privacy redaction**. Inspect edges on the checkerboard. Exported RGBA uses an alpha channel; α is a file property, not a quality verdict. The client accepts original PNGs up to 8 MiB, sides up to 2048. The studio can crop transparent margins for assets; walk and jump use four poses from a single cutout, not generative motion. Walk assumes two visible legs. Tune the hip and split sliders.
+
+Server prerequisite: ComfyUI built-in background nodes and `models/background_removal/birefnet.safetensors` from [Comfy-Org/BiRefNet](https://huggingface.co/Comfy-Org/BiRefNet) (MIT), revision `884af709e9b795d89dafbf97f29c8d6a2386f5c6`, SHA-256 `9ab37426bf4de0567af6b5d21b16151357149139362e6e8992021b8ce356a154`. No custom node or remote code. The server model registry still describes the underlying generator; isolation is a postprocess-only request.
+
 ## Chat studio and review (2.0.279)
 
 Code Mode `draw` / `generate` accept `preset` instead of dimensions: `draft` 512, `detail` 1024, `icon` and `sprite` 512 with a contrasting solid background. The client requests balanced for edits when the server advertises best as its default; explicit best requires agreement. Hub only reports ready with GPU memory. Warmup sends one actual sigma interval; normal requests retain all eight. New PNGs report their IHDR dimensions and variant seeds.
@@ -110,7 +118,7 @@ States: `queued → running → completed | failed | cancelled`. Progress is rea
 the canvas: the Hub keeps the newest one in memory per job, sets `progress.preview` in the job view and
 serves the bytes at `/jobs/{id}/preview`. That flag is what tells a client to ask, so a device whose engine
 sends no frames makes no preview requests at all, and a stored frame is dropped as soon as the job reaches
-a terminal state — next to the finished PNG a draft means nothing. Limits: sides 256–1536, multiples of 16, `width×height ≤ 1048576`, prompt ≤ 2000 characters, source ≤ 8 MiB.
+a terminal state — next to the finished PNG a draft means nothing. Limits: sides 256–1536, multiples of 16, `width×height ≤ 1048576` (except single fast HD, see above), prompt ≤ 2000 characters, source ≤ 8 MiB.
 
 ## Code layout: one contract per layer
 

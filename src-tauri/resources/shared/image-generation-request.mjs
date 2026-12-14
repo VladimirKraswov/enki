@@ -72,6 +72,13 @@ export function buildJobPayload({ health, config, args, items = [], input = null
   }
   if (variants > 1 && items.length) throw Error('Варианты и набор предметов вместе не поддерживаются');
   const { width, height, seed } = resolveSize(model, args, input);
+  const prompt = args.prompt.trim();
+  if ((prompt === '@isolate' || prompt.startsWith('@cutout ')) && !health.alpha_modes?.includes(prompt === '@isolate' ? 'isolate' : 'cutout'))
+    throw Error('Сервис ещё не поддерживает удаление фона.');
+  if (prompt === '@isolate' && (!input || variants !== 1 || args.strength !== undefined || items.length))
+    throw Error('Для отделения фона нужен один исходник без strength.');
+  if (width * height > DEFAULT_AREA && (input || variants !== 1 || items.length || quality !== 'fast'))
+    throw Error('HD доступен для одного изображения из текста в режиме fast.');
   let strength;
   if (input && args.strength !== undefined) {
     if (typeof args.strength !== 'number' || !Number.isFinite(args.strength) || args.strength < 0 || args.strength > 1) {
@@ -80,7 +87,7 @@ export function buildJobPayload({ health, config, args, items = [], input = null
     strength = args.strength;
   }
   return {
-    prompt: args.prompt.trim(),
+    prompt,
     ...(items.length ? { items } : {}),
     width, height, seed, quality,
     ...(modelId !== undefined ? { model: modelId } : {}),

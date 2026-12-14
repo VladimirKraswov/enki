@@ -130,13 +130,15 @@ export function makeImageApi(run, context, signal, onProgress, onVision) {
       const { preset, ...params } = optionsOf(opts, [...GENERATED_OPTIONS, 'preset']);
       opts = params;
       if (preset !== undefined) {
-        const sizes = new Map([['draft', 512], ['icon', 512], ['sprite', 512], ['detail', 1024]]);
+        const sizes = new Map([['draft', 512], ['icon', 512], ['sprite', 512], ['detail', 1024], ['hd', 1536]]);
         if (!sizes.has(preset) || opts.width !== undefined || opts.height !== undefined)
-          throw new PublicError('preset: draft, icon, sprite или detail вместо width и height.');
-        opts.width = opts.height = sizes.get(preset);
+          throw new PublicError('preset: draft, icon, sprite, detail или hd вместо width и height.');
+        opts.width = sizes.get(preset);
+        opts.height = preset === 'hd' ? 1024 : opts.width;
         if (preset === 'icon' || preset === 'sprite') {
           const style = preset === 'sprite' ? 'Pixel art platform game sprite, full body, bold silhouette' : 'Clean readable app icon, simple silhouette';
-          prompt = `${style}. ${prompt}. One centered subject, clear margin. Solid uniform chroma key background contrasting with the subject, no shadow, no floor, no text.`;
+          const cutout = typeof prompt === 'string' && prompt.startsWith('@cutout ');
+          prompt = `${cutout ? '@cutout ' : ''}${style}. ${cutout ? prompt.slice(8) : prompt}. One centered subject, clear margin. Solid uniform chroma key background contrasting with the subject, no shadow, no floor, no text.`;
         }
       }
       return call("generate_image", { ...opts, prompt, request_key: opts.request_key ?? `cm-${randomUUID()}` });
@@ -376,6 +378,6 @@ export async function execute(code, run, context, signal, options = {}) {
 
 export const MANIFEST = `Code Mode выполняет тело async-функции с SDK $.image. Лимит кода 8 КиБ UTF-8, результата 64 КиБ UTF-8.
   await $.image.draw(prompt, {quality, preset, width, height, seed, variants, request_key, include_vision}) — создать, дождаться и получить результат. Успех: {id,state:"completed",enkiImages:1,status:"completed",images:[{name,url,width,height}]}. Отказ или отмена возвращают состояние задания. При истечении ожидания возвращается {id,state:"pending",progress} с объяснением по замерам сервиса: задание не отменяется, проверьте его через status и get. Для долгой best-генерации сначала используйте generate, затем отдельные status и get.
-  await $.image.generate(prompt, {quality, preset, width, height, seed, variants, request_key}) — как и draw, вместо размеров принимает preset: draft (512), detail (1024), icon или sprite (512 на однотонном фоне, удаление фона и лента кадров через «Студия PNG» в чате, не готовая альфа) — создать задание. await $.image.edit(instruction, {source,strength,quality,width,height,seed,variants,request_key}) — создать правку. strength 0…1 смешивает готовую правку с исходником: 1 (или без него) — полная правка, 0.2 оставляет почти весь исходник, середина — полутень; измерено на движке. Оба возвращают {id,state}. source: "latest" или "attachment:N".
+  await $.image.generate(prompt, {quality, preset, width, height, seed, variants, request_key}) — как и draw, вместо размеров принимает preset: draft (512), detail (1024), hd (1536×1024, fast, один кадр), icon или sprite (512). Для PNG с альфой начните описание с «@cutout »; для отделения готового объекта без перерисовки — edit('@isolate',{source:'latest'}). Лента движения — в «Студии PNG» — создать задание. await $.image.edit(instruction, {source,strength,quality,width,height,seed,variants,request_key}) — создать правку. strength 0…1 смешивает готовую правку с исходником: 1 (или без него) — полная правка, 0.2 оставляет почти весь исходник, середина — полутень; измерено на движке. Оба возвращают {id,state}. source: "latest" или "attachment:N".
   await $.image.status(job, waitSeconds) — состояние с progress.phase, progress.step, progress.steps, progress.percent, progress.eta_seconds и progress.preview, когда их сообщает сервис. waitSeconds: 0–20. await $.image.get(job, includeVision) — сохранить PNG и вернуть ссылки. Без флага Vision получает первый PNG текущего задания для сверки с запросом; false отключает просмотр. При явной ошибке допустима одна правка: для draw/edit/generate укажите correction_reason (до 240 символов по-русски: что не так и что меняете). Вкусовые сомнения — не повод повторять. await $.image.cancel(job) — отменить. await $.image.inputs() — доступные исходники.
   job — id строкой или объект {id}, {job_id} или {jobId}. Явно ожидайте каждый вызов SDK и возвращайте только JSON-совместимое значение.`;

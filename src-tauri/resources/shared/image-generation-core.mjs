@@ -193,7 +193,7 @@ export function createImages({ configFile, cwd = process.cwd(), fetcher = fetch,
         if (!raw?.length) throw Error('Сервис не вернул файл изображения');
         const url = await saveImage(cwd, args.job_id, image.name, raw);
         if (context && state.state === 'completed' && image.name === 'image-01.png') await rememberImage(context, args.job_id, image.name, raw);
-        images.push({ name: image.name, url, prompt: image.prompt, seed: image.seed, ...assertPng(raw), bytes: raw.length });
+        images.push({ name: image.name, url, prompt: image.prompt, seed: image.seed, ...assertPng(raw), bytes: raw.length, ...(raw[25] === 6 || raw[25] === 4 ? { alpha:true } : {}) });
         if (args.include_vision || (auto && !vision.length)) vision.push(raw.toString('base64'));
       }
       const metadata = state.state === 'completed' && images.length
@@ -207,7 +207,9 @@ export function createImages({ configFile, cwd = process.cwd(), fetcher = fetch,
             : 'Проверь переданные пиксели: предметы, количество, цвет, текст, стиль и сохранность исходника. При явном нарушении скажи пользователю, что не так, исправь один раз с correction_reason по-русски (что не так и что меняешь, до 240 символов), иначе заверши.'
         } } : {}),
         variant: images.length > 1 ? 'set' : undefined,
-        model: metadata?.inference?.model, inference: metadata?.inference,
+        ...(metadata?.request?.prompt === '@isolate'
+          ? {model:'BiRefNet', inference:{model:'BiRefNet',operation:'foreground-mask'}}
+          : {model:metadata?.inference?.model, inference:metadata?.inference}),
         source: metadata?.request?.source ? { mode: 'image-edit', strength: metadata.request.strength ?? null } : undefined,
         error: state.error,
         note: 'PNG сохранены в .enki/generated-images. Для следующей правки этого результата используйте edit_image(source=latest). Не более двух генераций на одну просьбу, включая исправления. Проверяйте результат только при поддержке Vision.',

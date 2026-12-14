@@ -41,7 +41,7 @@ const Thumb = memo(function Thumb({ image, onOpen }: { image: GeneratedImage; on
         </>}
       </span>
       <span className="generated-image-meta"><span>{image.name}</span>
-        {!!image.width && !!image.height && <small>{image.width} × {image.height}</small>}
+        {!!image.width && !!image.height && <small>{image.width} × {image.height}{image.alpha === true ? ' · α' : ''}</small>}
         <Icon name="expand" size={15} />
       </span>
     </button>

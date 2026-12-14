@@ -28,13 +28,31 @@ export function keyPixels(data: Uint8ClampedArray, key: RGB, tolerance: number, 
   return changed;
 }
 
-export type Layout = 'fit' | 'icon' | 'sprite' | 'bounce';
+// Ignore only near-invisible matte noise when finding the visible bounds.
+export function visibleBounds(data: Uint8ClampedArray, width: number, height: number) {
+  let left = width, right = -1, top = height, bottom = -1;
+  for (let y=0; y<height; y++) for (let x=0; x<width; x++) {
+    if (data[(y*width+x)*4+3] < 16) continue;
+    left=Math.min(x,left); right=Math.max(x,right); top=Math.min(y,top); bottom=y;
+  }
+  if (right < 0) return null;
+  return {left,top,width:right-left+1,height:bottom-top+1};
+}
+
+export type Layout = 'fit' | 'icon' | 'sprite' | 'bounce' | 'jump' | 'walk';
+export const isSheet = (layout: Layout) => layout === 'bounce' || layout === 'jump' || layout === 'walk';
+
+// A two-part cutout rig. Keep the upper body untouched and shear just the legs
+// in opposite directions. The shared hip row has zero displacement.
+export function stride(frame: number, side: number, fraction: number) {
+  return Math.round([0,1,0,-1][frame] * side * .085 * fraction);
+}
 export function geometry(width: number, height: number, side: number, layout: Layout) {
-  if (![width,height,side].every(n => Number.isInteger(n) && n > 0 && n <= 2048) || (layout === 'bounce' && side > 512)) throw Error('Недопустимый размер PNG');
-  const scale = (layout === 'bounce' ? .8 : 1) * side / Math.max(width,height);
+  if (![width,height,side].every(n => Number.isInteger(n) && n > 0 && n <= 2048) || (isSheet(layout) && side > 512)) throw Error('Недопустимый размер PNG');
+  const scale = (layout === 'jump' ? .68 : isSheet(layout) ? .8 : 1) * side / Math.max(width,height);
   const w = Math.max(1,Math.round(width * scale)), h = Math.max(1,Math.round(height * scale));
   const cell = layout === 'fit' ? w : side, rows = layout === 'fit' ? h : side;
-  const phases = layout === 'bounce' ? [1,0,-1,0] : [0];
+  const phases = layout === 'jump' ? [1.5,-.55,-1.5,-.55] : layout === 'walk' ? [.3,0,.6,0] : layout === 'bounce' ? [1,0,-1,0] : [0];
   return { width: cell * phases.length, height: rows, w, h,
     frames: phases.map((dy,i) => ({x: i*cell + Math.floor((cell-w)/2), y: Math.round((rows-h)/2 + dy*side*.09)})) };
 }

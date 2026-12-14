@@ -61,6 +61,37 @@ class ImagesService(unittest.TestCase):
         self.assertEqual((job['width'], job['height']), (768,768))
         self.assertEqual([(i['width'],i['height'],i['seed']) for i in job['images']], [(768,768,1),(768,768,2)])
 
+    def test_hd_and_cutout_are_bounded_and_optional(self):
+        opts = {'prompt':'@cutout robot', 'width':1536,'height':1024}
+        job = images.validate_request(opts)
+        self.assertEqual(job.width * job.height, 1572864)
+        for extra in ({'height':1040}, {'variants':2}, {'items':['x','y']}, {'quality':'best'},
+                      {'source_image':{'data_base64':'YQ=='}}):
+            with self.assertRaises(images.ImagesError):
+                images.validate_request({**opts,**extra})
+        with self.assertRaises(images.ImagesError):
+            images.validate_request({'prompt':'@isolate'})
+
+    def test_mask_graph_keeps_foreground_and_can_skip_diffusion(self):
+        for prompt, source in [('@cutout robot',None),('@isolate','input.png'),('robot',None)]:
+            self._queue(prompt)
+            row = self.service._row(prompt)
+            with patch.object(self.service,'_submit_graph',side_effect=RuntimeError('captured')) as submit,self.assertRaises(RuntimeError):
+                self.service._generate(row,{'quality':'fast'},prompt,prompt,1,source)
+            g = submit.call_args.args[1]
+            if prompt == 'robot':
+                self.assertNotIn('matte',g)
+                continue
+            self.assertEqual(g['save']['inputs']['images'],['rgba',0])
+            self.assertEqual(g['rgba']['inputs']['alpha'],['inverse',0])
+            self.assertEqual(g['inverse']['inputs']['mask'],['matte',0])
+            if source:
+                self.assertNotIn('sampler',g)
+                self.assertEqual(g['rgba']['inputs']['image'],['load',0])
+            else:
+                self.assertEqual(g['encode']['inputs']['prompt'],'robot')
+                self.assertEqual(g['rgba']['inputs']['image'],['decode',0])
+
     def test_actual_warmup_schedule_is_one_interval(self):
         self._queue('warm-schedule', {'warmup': True, 'quality': 'fast'})
         row = self.service._row('warm-schedule')

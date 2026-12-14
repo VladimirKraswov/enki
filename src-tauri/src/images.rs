@@ -581,11 +581,11 @@ pub async fn image_asset(window: tauri::WebviewWindow, file_url: String) -> Resu
         }
         let m = fs::metadata(&p)
             .map_err(|_| "Файл недоступен на этом устройстве. Откройте его на компьютере агента")?;
-        if !m.is_file() || m.len() > 4 * 1024 * 1024 {
-            return Err("PNG недоступен или больше 4 МБ".into());
+        if !m.is_file() || m.len() > 8 * 1024 * 1024 {
+            return Err("PNG недоступен или больше 8 МБ".into());
         }
         let bytes = fs::read(p).map_err(|_| "Не удалось прочитать PNG")?;
-        if bytes.len() > 4 * 1024 * 1024 || !valid_png(&bytes) {
+        if bytes.len() > 8 * 1024 * 1024 || !valid_png(&bytes) {
             return Err("Повреждённый PNG".into());
         }
         Ok(format!(
@@ -635,8 +635,8 @@ pub async fn image_asset(window: tauri::WebviewWindow, file_url: String) -> Resu
         .await
         .map_err(|_| "Передача PNG оборвалась")?
     {
-        if bytes.len() + chunk.len() > 4 * 1024 * 1024 {
-            return Err("PNG больше 4 МБ".into());
+        if bytes.len() + chunk.len() > 8 * 1024 * 1024 {
+            return Err("PNG больше 8 МБ".into());
         }
         bytes.extend_from_slice(&chunk)
     }
@@ -691,7 +691,7 @@ fn export_png(name: &str, data_url: &str) -> Result<Vec<u8>, String> {
         }
         17 * 1024 * 1024
     } else if asset_name(name) {
-        4 * 1024 * 1024
+        8 * 1024 * 1024
     } else {
         return Err("Недопустимое имя PNG".into());
     };

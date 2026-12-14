@@ -34,6 +34,16 @@ test('draw hands pixels to the model separately, honours opt-out and carries cor
   assert.deepEqual(frames,['fixture']);
 });
 
+test('hd requests native landscape pixels; sprite keeps the alpha instruction first',async()=>{
+  const {run,calls}=fakeRun();
+  const api=makeImageApi(run,CTX);
+  await api.generate('night',{preset:'hd'});
+  assert.equal(calls[0].args.width,1536);
+  assert.equal(calls[0].args.height,1024);
+  await api.generate('@cutout robot',{preset:'sprite'});
+  assert.match(calls[1].args.prompt,/^@cutout Pixel art.*robot/);
+});
+
 test('game presets reach the ordinary request path without duplicate jobs', async () => {
   const {run,calls} = fakeRun();
   for (const preset of ['sprite','icon','draft','detail']) {

@@ -413,6 +413,7 @@ QWEN21_TURBO_SIGMAS = "1.0, 0.978453, 0.95418, 0.926626, 0.89508, 0.845148, 0.70
 QWEN21_TURBO = ModelSpec(
     id="qwen-image-2.1-turbo",
     title="Qwen-Image 2.1 Turbo",
+    max_pixels=1536 * 1024,
     modes=(TEXT_TO_IMAGE, IMAGE_EDIT),
     qualities={"fast": Preset(8, 1.0), "balanced": Preset(8, 4.0), "best": Preset(8, 8.0)},
     quality_by_mode={TEXT_TO_IMAGE: "fast", IMAGE_EDIT: "best"},
@@ -465,7 +466,7 @@ class JobRequest:
 
     @property
     def steps(self) -> int:
-        return self.model.steps(self.quality)
+        return 1 if self.prompt == '@isolate' else self.model.steps(self.quality)
 
     @property
     def prompts(self) -> list[str]:
@@ -517,6 +518,12 @@ def validate_request(data: dict) -> JobRequest:
 
     width = model.clamp_side(data.get("width"), 1024, "width")
     height = model.clamp_side(data.get("height"), 1024, "height")
+    if prompt == '@isolate' and (source_data is None or variants != 1 or items or data.get('strength') is not None):
+        raise ImagesError(422, 'invalid_source', 'Отделение фона требует один исходник без смешивания')
+    if prompt == '@cutout' or (items and (prompt.startswith('@cutout ') or any(i.startswith('@') for i in items))):
+        raise ImagesError(422, 'invalid_prompt', 'Для прозрачного фона укажите одно описание')
+    if width * height > 1024**2 and (source_data is not None or variants != 1 or items or quality != 'fast'):
+        raise ImagesError(422, 'invalid_size', 'HD: одно изображение из текста, режим fast')
     if width * height > model.max_pixels:
         raise ImagesError(422, "invalid_size", f"Не больше {model.max_pixels} пикселей")
     try:
@@ -752,6 +759,7 @@ class Images:
             "status": status,
             "model": default.limits(),
             "defaults": {TEXT_TO_IMAGE: DEFAULT_MODEL, IMAGE_EDIT: DEFAULT_MODEL},
+            "alpha_modes": ["cutout", "isolate"],
             "models": [model.summary() for model in MODELS.values()],
             "engine": engine,
             "queue": {"pending": pending, "running": running},
@@ -934,10 +942,26 @@ class Images:
         quality = request.get("quality")
         # A warm-up is one step: enough to prove the weights are resident, and its
         # image is a by-product that is never shown.
-        steps = 1 if request.get("warmup") else model.steps(quality)
+        isolate = prompt == '@isolate'
+        cutout = prompt.startswith('@cutout ')
+        if cutout:
+            prompt = prompt[len('@cutout '):].strip()
+        steps = 1 if request.get("warmup") or isolate else model.steps(quality)
         graph = model.graph(width=row["width"], height=row["height"], seed=row["seed"] + index - 1,
                             prompt=prompt, cfg=model.guidance(quality), reference=image_name,
                             strength=request.get("strength"))
+        if isolate or cutout:
+            if isolate:
+                graph = {key: graph[key] for key in ('load', 'save')}
+            image = ['load' if isolate else 'decode', 0]
+            graph['segment'] = {'class_type':'LoadBackgroundRemovalModel',
+                                'inputs':{'bg_removal_name':'birefnet.safetensors'}}
+            graph['matte'] = {'class_type':'RemoveBackground',
+                              'inputs':{'bg_removal_model':['segment',0], 'image':image}}
+            # ComfyUI alpha input is a transparency mask, not opacity.
+            graph['inverse'] = {'class_type':'InvertMask', 'inputs':{'mask':['matte',0]}}
+            graph['rgba'] = {'class_type':'JoinImageWithAlpha', 'inputs':{'image':image, 'alpha':['inverse',0]}}
+            graph['save']['inputs']['images'] = ['rgba',0]
         if request.get('warmup'):
             # The progress reader's step count does not change ComfyUI's graph.
             graph['sigmas']['inputs']['sigmas'] = '1.0, 0'

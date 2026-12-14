@@ -1,5 +1,30 @@
 import { expect, it } from 'vitest';
-import { keyPixels, geometry, rgb, sample } from '../src/images/studio';
+import { keyPixels, geometry, rgb, sample, visibleBounds, stride } from '../src/images/studio';
+
+it('keeps matte details, ignores almost invisible noise and bounds the leg rig',()=>{
+  const data=new Uint8ClampedArray(5*6*4);
+  expect(visibleBounds(data,5,6)).toBeNull();
+  data[3]=1;data[(5+1)*4+3]=19;data[(4*5+2)*4+3]=255;
+  expect(visibleBounds(data,5,6)).toEqual({left:1,top:1,width:2,height:4});
+  for (const side of [16,24,32,48,64,96,128,256,512]) for(const layout of ['walk','jump'] as const){
+    const g=geometry(400,400,side,layout);
+    expect(g.width).toBe(4*side);
+    g.frames.forEach(({x,y},i)=>{
+      expect(stride(i,side,0)).toEqual(expect.closeTo(0));
+      const d=layout==='walk'?Math.abs(stride(i,side,1)):0;
+      expect(x-d).toBeGreaterThanOrEqual(i*side);expect(x+d+g.w).toBeLessThanOrEqual((i+1)*side);
+      expect(y).toBeGreaterThanOrEqual(0);expect(y+g.h).toBeLessThanOrEqual(side);
+    });
+  }
+});
+
+it('refuses unavailable alpha and expensive HD combinations before sending a job',()=>{
+ const model={max_pixels:1572864};const job=(args: object,alpha_modes:string[]=[])=>buildJobPayload({config:{},health:{model,alpha_modes},args});
+ expect(()=>job({prompt:'@cutout x'})).toThrow(/удаление/);
+ expect(()=>job({prompt:'@isolate'},['isolate'])).toThrow(/исходник/);
+ expect(()=>job({prompt:'x',width:1536,height:1024,quality:'balanced'})).toThrow(/HD/);
+ expect(job({prompt:'@cutout x',width:1536,height:1024},['cutout']).width).toBe(1536);
+});
 
 it('keys green including near shades and swaps only selected pixels with alpha preserved',()=>{
   const pixels = new Uint8ClampedArray([0,250,0,255, 255,128,0,240, 20,30,40,255]);

@@ -1,4 +1,4 @@
-export interface GeneratedImage {name:string;url:string;width?:number;height?:number}
+export interface GeneratedImage {name:string;url:string;width?:number;height?:number;alpha?:boolean}
 export interface ImageResult {
  enkiImages:1;status:string;images:GeneratedImage[];
  review?:{attempt:number; images_supplied:number; correction_reason?:string; previous_id?:string};
