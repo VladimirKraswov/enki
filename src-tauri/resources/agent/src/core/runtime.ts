@@ -39,6 +39,7 @@ import { ModelSlotQueue } from "../sdk/inference-transport.ts";
 import { findGit, GitService } from "../platform/git.ts";
 import { ownedSessionPath, runtimePaths, sessionDirFor, SESSION_LAYOUT, validDirectory, type RuntimePaths } from "../platform/paths.ts";
 import { PtyService, type PtyModule } from "../platform/pty.ts";
+import { rotatePairs, rotateVersions } from "../platform/local-retention.ts";
 import { openOwnedFileForSync } from "../platform/owned-sync.ts";
 import { snapshotSessionsForUpdate, syncDirectory, type SessionSnapshot } from "../platform/update-snapshot.ts";
 import { resolveLocalPackage } from "../plugin-ui/local-packages.ts";
@@ -263,7 +264,11 @@ export class Runtime {
     if (previous) {
       const dir = path.join(this.paths.data, "backups");
       fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-      await sqliteBackup(this.db.db, path.join(dir, `runtime-${previous.replace(/[^A-Za-z0-9._-]/g, "_")}-${Date.now()}.sqlite`));
+      const name = `runtime-${previous.replace(/[^A-Za-z0-9._-]/g, "_")}-${Date.now()}.sqlite`;
+      await sqliteBackup(this.db.db, path.join(dir, name));
+      if (this.config.host === 'local' && this.config.broker.kind === 'supervisor' && /^[a-f0-9]{16}$/.test(previous)) {
+        try { rotateVersions(this.paths.data, name); } catch { console.warn('Local database rotation deferred'); }
+      }
     }
     this.db.run("INSERT INTO meta(key,value) VALUES('runtime_version',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", this.config.version);
     this.db.run("INSERT INTO meta(key,value) VALUES('previous_runtime_version',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", previous || "");
@@ -915,6 +920,9 @@ export class Runtime {
     const receiptFile = fs.openSync(path.join(directory, "receipt.json"), "wx", 0o600);
     try { fs.writeFileSync(receiptFile, JSON.stringify(receipt)); fs.fsyncSync(receiptFile); } finally { fs.closeSync(receiptFile); }
     for (const dir of [directory, backups]) syncDirectory(dir);
+    if (this.config.host === 'local' && this.config.broker.kind === 'supervisor') {
+      try { rotatePairs(this.paths.data, id); } catch { console.warn('Local snapshot rotation deferred'); }
+    }
     return receipt;
     } finally { this.updateCopies--; }
   }

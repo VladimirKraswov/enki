@@ -36,6 +36,19 @@ export function operatorEnvironment(file=operatorFile()) {
     TAURI_SIGNING_PRIVATE_KEY_PATH:config.signingKeyFile,
     TAURI_SIGNING_PRIVATE_KEY_PASSWORD:config.signingPasswordFile?privateFile(config.signingPasswordFile).trimEnd():''};
 }
+// Only ever clean the private tree created for this synchronous gate sequence.
+// Never sweep the caller's target, credentials, release receipts or other runs.
+export function withReleaseScratch(parent, gates) {
+  const root=fs.mkdtempSync(path.join(fs.realpathSync(parent),'er-'));
+  let uncertain=false;
+  try {
+    const tmp=path.join(root,'tmp');fs.mkdirSync(tmp,{mode:0o700});
+    return gates({TMPDIR:tmp,TEMP:tmp,TMP:tmp,CARGO_TARGET_DIR:path.join(root,'cargo')},()=>{uncertain=true;});
+  } finally {
+    if(uncertain) console.warn('Release process termination uncertain; private scratch retained:',root);
+    else fs.rmSync(root,{recursive:true,force:true,maxRetries:3});
+  }
+}
 export function releaseWithOperator(channel,run,credentials,mode='operator') {
   if(!['operator','device'].includes(mode))throw Error('Use operator or device publication');
   if(!['stable','preview'].includes(channel))throw Error('Use stable or preview');
@@ -72,22 +85,23 @@ if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.ur
     if(process.argv[2]==='--check') { operatorEnvironment(file); console.log('Local release operator configured; credentials withheld.'); }
     else {
       const npm=process.env.npm_execpath;
-      const run=(program,args,secretEnv)=>{
+      const run=(scratch,retain)=>(program,args,secretEnv)=>{
         console.log(`Release check: ${program} ${args.join(' ')}`);
         let executable=program, argv=args;
         if(program==='npm') {if(!npm)throw Error('Run through npm run release:local');executable=process.execPath;argv=[npm,...args];}
         if(program==='node')executable=process.execPath;
         // Release gates run on many revisions and do not benefit from retaining
         // an unbounded per-revision debug incremental cache on the operator Mac.
-        const env={...process.env,...(program==='cargo'?{CARGO_INCREMENTAL:'0'}:{}),...secretEnv};
+        const env={...process.env,...scratch,...(program==='cargo'?{CARGO_INCREMENTAL:'0'}:{}),...secretEnv};
         const result=spawnSync(executable,argv,{cwd:root,stdio:'inherit',env,timeout:40*60_000});
+        if(result.error||result.signal)retain();
         if(result.error||result.status!==0)throw Error(`Release gate failed: ${program} ${args[0]}`);
       };
       const clean=spawnSync('git',['status','--porcelain'],{cwd:root,encoding:'utf8'});
       if(clean.status!==0||clean.stdout.trim())throw Error('Commit reviewed changes before release:local');
       const configured=file??operatorFile();
       if(!fs.existsSync(configured)&&!process.env.ENKI_RELEASE_MODE)process.env.ENKI_RELEASE_MODE='device';
-      releaseWithOperator(process.argv[2]??'stable',run,()=>operatorEnvironment(file),process.env.ENKI_RELEASE_MODE??'operator');
+      withReleaseScratch(os.tmpdir(),(scratch,retain)=>releaseWithOperator(process.argv[2]??'stable',run(scratch,retain),()=>operatorEnvironment(file),process.env.ENKI_RELEASE_MODE??'operator'));
     }
   } catch { console.error('Release stopped. Check failed gate output or private operator.json/credential permissions; no publication is claimed.');process.exitCode=1; }
 }

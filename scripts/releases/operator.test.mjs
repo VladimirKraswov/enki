@@ -1,7 +1,27 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {releaseWithOperator,operatorEnvironment,privateFile,operatorFile} from './operator.mjs';
+import {withReleaseScratch,releaseWithOperator,operatorEnvironment,privateFile,operatorFile} from './operator.mjs';
 import fs from 'node:fs';import os from 'node:os';import path from 'node:path';
+test('gate failure cleans private cargo and test output but never another active run',()=>{
+ const parent=fs.mkdtempSync(path.join(os.tmpdir(),'scratch-'));
+ try {
+  withReleaseScratch(parent,active=>{
+   fs.mkdirSync(active.CARGO_TARGET_DIR);
+   let failed;
+   assert.throws(()=>withReleaseScratch(parent,env=>{
+    failed=env;fs.mkdirSync(env.CARGO_TARGET_DIR);
+    fs.writeFileSync(path.join(env.TMPDIR,'cache'),'fixture');
+    fs.symlinkSync(active.CARGO_TARGET_DIR,path.join(env.TMPDIR,'link'),'junction');
+    throw Error('gate failed');
+   }),/gate failed/);
+   assert.ok(!fs.existsSync(failed.TMPDIR)&&!fs.existsSync(failed.CARGO_TARGET_DIR));
+   assert.ok(fs.existsSync(active.CARGO_TARGET_DIR));
+  });
+  assert.deepEqual(fs.readdirSync(parent),[]);
+  withReleaseScratch(parent,(_,retain)=>retain());
+  assert.equal(fs.readdirSync(parent).length,1);
+ }finally{fs.rmSync(parent,{recursive:true,force:true});}
+});
 test('all gates precede credentials and canonical publication; failed tests cannot publish',()=>{
  const calls=[];let secrets=0;
  releaseWithOperator('stable',(program,args,env)=>calls.push({program,args,env}),()=>{secrets++;return {ONLY:'publisher'};});
