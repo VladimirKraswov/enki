@@ -14,6 +14,7 @@ import type { TestProject } from "vitest/node";
 
 declare module "vitest" {
   export interface ProvidedContext {
+    enkiRunTemp: string;
     enkiSdkProfile: string;
     enkiSdkProfileOrigin: "generated" | "explicit";
     enkiOriginalEnvironment: Record<"HOME" | "USERPROFILE" | "PI_CODING_AGENT_DIR" | "PI_OFFLINE" | "GOOGLE_APPLICATION_CREDENTIALS", string | null>;
@@ -39,8 +40,8 @@ function verifyExplicit(profile: string): string {
   return physical;
 }
 
-function generate(): { root: string; profile: string } {
-  const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "enki-vitest-sdk-"));
+function generate(parent: string): { root: string; profile: string } {
+  const root = fs.mkdtempSync(path.join(parent, "enki-vitest-sdk-"));
   try {
     // Immutable for the run, like the bundled profile: the SDK must not write here.
     return { root, profile: generateProfile(root) };
@@ -55,7 +56,24 @@ function release(root: string): void {
   fs.rmSync(root, { recursive: true, force: true });
 }
 
+// A fork may not run process.exit hooks. Reclaim even raw mkdtemp fixtures
+// after all workers finish, never by sweeping a shared parent or SDK profile.
 export default function setup(project: TestProject): () => void {
+  const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "ev-"));
+  const cleanup = () => fs.rmSync(root, { recursive: true, force: true, maxRetries: 3 });
+  try {
+    project.provide("enkiRunTemp", root);
+    const releaseSdk = setupProfile(project, root);
+    return () => {
+      try { releaseSdk(); } finally { cleanup(); }
+    };
+  } catch (error) {
+    cleanup();
+    throw error;
+  }
+}
+
+function setupProfile(project: TestProject, parent: string): () => void {
   const original = (key: string) => process.env[key] ?? null;
   project.provide("enkiOriginalEnvironment", {
     HOME: original("HOME"), USERPROFILE: original("USERPROFILE"), PI_CODING_AGENT_DIR: original("PI_CODING_AGENT_DIR"),
@@ -67,7 +85,7 @@ export default function setup(project: TestProject): () => void {
     project.provide("enkiSdkProfileOrigin", "explicit");
     return () => undefined;
   }
-  const { root, profile } = generate();
+  const { root, profile } = generate(parent);
   project.provide("enkiSdkProfile", profile);
   project.provide("enkiSdkProfileOrigin", "generated");
   return () => release(root);

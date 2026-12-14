@@ -7,6 +7,10 @@
 import { inject } from "vitest";
 import { installSdkEnvironment, sdkProfileDirectory } from "../../src/platform/environment.ts";
 
+const temp = inject("enkiRunTemp");
+if (!temp) throw new Error("Missing run-owned temp directory");
+Object.assign(process.env, { TMPDIR: temp, TMP: temp, TEMP: temp });
+
 const profile = inject("enkiSdkProfile");
 if (!profile) throw new Error("Vitest globalSetup did not provide the private SDK profile");
 installSdkEnvironment(profile);
