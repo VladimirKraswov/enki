@@ -50,6 +50,21 @@ const steers=(fx:any)=>fx.made('POST','/sessions/:id/queue/:item/steer');
 const button=(text:string)=>Array.from(document.querySelectorAll('button')).find(b=>b.textContent===text)!;
 afterEach(()=>{if(root)act(()=>root!.unmount());root=undefined;vi.restoreAllMocks();vi.unstubAllGlobals();document.body.innerHTML='';});
 
+it('steers the draft straight into a busy chat without enqueueing or stopping',async()=>{
+ const {store,fx,mount,sid}=await composer();
+ fx.on('POST','/commands',c=>({id:(c.body as {id:string}).id,kind:'steer',sessionID:sid,state:'running',createdAt:1,updatedAt:1}));
+ store.setDraft('Сначала проверь PNG');await mount();
+ const direct=document.querySelector<HTMLButtonElement>('[aria-label="Скорректировать сейчас"]');expect(direct).not.toBeNull();
+ await act(async()=>{direct!.click();await vi.waitFor(()=>expect(store.getDraft()).toBe(''));});
+ expect(fx.made('POST','/commands').map(c=>c.body)).toEqual([expect.objectContaining({kind:'steer',sessionID:sid,payload:expect.objectContaining({parts:[{type:'text',text:'Сначала проверь PNG'}]})})]);
+ expect(fx.made('POST','/sessions/:id/queue')).toHaveLength(0);expect(fx.made('POST','/sessions/:id/stop')).toHaveLength(0);
+});
+it('preserves a rejected correction without automatic fallback to queue',async()=>{
+ const {store,fx,mount,sid}=await composer();store.setDraft('Не публикуй');await mount();
+ fx.on('POST','/commands',()=>({id:'late',kind:'steer',sessionID:sid,state:'rejected',error:'Ход завершён'}));
+ await act(async()=>{document.querySelector<HTMLTextAreaElement>('textarea')!.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',ctrlKey:true,bubbles:true}));});
+ expect(store.getDraft()).toBe('Не публикуй');expect(fx.made('POST','/sessions/:id/queue')).toHaveLength(0);expect(store.state.ui.sendError).toContain('Ход завершён');
+});
 it('keeps a corrected prompt visibly separate from queued work until the runtime confirms its SDK entry',async()=>{
  const {store,fx,mount,sid,directory}=await composer();
  await store.enqueuePrompt('Бэкап только системы в /NAS/1tb');await mount();

@@ -447,7 +447,7 @@ export const UserMessageView = memo(function UserMessageView({ message }: { mess
     {steering && <span className="steering-label">↳ Уточнение</span>}
     {text && <div className="msg-user">{text}</div>}
     {imageReferences.map(ref => <div className="msg-meta" key={ref.id}>{ref.name} · {ref.available
-      ? 'Изображение сохранено для редактора. Выбранная модель не видит изображения.'
+      ? 'Сохранено для редактора. В этом запросе Enki не передала изображение модели: в профиле не включён Vision.'
       : 'Изображение недоступно выбранной модели и редактору.'}</div>)}
     {files.length > 0 && <div className="message-file-list">{files.map(file => <button className="message-file" key={file.id} onClick={()=>setViewedFile(file.id)}><AttachmentThumbnail file={{key:file.id,name:file.filename||"Вложение",mime:file.mime,url:file.url}}/>{file.filename || "Вложение"}</button>)}</div>}
     {viewedFile && <MessageAttachmentViewer sessionId={message.sessionID} initialKey={viewedFile} onClose={()=>setViewedFile(null)}/>}

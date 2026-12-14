@@ -798,9 +798,10 @@ export class SessionWorker {
 
   /** Correction for a running turn, delivered at the next model/tool boundary. */
   steer(command: PromptCommand): Promise<CommandReceipt> {
+    const turn=this.activeCommand;
     return this.serial(async () => {
       this.assertOpen();
-      if (!this.session.isStreaming) return this.deps.ledger.update(command.id, "rejected", { error: "Агент уже завершил работу; отправьте обычный запрос." })!;
+      if (!turn||turn!==this.activeCommand||this.stopRequested||!this.session.isStreaming) return this.deps.ledger.update(command.id, "rejected", { error: "Агент уже завершил работу; отправьте обычный запрос." })!;
       let input: PromptInput;
       try { input = promptInput(command.payload.parts); }
       catch (error) { return this.deps.ledger.update(command.id, "rejected", { error: error instanceof Error ? error.message : String(error) })!; }

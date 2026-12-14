@@ -86,6 +86,20 @@ it("Stop disarms and keeps queued items; resume continues; steering targets the 
   expect((await userTexts(h, sid)).at(-1)).toBe("later");
 });
 
+it('manual steering returns SDK acceptance before the busy turn ends and never queues a late correction',async()=>{
+  h=await harness();const dir=h.project('direct'),sid=await newSession(h,dir),hold=gate();
+  h.scripted.setResponses([async()=>{await hold.wait;return fauxAssistantMessage('first');},fauxAssistantMessage('updated')]);
+  const send=(id:string)=>h.request<{state:string}>('POST','/commands',{id,kind:'steer',sessionID:sid,directory:dir,payload:{source:'manual',model:h.model(),parts:[{type:'text',text:'change this'}]}});
+  await h.command(promptCommand(h,'direct-base',sid,dir,'start'));await h.waitReceipt('direct-base',['running']);
+  try{
+    expect((await send('direct-now')).body.state).toBe('running');
+    expect(h.runtime.queue.state(sid).items).toHaveLength(0);
+    expect(h.runtime.queue.state(sid).corrections).toEqual([expect.objectContaining({id:'direct-now',text:'change this'})]);
+  }finally{hold.open();}
+  await h.waitReceipt('direct-base',['completed']);
+  expect((await send('late')).body.state).toBe('rejected');
+  expect(h.runtime.queue.state(sid).items).toHaveLength(0);
+});
 it("a queued correction is steered into the running turn and marked as steering", async () => {
   h = await harness();
   const dir = h.project("steer");

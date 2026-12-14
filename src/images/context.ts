@@ -37,8 +37,8 @@ export function imagePromptParts(parts: PromptRequest['parts'], supportsVision: 
       type: 'text',
       synthetic: true,
       text: imageReferenceText(reference, source
-        ? `Приложено исходное изображение ${JSON.stringify(name)}. Проверь его доступность через image_inputs; Enki сохраняет поддерживаемые оригиналы для edit_image. Текущая модель не поддерживает Vision: она может передать этот исходник генератору для правки по просьбе пользователя, но не видит пиксели и не должна заявлять о визуальной проверке. Для анализа картинки выберите модель с Vision.`
-        : `Приложено изображение ${JSON.stringify(name)}. Текущая модель не поддерживает Vision; исходник недоступен редактору: ${sources.unsupported.find(image => image.name === name)?.reason ?? 'формат или размер не поддерживается.'}`),
+        ? `Приложено исходное изображение ${JSON.stringify(name)}. Проверь его доступность через image_inputs; Enki сохраняет поддерживаемые оригиналы для edit_image. Текущий профиль не поддерживает Vision: Enki не передала картинку, поэтому в этом запросе модель не видит пиксели. Не заявляй о визуальной проверке. Это не доказывает отсутствие Vision у самой модели. Для анализа нужен профиль с включённым Vision.`
+        : `Приложено изображение ${JSON.stringify(name)}. Текущий профиль не поддерживает Vision; исходник недоступен редактору: ${sources.unsupported.find(image => image.name === name)?.reason ?? 'формат или размер не поддерживается.'}`),
       metadata: { enkiImageReference: reference },
     };
   });

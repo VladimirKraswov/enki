@@ -280,6 +280,13 @@ export function Composer() {
   }, [draft]);
 
   const [zipPending,setZipPending] = useState(false);
+  const correct = () => {
+    if(!running||!connected||archive||switching||queueEdit||zipPending||s.ui.sending||finishEnabled||draft.trim()==='/finish')return;
+    setAttachmentError('');
+    void store.steerDraft(store.getDraft(),attachments).then(ok=>{
+      if(!ok&&scopeRef.current===scope&&!store.state.ui.sendError)setAttachmentError('Уточнение не принято. Черновик сохранён.');
+    });
+  };
   const send = () => {
     if (zipPending) return;
     if (archive) return;
@@ -400,10 +407,14 @@ export function Composer() {
               !e.nativeEvent.isComposing
             ) {
               e.preventDefault();
-              send();
+              if(running&&!queueEdit&&(e.ctrlKey||e.metaKey))correct();else send();
             }
           }}
         />
+        {running&&!queueEdit&&!archive&&!voiceActive&&!finishEnabled&&draft.trim()!=='/finish'&&(!!draft.trim()||attachments.length>0)&&
+          <button type="button" className="btn small composer-correct" aria-label="Скорректировать сейчас"
+            title="Передать на ближайший шаг агента без остановки инструмента"
+            disabled={!connected||switching||s.ui.sending||zipPending} onClick={correct}>Скорректировать сейчас</button>}
         <div className="composer-bar">
           <div className="composer-controls-left">
             <button className="composer-plus" aria-label="Открыть команды" title="Команды и действия" onClick={() => store.setUi({paletteOpen: true})}>
@@ -550,7 +561,7 @@ export function Composer() {
 
         <span className="spacer" />
         <span className="composer-keyboard-hint">
-          Enter ↵{" "}
+          {running&&!queueEdit?'Enter — в очередь':'Enter ↵'}{" "}
           <span className="optional-hint">· Shift+Enter новая строка</span>
         </span>
       </div>

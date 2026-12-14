@@ -414,11 +414,16 @@ export function buildRoutes(runtime: Runtime, relay: ClientRelayBroker | null): 
   });
 
   // ------------------------------------------------------------ commands
-  r("POST", "/commands", (request) => {
+  r("POST", "/commands", async (request) => {
     const command = validateCommand(request.body);
     if (typeof command === "string") throw new HttpError(400, command);
     const result = runtime.dispatcher.submit(command, command.kind === "prompt" || command.kind === "steer"
       ? { source: command.payload.source ?? "manual", sourceId: command.payload.sourceId ?? null } : undefined);
+    // A draft correction needs SDK acceptance, not just ledger insertion.
+    if(command.kind==='steer'&&command.payload.source==='manual'&&result.steering){
+      await result.steering;
+      return withStatus(result.status,runtime.ledger.get(command.id)??result.receipt);
+    }
     return withStatus(result.status, result.receipt);
   });
   r("GET", "/commands/:id", (request) => {

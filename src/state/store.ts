@@ -3480,6 +3480,7 @@ class Store {
   queueRecoveryReason(): string | null { return this.promptQueue.queueRecoveryReason(); }
   queueHasDifferentModel(): boolean { return this.promptQueue.queueHasDifferentModel(); }
   /** Steering without abort: the runtime delivers it at the next boundary of the running turn. */
+  steerDraft(text:string,files:DraftAttachment[]):Promise<boolean>{return this.promptQueue.enqueueWithAttachments(text,files,true);}
   steerQueued(id: string): Promise<void> { return this.promptQueue.steerQueued(id); }
   /** An uncertain (lost-ACK) item: the user checked the history and decides; never auto-replayed. */
   acknowledgeQueued(id: string, action: "drop" | "requeue"): Promise<void> { return this.promptQueue.acknowledge(id, action); }

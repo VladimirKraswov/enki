@@ -144,13 +144,13 @@ export class PromptQueueController {
     }
   }
 
-  async enqueueWithAttachments(text: string, files: DraftAttachment[]): Promise<boolean> {
-    if (this.getQueueEdit()) return this.applyQueueEdit(text, files);
+  async enqueueWithAttachments(text: string, files: DraftAttachment[], direct=false): Promise<boolean> {
+    if (this.getQueueEdit()) return direct?false:this.applyQueueEdit(text, files);
     const context = this.context();
     const model = this.host.getModelChoice();
     if (!context || !model || this.state.ui.sending || (!text.trim() && !files.length)) return false;
     const { sid, directory, backend } = context;
-    if (this.getQueue(sid).length >= QUEUE_LIMIT) {
+    if (!direct && this.getQueue(sid).length >= QUEUE_LIMIT) {
       this.host.patchUi({ sendError: `В очереди может быть до ${QUEUE_LIMIT} запросов.` });
       return false;
     }
@@ -166,19 +166,25 @@ export class PromptQueueController {
       if (!current()) return false;
       const id = newMessageId();
       const ref: ModelRef = { providerID: model.providerID, modelID: model.modelID, variant: model.variant ?? null };
-      const queue = await this.add(backend, sid, directory, {
-        id, text: text.trim() || "Проанализируй приложенные файлы.", parts: prepared.parts, model: ref,
-        ...(dictated ? { dictated: true } : {}),
-      });
-      // The old runtime still owns a successful add, but its acknowledgement
-      // must not change a newly selected runtime's cache, drafts or image scope.
-      if (!current()) return true;
-      this.apply(queue);
+      if(direct){
+        const receipt=await backend.submit({id,sessionID:sid,directory,kind:'steer',payload:{model:ref,source:'manual',
+          parts:[...(text.trim()?[{type:'text' as const,text,...(dictated?{metadata:{enkiDictated:true}}:{})}]:[]),...prepared.parts]}},operation.signal);
+        if(receipt.state!=='running'&&receipt.state!=='completed')throw Error(receipt.error||'Приём уточнения не подтверждён. Проверьте чат перед повтором.');
+        if(!current())return true;
+        void this.refresh(sid,directory,context).catch(()=>{});
+      }else{
+        const queue = await this.add(backend, sid, directory, {
+          id, text: text.trim() || "Проанализируй приложенные файлы.", parts: prepared.parts, model: ref,
+          ...(dictated ? { dictated: true } : {}),
+        });
+        if (!current()) return true;
+        this.apply(queue);
+      }
       if (prepared.originals.length) this.host.queued?.({ id, sessionID: sid, directory, model: ref, originals: prepared.originals });
       // The runtime holds its own copy now; drop only the captured draft files.
       if (this.host.getDraft() === text && sid === this.state.activeSessionId) this.host.setDraft("");
       if (selected.length) await attachmentDrafts.remove(scope, selected.map(file => file.id)).catch(() => {
-        if (current()) this.host.patchUi({ toast: "Запрос в очереди; вложения остались в черновике. Уберите их перед следующим запросом." });
+        if (current()) this.host.patchUi({ toast: "Запрос принят; вложения остались в черновике. Уберите их перед следующим запросом." });
       });
       return true;
     } catch (error) {

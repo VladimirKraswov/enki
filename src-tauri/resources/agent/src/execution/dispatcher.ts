@@ -18,7 +18,7 @@ import { ContextTransitionError, type ModelReadiness } from "../sessions/worker.
 
 export type ReceiptListener = (receipt: CommandReceipt, request: CommandRequest) => void;
 
-export interface SubmitResult { receipt: CommandReceipt; status: 200 | 202 | 409 }
+export interface SubmitResult { receipt: CommandReceipt; status: 200 | 202 | 409; steering?:Promise<void> }
 
 /** One gated command. `leased`: this operation obtained a Hub reservation it
  * now depends on (source summary, manual compaction, target before its turn). */
@@ -125,7 +125,7 @@ export class Dispatcher {
     });
     this.executions.add(execution);
     void execution.finally(() => this.executions.delete(execution)).catch(() => {});
-    return { status: 202, receipt: begun.receipt };
+    return { status: 202, receipt: begun.receipt, ...(request.kind==='steer'?{steering:execution}:{}) };
   }
 
   private refuse(request: CommandRequest, error: string): void {
