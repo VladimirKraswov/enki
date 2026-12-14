@@ -84,10 +84,13 @@ it("a Hub-routed target is prepared only after the source summary; Stop while it
   const prepared = log.indexOf("prepare:scripted-small");
   expect(log.slice(0, prepared).some((entry) => entry === "call:scripted-large")).toBe(true);
   expect(h.runtime.ledger.get("to-small")?.state).toBe("accepted");
+  expect(h.runtime.statuses(dir)[sid]?.type).not.toBe('idle');
   await h.request("POST", `/sessions/${sid}/stop`, {});
   const receipt = await h.waitReceipt("to-small", ["cancelled", "rejected", "completed"]);
   expect(receipt.state).toBe("cancelled");
   expect(log).not.toContain("call:scripted-small");
+  await wait(()=>!h.runtime.dispatcher.inFlight(sid));
+  expect(h.runtime.statuses(dir)[sid]).toBeUndefined();
   expect(h.runtime.catalog.get(sid)?.model?.modelID).toBe(h.scripted.models.large);
   await wait(() => fake.calls.includes("release"));
   expect(fake.calls).toContain("release");

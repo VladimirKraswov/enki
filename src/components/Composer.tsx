@@ -144,7 +144,11 @@ export function Composer() {
     : s.ui.sending
       ? { type: "busy" as const }
       : { type: "idle" as const };
-  const running = status?.type === "busy" || status?.type === "retry" || status?.type === "waiting";
+  // The conversation view may already have a newer streaming status than the
+  // sidebar activity snapshot. Never hide Stop while either reports work.
+  const liveStatus=session?s.chat.sessions[session.id]?.status:undefined;
+  const busy=(value:typeof status)=>value?.type === "busy" || value?.type === "retry" || value?.type === "waiting";
+  const running = busy(status)||busy(liveStatus);
   // The engine that will run the prompt decides readiness, not OpenCode alone.
   const connected = store.engineReady();
 
@@ -502,7 +506,7 @@ export function Composer() {
           </div>
           <div className="composer-actions">
           <VoiceInput disabled={!connected || s.ui.workspacePreparing} onActiveChange={setVoiceActive} />
-          {!voiceActive && ((running && session) || s.ui.sending) && (
+          {((running && session) || s.ui.sending) && (
             <button
               className="stop-btn"
               onClick={() => running && session ? void store.stopSession(session.id) : store.cancelPreparation()}

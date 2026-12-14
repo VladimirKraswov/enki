@@ -94,6 +94,7 @@ export class Dispatcher {
 
   preparingCount(): number { return this.gates.size; }
   preparingSessions(): string[] { return [...new Set([...this.gates.values()].map(g => g.sessionID))]; }
+  visiblePreparingSessions(): string[] { return [...new Set([...this.gates.values()].filter(g=>['prompt','compact','model.set','model.transition'].includes(g.kind)).map(g=>g.sessionID))]; }
 
   submit(request: CommandRequest, origin?: { source?: string; sourceId?: string | null }): SubmitResult {
     const begun = this.ledger.begin(request, origin);
@@ -111,6 +112,8 @@ export class Dispatcher {
     }
     const reservation: Reservation = { sessionID: request.sessionID, kind: request.kind, abort: new AbortController(), leased: false };
     this.gates.set(request.id, reservation);
+    const track=['prompt','compact','model.set','model.transition'].includes(request.kind);
+    if(track)this.journal.append(request.directory,request.sessionID,{type:'session.status',properties:{sessionID:request.sessionID,status:{type:'waiting',message:'Подготовка операции'}}});
     const execution = this.execute(request, reservation).catch((error: unknown) => {
       // Never reaching the SDK call is provably "not executed" (rejected);
       // a failure after "dispatching" keeps the honest "failed".
@@ -119,6 +122,7 @@ export class Dispatcher {
       this.emit(this.ledger.update(request.id, state, { error: error instanceof Error ? error.message : String(error) }), request);
     }).finally(() => {
       if (this.gates.get(request.id) === reservation) this.gates.delete(request.id);
+      if(track&&!this.visiblePreparingSessions().includes(request.sessionID)&&this.registry.status(request.sessionID).type==='idle')this.journal.append(request.directory,request.sessionID,{type:'session.status',properties:{sessionID:request.sessionID,status:{type:'idle'}}});
       // Includes handled/no-model prompts that settle before startPrompt's
       // promise returns. The queue must not remain asleep behind our own gate.
       this.onReleased?.(request.sessionID);

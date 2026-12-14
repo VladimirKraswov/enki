@@ -874,7 +874,12 @@ export class Runtime {
   private publishActivity(): void { this.onActivity?.(this.activity()); }
 
   statuses(directory: string | null): Record<string, SessionStatusDTO> {
-    return this.registry.statuses(directory);
+    const statuses=this.registry.statuses(directory);
+    for(const id of this.dispatcher.visiblePreparingSessions()){
+      const record=this.catalog.get(id);
+      if(record&&(!directory||record.directory===directory)&&!statuses[id])statuses[id]={type:'waiting',message:'Подготовка операции'};
+    }
+    return statuses;
   }
 
   /** Synchronous all-sources stop fence before awaiting host lifecycle work. */

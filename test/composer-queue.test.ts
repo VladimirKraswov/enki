@@ -50,6 +50,14 @@ const steers=(fx:any)=>fx.made('POST','/sessions/:id/queue/:item/steer');
 const button=(text:string)=>Array.from(document.querySelectorAll('button')).find(b=>b.textContent===text)!;
 afterEach(()=>{if(root)act(()=>root!.unmount());root=undefined;vi.restoreAllMocks();vi.unstubAllGlobals();document.body.innerHTML='';});
 
+it('offers Stop when the chat is busy even if the activity snapshot still says idle',async()=>{
+ const {store,fx,mount,sid}=await composer();
+ fx.on('POST','/sessions/:id/stop',()=>({}));
+ store.state.activityStatuses[sid]={type:'idle'};
+ store.state.chat.sessions[sid].status={type:'busy'};
+ await mount();const stop=document.querySelector<HTMLButtonElement>('[aria-label="Остановить сессию"]');expect(stop).not.toBeNull();
+ await act(async()=>{stop!.click();await vi.waitFor(()=>expect(fx.made('POST','/sessions/:id/stop')).toHaveLength(1));});
+});
 it('steers the draft straight into a busy chat without enqueueing or stopping',async()=>{
  const {store,fx,mount,sid}=await composer();
  fx.on('POST','/commands',c=>({id:(c.body as {id:string}).id,kind:'steer',sessionID:sid,state:'running',createdAt:1,updatedAt:1}));
