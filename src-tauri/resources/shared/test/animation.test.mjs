@@ -4,6 +4,7 @@ import {mkdtemp,readFile,writeFile,mkdir,realpath,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {decode,encode,matteReport} from '../motion-png.mjs';
+import {cycleDistance,legPlan} from '../motion-layers.mjs';
 import {audit,pose,rig,motions,render} from '../sprite-motion.mjs';
 import {tensor,resolvePose,applyJoints,restore,cleanMatte} from '../pose.mjs';
 import {animation} from '../animation.mjs';
@@ -74,6 +75,62 @@ test('foot contact moves backwards, alternates and opposes hand swing',()=>{
  assert.ok(phases[0][0].foot*phases[0][0].hand<0);assert.ok(phases.some(p=>p[0].lift>6));
  }
 });
+test('profile contact offsets cancel world travel; only running has a flight phase',()=>{
+ const src=fixture(),r=rig(src,{motions,view:'side'}),size=128;
+ const H=Math.min(.79*size,.56*size*r.h/r.w);
+ for(const m of ['walk','run']){
+  const dx=cycleDistance(r,size,m);
+  const samples=Array.from({length:8},(_,i)=>pose(m,i/8,1));
+  assert.equal(samples.some(p=>p.limbs.every(l=>!l.contact)),m==='run');
+  const world=samples.slice(0,3).map((p,i)=>i*dx/8+legPlan(r,0,H,H*r.w/r.h,117,80,p.limbs[0],m,i/8).advance);
+  assert.ok(Math.max(...world)-Math.min(...world)<.01);
+  const {sheet}=render(src,r,m,size,8);const feet=audit(sheet,8).feet;
+  assert.equal(feet.some(y=>y<116),m==='run');
+ }
+ assert.equal(cycleDistance(r,128,'idle'),undefined);
+ assert.throws(()=>rig(src,{motions,armWidth:.5}));
+ assert.throws(()=>rig(src,{motions,near:'invalid'}));
+});
+
+test('near layer changes the visible pixels at crossings but not the head',()=>{
+ const src=fixture();const images=['left','right'].map(near=>render(src,rig(src,{motions,view:'side',near}),'run',96,8).sheet);
+ const [a,b]=images.map(s=>s.data);assert.notDeepEqual(a,b);
+ assert.deepEqual(a.subarray(0,96*8*4*30),b.subarray(0,96*8*4*30));
+});
+
+test('jump, fall, landing and rest meet on the same pixel pose',()=>{
+ const image=fixture(),r=rig(image,{motions,view:'side'});
+ function frame(m,index){
+  const {sheet}=render(image,r,m,96,8);
+  return Buffer.concat(Array.from({length:96},(_,y)=>{
+    const start=(y*sheet.width+index*96)*4;return sheet.data.subarray(start,start+96*4);
+  }));
+ }
+ for(const [a,b] of [['jump','fall'],['fall','land'],['land','idle']])assert.equal(sha256(frame(a,7)),sha256(frame(b,0)),`${a} → ${b}`);
+ assert.equal(sha256(frame('idle',0)),sha256(frame('jump',0)));
+});
+
+test('a stylised head keeps its height through anticipation, lift and landing',()=>{
+ const image=fixture();
+ for(let y=8;y<36;y++)for(let x=12;x<52;x++)image.data[(64*y+x)*4+2]=220;
+ for(const m of ['idle','jump','fall','land']){
+  const {sheet}=render(image,rig(image,{motions}),m,96,8);
+  const heights=Array.from({length:8},(_,i)=>{
+   const ys=new Set();for(let y=0;y<96;y++)for(let x=0;x<96;x++)if(sheet.data[(sheet.width*y+96*i+x)*4+2]>190)ys.add(y);
+   return ys.size;
+  });
+  assert.ok(Math.min(...heights)>20&&Math.max(...heights)-Math.min(...heights)<=1,`${m} ${heights}`);
+ }
+});
+test('touching legs require explicit split and hip, no silent guessed division',()=>{
+ const image=fixture();for(let y=60;y<88;y++)image.data.fill(255,(64*y+28)*4,(64*y+37)*4);
+ assert.throws(()=>rig(image,{motions}),/ноги/);
+ const r=rig(image,{motions,hip:.64,split:.5,view:'side'});
+ assert.equal(r.occluded,true);
+ const {sheet}=render(image,r,'run',96,8);
+ const a=audit(sheet,8);assert.ok(a.changes.every(n=>n>0));assert.equal(Math.max(...a.feet),87);
+});
+
 test('all six clips have distinct poses, common ground and no clipping',()=>{
  const src=fixture(),joints=rig(src,{motions});
  for(const m of motions){const {sheet,loop,ground}=render(src,joints,m,96,8),report=audit(sheet,8,loop);

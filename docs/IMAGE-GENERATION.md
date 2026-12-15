@@ -9,6 +9,12 @@ even if the generator stays enabled and the presence of the key does not change.
 An unexpected health status is shown as unconfirmed readiness, not as proof that
 ComfyUI is down.
 
+## Layered movement (2.0.283)
+
+`$.image.animate` uses independent upper/lower arm rotations, a rigid head, proportional stride, separate soles and a near/far draw order. `near:'right'` (default) or `'left'` refers to the source image. `armWidth` is the fraction per side, default 0.205, maximum 0.28; zero pins inseparable arms to the chest. When legs touch, use a confirmed `hip` and `split` or verified pose. Check warnings for an estimated seam and detached fragments. A silhouette is not a set of hidden anatomical layers: a prop or a fully hidden limb may require a separate reference. No auto-regeneration.
+
+For side walking/running use `floor(distance / scale * clip.frames / clip.cycle_px) % clip.frames` with absolute ground travel and uniform display scale. This is a nominal planted-foot distance, not a guarantee for arbitrary terrain. Avoid playing duplicate endpoints when switching jump → fall → land → idle. Existing sheets are immutable; regenerate clips to use the new renderer.
+
 ## Pose and export (2.0.282)
 
 `$.image.pose({source:'latest'})` sends a 192×192 RGB thumbnail of an isolated RGBA PNG to authenticated Hub `POST /pose`. The fixed-size tensor goes to the existing ComfyUI HTTP listener over the private LAN; no job history entry. Cache: one detection per last source digest in this session. `animate({pose:true})` uses 12 body points from 17 MoveNet landmarks if sufficiently confident and in upright order. `joints:{leftKnee:[x,y]}` uses original pixel coordinates. Uncertain stylised figures show an orange outline proposal, not a validated pose. Confirm or adjust, then copy coordinates to the chat. `restore:true` only mirrors small transparent gaps bracketed by visible pixels, never invents an entire limb. `clean:false` disables the saturated border-spill heuristic. No change to originals. Same-turn @isolate on a verified already isolated latest result reuses its job.

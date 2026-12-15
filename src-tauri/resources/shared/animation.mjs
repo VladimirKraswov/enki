@@ -1,5 +1,6 @@
 import {tensor,resolvePose,applyJoints,restore,cleanMatte} from './pose.mjs';
 import {decode,encode} from './motion-png.mjs';
+import {cycleDistance} from './motion-layers.mjs';
 import {motions,rig,render,audit} from './sprite-motion.mjs';
 import {saveImage,sha256} from './image-generation-png.mjs';
 import {withImageState} from './image-generation-context.mjs';
@@ -42,7 +43,7 @@ export async function animation(name,args,ctx,input,signal,detect) {
   if(!Array.isArray(actions)||!actions.length||actions.length>6||new Set(actions).size!==actions.length||actions.some(a=>!motions.includes(a)))throw Error('Спрайт: выберите разные движения из idle, walk, run, jump, fall, land.');
   if(args.view!==undefined&&!['front','side'].includes(args.view))throw Error('Спрайт: view — front или side.');
   const joints=rig(image,{...args,motions:actions});
-  const fingerprint=sha256(JSON.stringify(['motion-v2',ctx.id,ctx.messageID,poseKey,size,frames,fps,actions,joints,pose?.points,restored]));
+  const fingerprint=sha256(JSON.stringify(['motion-v3',ctx.id,ctx.messageID,poseKey,size,frames,fps,actions,joints,pose?.points,restored]));
   const id=fingerprint.slice(0,32).replace(/(.{8})(.{4})(.{4})(.{4})(.{12})/,'$1-$2-$3-$4-$5');
   await withImageState(ctx,state=>{
     const budgets=state.motion??={};
@@ -56,15 +57,18 @@ export async function animation(name,args,ctx,input,signal,detect) {
   const images=[],vision=[];
   for(const motion of actions) {
     signal?.throwIfAborted();
-    const {sheet,ground,loop}=render(image,joints,motion,size,frames);
+    const {sheet,ground,loop,detached}=render(image,joints,motion,size,frames);
     const report=inspect(sheet,frames,loop,motion==='walk'||motion==='run');
+    if(detached.length)report.warnings.push(`Отдельный фрагмент ниже плеч: проверьте кадры ${detached.join(', ')}.`);
+    if(joints.occluded && (motion==='walk'||motion==='run'))report.warnings.push('Ноги перекрыты: разделение по заданной линии. Проверьте шов и порядок слоёв.');
     const png=encode(sheet),filename=`image-0${images.length+1}.png`;
     const url=await saveImage(ctx.directory,id,filename,png);
-    const clip={motion,size,frames,fps,loop,anchor:[size/2,ground],...report};
+    const distance=cycleDistance(joints,size,motion);
+    const clip={motion,size,frames,fps,loop,anchor:[size/2,ground],...(distance?{cycle_px:distance}:{}),...report};
     images.push({name:filename,url,width:sheet.width,height:size,alpha:true,clip});
     if(ctx.supportsVision===true && (motion==='run'||actions.length===1||(!actions.includes('run')&&motion==='walk')))vision.push(png.toString('base64'));
     await new Promise(resolve=>setImmediate(resolve));
   }
   return {enkiImages:1,status:'completed',images,vision,rig:joints,matte_removed:clean.removed,restored_pixels:restored,source_sha256:input.sha256,
-    note:'Ленты слева направо. anchor — точка у земли. Высоту прыжка задаёт игра. Проверены пиксели, не анатомия. Проверьте движение в игре в обе стороны. Не выдавайте смену кадров за проверку качества.'};
+    note:'Ленты слева направо. anchor — точка у земли. Для бокового шага индекс=floor(путь_в_пикселях_ленты*frames/cycle_px)%frames. Высоту прыжка задаёт игра. Проверены пиксели, не анатомия. Проверьте движение в игре в обе стороны. Не выдавайте смену кадров за проверку качества.'};
 }

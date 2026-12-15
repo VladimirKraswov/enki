@@ -83,6 +83,10 @@ const FILES: &[(&str, &str)] = &[
     ),
     ("pose.mjs", include_str!("../resources/shared/pose.mjs")),
     (
+        "motion-layers.mjs",
+        include_str!("../resources/shared/motion-layers.mjs"),
+    ),
+    (
         "motion-png.mjs",
         include_str!("../resources/shared/motion-png.mjs"),
     ),

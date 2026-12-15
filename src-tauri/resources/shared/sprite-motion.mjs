@@ -1,5 +1,6 @@
 // One cutout, one scale and one ground anchor for every clip. Coordinates below
 // refer to the visible subject, not to the transparent margins of its canvas.
+import {contactTime,layeredFrame,proportions} from './motion-layers.mjs';
 export const motions=['idle','walk','run','jump','fall','land'];
 const clamp=(v,a,b)=>Math.min(b,Math.max(a,v));
 const fail=message=>{throw Error('Спрайт: '+message);};
@@ -32,13 +33,16 @@ export function rig(image,opts) {
   const split=opts.split??mid/w;
   if(!Number.isFinite(split)||split<.25||split>.75) fail('split — доля ширины от 0.25 до 0.75.');
   const separation=scores[Math.floor(split*w)]/Math.max(1,rows);
-  if(opts.motions.some(m=>m==='run'||m==='walk') && (rows<2 || separation<.17)) fail('ноги не разделены. Выберите позу с просветом между ногами или уточните split.');
-  const actualHip=opts.hip??clamp(gapStart[Math.floor(split*w)]/h-.022,.54,.79);
-  return {...box,hip:actualHip,limbs:opts.limbs,profile:opts.view==='side',shoulder,split,separation:Math.round(separation*100)/100};
+  const occluded=rows<2 || separation<.17;
+  if(opts.motions.some(m=>m==='run'||m==='walk') && occluded && !(opts.hip!==undefined && opts.split!==undefined)) fail('ноги не разделены. Нужен просвет либо подтверждённые hip и split.');
+  const actualHip=opts.hip??clamp(gapStart[Math.floor(split*w)]/h-.022,.54,.74);
+  const armWidth=opts.armWidth??.205;
+  if(!Number.isFinite(armWidth)||armWidth<0||armWidth>.28||!['left','right'].includes(opts.near??'right'))fail('armWidth: 0–0.28, near: left или right.');
+  return {...box,...proportions(image,box,actualHip,split,opts.shoulder),hip:actualHip,limbs:opts.limbs,profile:opts.view==='side',split,armWidth,near:opts.near==='left'?0:1,occluded,separation:Math.round(separation*100)/100};
 }
 export function pose(motion,t,side) {
   const run=motion==='run', gait=run||motion==='walk';
-  const period=run?.375:.5, reach=run?.158:.1;
+  const period=contactTime(motion), reach=run?.158:.1;
   // Contact travels backwards linearly. During swing the knee leads the shoe.
   function limb(p) {
     const u=clamp((p-period)/(1-period),0,1), lift=Math.sin(Math.PI*u);
@@ -47,67 +51,25 @@ export function pose(motion,t,side) {
       lift:lift*(run?.16:.095)*side, hand:-foot*side*.8, contact:p<=period};
   }
   // A sine rounded to integer rows stalls around both extrema on small sprites.
-  const pulse=1-4*Math.abs(t-.5);
-  const squash=motion==='land' ? .17*Math.sin(Math.PI*Math.sqrt(t)) : motion==='jump' ? .12-.22*t : motion==='fall' ? -.09+.16*t : motion==='idle' ? .032*pulse : 0;
-  const rise=gait?(1-Math.cos(4*Math.PI*t))*side*(run?.022:.012):0;
+  const pulse=1-4*Math.abs(((t+.25)%1)-.5);
+  // Anticipation, quick extension and settle. Departure and fall share an
+  // apex, while the landing starts in the last falling pose and ends at rest.
+  const ease=x=>x*x*(3-2*x);
+  const squash=motion==='land' ? (t<.24 ? .04+.13*ease(t/.24) : .17*(1-t)/.76-.045*Math.sin((t-.24)*Math.PI/.76))
+    : motion==='jump' ? (t<.18 ? .14*ease(t/.18) : t<.63 ? .14-.24*ease((t-.18)/.45) : -.1+.06*(t-.63)/.37)
+    : motion==='fall' ? -.04+.08*t : motion==='idle' ? .032*pulse : 0;
+  const rise=gait?(1-Math.cos(4*Math.PI*(t-(run?.16:0))))*side*(run?.022:.012):0;
   return {rise,squash,limbs:gait?[limb(t),limb((t+.5)%1)]:null};
 }
 export function render(image,rig,motion,size,frames) {
-  const {x0,y0,w,h,hip,shoulder,split}=rig;
   const sheet={width:size*frames,height:size,data:Buffer.alloc(size*size*frames*4)};
-  const scale=Math.min(.79*size/h,.59*size/w), H=h*scale,W=w*scale;
   const ground=Math.floor(size*.92), loop=['idle','walk','run'].includes(motion);
-  const L=H*(1-hip), profile=rig.profile;
+  const detached=[];
   for(let i=0;i<frames;i++) {
-    const {rise,squash,limbs}=pose(motion,i/(loop?frames:frames-1),size);
-    const top=ground-H*(1-squash)-rise, joint=top+H*hip*(1-squash);
-    for(let y=0;y<size;y++) for(let x=0;x<size;x++) {
-      const X=x+.5-size/2,Y=y+.5,idx=(y*sheet.width+i*size+x)*4;
-      function stamp(dx,v,part,shade=1) {
-        const u=.5+(X-dx)/(W*(1+squash*.35));
-        if(u<0||u>=1||v<0||v>=1|| (part!==null && (u<split?0:1)!==part))return;
-        if(part!==null && v<hip+.085 && (u<.205||u>.805))return;
-        const p=((y0+Math.floor(v*h))*image.width+x0+Math.floor(u*w))*4;
-        if(image.data[p+3]<16)return;
-        for(let c=0;c<3;c++)sheet.data[idx+c]=Math.round(image.data[p+c]*shade);
-        sheet.data[idx+3]=image.data[p+3];
-      }
-      if(!limbs){ stamp(0,(Y-top)/(H*(1-squash)),null);continue; }
-      if(Y>=joint) {
-        for(const part of [0,1]) {
-          const l=limbs[part], sign=part===0?-1:1;
-          const jointMap=rig.limbs?.[part];
-          const boot=jointMap?clamp((1-jointMap.ankle)*H,L*.12,L*.45):L*.34;
-          const lift=Math.min(l.lift,L*.36), ankle=ground-lift-boot;
-          const z=clamp((Y-joint)/Math.max(1,ankle-joint),0,1);
-          const advance=profile?l.foot*.78:sign*(lift*.48+l.foot*.1);
-          const bend=profile?l.knee*.65:advance*.5+sign*lift*.25;
-          const k=clamp(jointMap?.knee??.5,.22,.78);
-          const dx=z<k?bend*z/k:bend+(advance-bend)*(z-k)/(1-k);
-          const v=Y<ankle?hip+z*(L-boot)/H:1+(Y-ground+lift)/H;
-          stamp(dx,v,part,profile&&part===0?.8:1);
-        }
-      }
-      const v=(Y-top)/H;
-      if(v<shoulder)stamp(0,v,null);
-      else {
-        const u=.5+X/W, outer=u<.205||u>.805;
-        if(v<hip && !outer)stamp(0,v,null);
-        if(outer && v<hip+.085) {
-          const l=limbs[u<.5?0:1];
-          const jointMap=rig.limbs?.[u<.5?0:1];
-          const elbow=clamp(jointMap?.elbow??shoulder+.145,shoulder+.04,1);
-          const wrist=clamp(jointMap?.wrist??shoulder+.29,elbow+.04,1.04);
-          const arm=v<elbow?.5*(v-shoulder)/(elbow-shoulder):.5+.5*clamp((v-elbow)/(wrist-elbow),0,1);
-          const amount=arm*clamp((Math.abs(X)/W-.295)/.1,0,1);
-          const hand=clamp(l.hand,-W*.23,W*.23);
-          const vy=v+amount*hand*.52/H;
-          if(vy<hip+.085)stamp(amount*hand*.29,vy,null);
-        }
-      }
-    }
+    const t=i/(loop?frames:frames-1);
+    if(layeredFrame(sheet,image,rig,motion,size,i,t,pose(motion,t,1),ground))detached.push(i+1);
   }
-  return {sheet,ground,loop};
+  return {sheet,ground,loop,detached};
 }
 
 // Audit exported pixels, not just the animation plan. Alpha and colour changes
