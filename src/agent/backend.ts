@@ -194,6 +194,7 @@ export interface AgentBackend {
     directory: string | null,
     signal?: AbortSignal,
   ): Promise<QuestionRequest[]>;
+  holdQuestion(requestID: string, sessionID: string, directory: string): Promise<void>;
   replyQuestion(
     requestID: string,
     answers: string[][],

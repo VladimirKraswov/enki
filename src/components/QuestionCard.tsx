@@ -39,9 +39,22 @@ export function QuestionCard({req, onReply, onReject}: {
     void attachmentDrafts.ensure(scope).catch(e => { if (alive.current) setError(String(e)); });
     return () => { alive.current = false; };
   }, [scope]);
+  const holding = useRef(false);
+  const [holdFailed, setHoldFailed] = useState(false);
+  const beginAnswer = () => {
+    if (holding.current || inFlight.current) return;
+    holding.current = true;
+    void store.holdQuestion(req).then(() => {
+      if (alive.current) setHoldFailed(false);
+    }, () => {
+      holding.current = false;
+      if (alive.current) setHoldFailed(true);
+    });
+  };
   const writePicks = (next: Record<number, string[]>) => store.setInputDraft(picksKey, JSON.stringify(next), workspace);
   const addFiles = (added: File[]) => {
     if (inFlight.current || !added.length) return;
+    beginAnswer();
     setError(''); void attachmentDrafts.add(scope, added).catch(e => { if (alive.current) setError(e instanceof Error ? e.message : String(e)); });
   };
   const addRef = useRef(addFiles); addRef.current = addFiles;
@@ -88,6 +101,7 @@ export function QuestionCard({req, onReply, onReject}: {
     finally { inFlight.current = false; if (alive.current) setBusy(false); }
   };
   return <div className="action-card question-card" data-question-input role="group" aria-label="Вопрос агента" aria-busy={busy}
+    onCompositionStart={beginAnswer} onChangeCapture={beginAnswer}
     onKeyDown={e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void submit(); } }}
     onPaste={e => { if (e.defaultPrevented) return; const pasted=Array.from(e.clipboardData.files); if (pasted.length) {e.preventDefault(); addFiles(pasted);} }}
     onDragOver={e => { if (!busy && Array.from(e.dataTransfer.types).includes('Files')) e.preventDefault(); }}
@@ -107,11 +121,12 @@ export function QuestionCard({req, onReply, onReject}: {
         <span><span className="opt-label">{option.label}</span>{option.description && <span className="opt-desc"> — {option.description}</span>}</span>
       </label>)}
       {canType(q) && <QuestionAnswerInput id={req.id} index={index} value={custom(index)} disabled={busy || (voice >= 0 && voice !== index)}
-        onFiles={addFiles} onActiveChange={active => setVoice(old => active ? index : old === index ? -1 : old)}
+        onFiles={addFiles} onActiveChange={active => { if (active) beginAnswer(); setVoice(old => active ? index : old === index ? -1 : old); }}
         onChange={value => { store.setInputDraft(questionInputKey(req.id, index), value, workspace); if (!q.multiple) writePicks({...picks, [index]: []}); }}/>} 
     </div>)}
     {!!files.length && <div className="attachment-list" aria-label="Вложения ответа">{files.map(file => <AttachmentChip key={file.id} file={file} disabled={busy}
       onRemove={() => void attachmentDrafts.remove(scope, [file.id]).catch(e => setError(String(e)))}/>)}</div>}
+    {holdFailed && <div role="alert">Не удалось отключить таймер вопроса. <button type="button" className="btn small" onClick={beginAnswer}>Повторить</button></div>}
     {error && <div className="composer-error" role="alert">{error}</div>}
     <div className="btn-row">
       {!req.questions.some(canType) && <><input ref={fileInput} type="file" multiple hidden disabled={busy} onChange={e => {addFiles(Array.from(e.target.files ?? [])); e.target.value='';}}/>

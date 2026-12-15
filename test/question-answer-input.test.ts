@@ -10,17 +10,18 @@ import {QuestionCard} from '../src/components/QuestionCard';
 import {PiDialog} from '../src/components/PiDialog';
 import {nativeDropTargetsQuestion} from '../src/attachments/native-drop';
 import type {QuestionRequest} from '../src/api/types';
-vi.mock('../src/components/VoiceInput',()=>({VoiceInput:({draftTarget}:{draftTarget:string})=>createElement('button',{
- 'aria-label':'Надиктовать',onClick:()=>store.appendDictation('question-workspace',draftTarget,'Продиктованный ответ',crypto.randomUUID())
+vi.mock('../src/components/VoiceInput',()=>({VoiceInput:({draftTarget,onActiveChange}:{draftTarget:string;onActiveChange?:(active:boolean)=>void})=>createElement('button',{
+ 'aria-label':'Надиктовать',onClick:()=>{onActiveChange?.(true);store.appendDictation('question-workspace',draftTarget,'Продиктованный ответ',crypto.randomUUID());onActiveChange?.(false);}
 },'mic')}));
 vi.hoisted(()=>{Object.defineProperty(window,'matchMedia',{configurable:true,value:()=>({matches:false,addEventListener(){},removeEventListener(){}})});});
 let root:Root|undefined;let old:typeof store.state;let req:QuestionRequest;
 beforeEach(()=>{
+ vi.spyOn(store,'holdQuestion').mockResolvedValue(undefined);
  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);old=store.state;
  store.state={...old,prefs:{...old.prefs,workspaceKey:'question-workspace',drafts:{},dictationReceipts:[]},directory:'/question-project',activeSessionId:'question-session'};
  req={id:crypto.randomUUID(),sessionID:'question-session',questions:[{question:'Как сделать?',options:[{label:'Вариант'}]}]};
 });
-afterEach(async()=>{if(root)await act(async()=>root!.unmount());root=undefined;store.state=old;document.body.innerHTML='';vi.unstubAllGlobals();});
+afterEach(async()=>{if(root)await act(async()=>root!.unmount());root=undefined;store.state=old;document.body.innerHTML='';vi.unstubAllGlobals();vi.restoreAllMocks();});
 async function show(reply=vi.fn(async()=>true)) {
  if(!root){const div=document.createElement('div');document.body.append(div);root=createRoot(div);}
  await act(async()=>{root!.render(createElement(QuestionCard,{req,onReply:reply,onReject:vi.fn()}));});return reply;
@@ -31,9 +32,19 @@ async function pasteFile(){
  const event=new Event('paste',{bubbles:true,cancelable:true});Object.defineProperty(event,'clipboardData',{value:{files:[new File(['заметка'],'note.txt',{type:'text/plain'})]}});
  await act(async()=>{document.querySelector('textarea')!.dispatchEvent(event);await attachmentDrafts.flush();});
 }
+it('holds once on typing, not on display or focus, even when cleared',async()=>{
+ const reply=await show(), field=document.querySelector('textarea')!;
+ field.focus(); expect(store.holdQuestion).not.toHaveBeenCalled();
+ for(const value of ['я','']) await act(async()=>{
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(field,value);
+  field.dispatchEvent(new Event('input',{bubbles:true}));
+ });
+ expect(store.holdQuestion).toHaveBeenCalledExactlyOnceWith(req);expect(reply).not.toHaveBeenCalled();
+});
 it('dictation targets the question draft, survives remount, and leaves the ordinary prompt intact',async()=>{
  store.setDraft('Обычный запрос');await show();
  act(()=>document.querySelector<HTMLButtonElement>('[aria-label="Надиктовать"]')!.click());
+ expect(store.holdQuestion).toHaveBeenCalledExactlyOnceWith(req);
  expect((document.querySelector('textarea')as HTMLTextAreaElement).value).toBe('Продиктованный ответ');expect(store.getDraft()).toBe('Обычный запрос');
  await act(async()=>root!.unmount());root=undefined;await show();expect((document.querySelector('textarea')as HTMLTextAreaElement).value).toBe('Продиктованный ответ');
 });

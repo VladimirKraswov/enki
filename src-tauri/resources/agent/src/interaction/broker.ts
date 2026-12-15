@@ -15,7 +15,7 @@ const DEADLINE_MS = 30 * 60_000;
 /** `policy`: settled by a changed chat/default policy, never by a client guess. */
 type By = "user" | "deadline" | "cancelled" | "policy";
 interface RequestScope { id: string; sessionID: string }
-interface Pending<T, A> { request: T; directory: string; finish(answer: A, by: By, reportFailure: boolean): boolean; cancel(): void }
+interface Pending<T, A> { request: T; directory: string; finish(answer: A, by: By, reportFailure: boolean): boolean; cancel(): void; clearDeadline(): boolean }
 
 export class InteractionStorageError extends Error {
   constructor(operation: "request" | "reply", cause: unknown) {
@@ -160,7 +160,12 @@ export class InteractionBroker {
         return true;
       };
       const onAbort = () => { finish(options.cancelled, "cancelled", false); };
-      map.set(request.id, { request, directory, finish, cancel: onAbort });
+      map.set(request.id, { request, directory, finish, cancel: onAbort, clearDeadline() {
+        if (done || closing) return false;
+        if (timer !== undefined) clearTimeout(timer);
+        timer = undefined;
+        return true;
+      } });
       options.signal?.addEventListener("abort", onAbort, { once: true });
       if (options.signal?.aborted) { cleanup(); resolve(options.cancelled); return; }
       timer = setTimeout(() => { finish(options.cancelled, "deadline", false); }, options.timeout);
@@ -274,6 +279,10 @@ export class InteractionBroker {
         ? { type: "question.replied", properties: { sessionID: ask.sessionID, requestID: request.id, answers: answer.answers, ...(answer.attachments?.length ? { attachments: answer.attachments } : {}), by } }
         : { type: "question.rejected", properties: { sessionID: ask.sessionID, requestID: request.id, by } },
     });
+  }
+  holdQuestion(id: string, sessionID: string, directory: string): boolean {
+    const pending = this.questions.get(id);
+    return !!pending && pending.request.sessionID === sessionID && pending.directory === directory && pending.clearDeadline();
   }
   replyQuestion(id: string, answers: unknown, directory?: string, parts?: unknown): boolean {
     const pending = this.questions.get(id);

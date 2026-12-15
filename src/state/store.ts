@@ -3627,6 +3627,12 @@ class Store {
     finally { if (this.permissionReplies.get(key) === run) this.permissionReplies.delete(key); }
   }
 
+  async holdQuestion(req: QuestionRequest): Promise<void> {
+    const directory = this.state.directory;
+    if (!directory || this.state.activeSessionId !== req.sessionID) throw Error('Чат изменился.');
+    await this.backend.holdQuestion(req.id, req.sessionID, directory);
+  }
+
   async replyQuestion(
     req: QuestionRequest,
     answers: string[][],

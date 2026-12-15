@@ -447,6 +447,12 @@ export function buildRoutes(runtime: Runtime, relay: ClientRelayBroker | null): 
     return undefined;
   });
   r("GET", "/questions", (request) => runtime.interactions.pendingQuestions(str(request.query, "directory")));
+  r("POST", "/questions/:id/hold", (request) => {
+    const directory = str(request.query, 'directory'), sessionID = object(request.body).sessionID;
+    if (!directory || typeof sessionID !== 'string' || !runtime.interactions.holdQuestion(request.params.id, sessionID, directory))
+      throw new HttpError(404, 'Вопрос уже закрыт или не найден.');
+    return undefined;
+  });
   r("POST", "/questions/:id/reply", (request) => {
     let replied: boolean;
     try { const body = object(request.body); replied = runtime.interactions.replyQuestion(request.params.id, body.answers, str(request.query, "directory"), body.parts); }

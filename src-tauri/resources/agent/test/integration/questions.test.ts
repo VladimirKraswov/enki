@@ -137,6 +137,9 @@ it("the agent asks through the question tool without a permission prompt; idle w
   expect((await h.request<Array<{ id: string }>>("GET", `/questions?directory=${encodeURIComponent(dir)}`)).body.map(q => q.id)).toEqual([id]);
   const idle = await h.request<{ idle: boolean; questions: number }>("GET", "/runtime/idle");
   expect(idle.body).toMatchObject({ idle: false, questions: 1 });
+  const hold = `/questions/${id}/hold?directory=${encodeURIComponent(dir)}`;
+  expect((await h.request('POST', hold, {sessionID:'other'})).status).toBe(404);
+  expect((await h.request('POST', hold, {sessionID:sid})).status).toBe(204);
   expect((await h.request("POST", `/questions/${id}/reply`, { answers: [["mars"], ["v1"]] })).status).toBe(400);
   expect((await h.request("POST", `/questions/${id}/reply`, { answers: [["us"], ["v1"]] })).status).toBe(204);
   await h.waitReceipt("q-1", ["completed"]);

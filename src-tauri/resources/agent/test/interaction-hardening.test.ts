@@ -11,6 +11,25 @@ import { EventJournal } from "../src/store/events.ts";
 import { SessionCatalog } from "../src/sessions/catalog.ts";
 
 const fixtures: Array<() => void> = [];
+it('answering in the last instant holds only this question until reply or Stop', async () => {
+  const f = fixture(); vi.useFakeTimers();
+  const ask = {sessionID:'s', directory:f.project, questions:[{question:'Когда?'}]};
+  const a = f.broker.askQuestion(ask), b = f.broker.askQuestion(ask);
+  const abort = new AbortController(), c = f.broker.askQuestion({...ask, signal:abort.signal});
+  const [first, other, stopped] = f.broker.pendingQuestions();
+  vi.advanceTimersByTime(49);
+  expect(f.broker.holdQuestion(other.id,'s',f.external)).toBe(false);
+  expect(f.broker.holdQuestion(other.id,'wrong',f.project)).toBe(false);
+  for (const id of [first.id, first.id, stopped.id]) expect(f.broker.holdQuestion(id,'s',f.project)).toBe(true);
+  vi.advanceTimersByTime(3_600_000);
+  expect(await b).toEqual({rejected:true});
+  expect(f.broker.pendingQuestions()).toEqual([first,stopped]);
+  abort.abort(); expect(await c).toEqual({rejected:true});
+  expect(f.broker.replyQuestion(first.id,[['Сейчас']])).toBe(true);
+  expect(await a).toMatchObject({answers:[['Сейчас']]});
+  expect(f.broker.holdQuestion(first.id,'s',f.project)).toBe(false);
+});
+
 afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); for (const close of fixtures.splice(0)) close(); });
 function fixture() {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "enki-permission-fixture-")));

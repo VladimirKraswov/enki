@@ -189,6 +189,7 @@ export class RuntimeBackend implements AgentBackend {
   async pendingQuestions(directory: string | null, signal?: AbortSignal): Promise<QuestionRequest[]> {
     return this.client.questions(directory, signal);
   }
+  holdQuestion(id: string, sessionID: string, directory: string) { return this.client.holdQuestion(id, sessionID, directory); }
   replyQuestion(requestID: string, answers: string[][], directory: string, parts?: PromptRequest["parts"]) { return this.client.replyQuestion(requestID, answers, directory, parts); }
   rejectQuestion(requestID: string, directory: string) { return this.client.rejectQuestion(requestID, directory); }
   dialogs(directory: string | null, signal?: AbortSignal): Promise<DialogRequestDTO[]> { return this.client.dialogs(directory, signal); }
