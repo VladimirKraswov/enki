@@ -75,7 +75,7 @@ export class SessionRegistry {
     const existing = this.workers.get(id);
     // A worker opened with an outdated resource scope is recycled only at idle,
     // right before its next use: never mid-turn and never with a replayed prompt.
-    if (existing && !existing.isClosed() && this.stale.has(id) && existing.idle()) {
+    if (existing && !existing.isClosed() && existing.idle() && (this.stale.has(id) || existing.endpointChanged())) {
       await this.recycle(id, existing); return this.worker(id);
     }
     if (existing && !existing.isClosed()) return existing;

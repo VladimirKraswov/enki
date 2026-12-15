@@ -917,6 +917,14 @@ export class SessionWorker {
     });
   }
 
+  /** Provider refresh can replace the endpoint without changing either ID. */
+  endpointChanged(): boolean {
+    const active = this.session.model;
+    if (!active) return false;
+    const latest = findModel(this.deps.modelRuntime, active.provider, active.id);
+    return !!latest && latest.baseUrl !== active.baseUrl;
+  }
+
   /** The model the SDK actually uses now (manual compaction runs on it). */
   currentModel(): ModelRef | null {
     const model = this.session.model;
