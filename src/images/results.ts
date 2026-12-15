@@ -1,7 +1,8 @@
 export interface MotionClip {
  motion:'idle'|'walk'|'run'|'jump'|'fall'|'land'; size:number; frames:number; fps:number; loop:boolean; anchor:number[]; warnings:string[];
 }
-export interface GeneratedImage {name:string;url:string;width?:number;height?:number;alpha?:boolean;matte?:{warning?:string|null};clip?:MotionClip}
+export interface PosePoint {x:number;y:number;score:number;valid:boolean;name:string;source:string}
+export interface GeneratedImage {pose?:{points:PosePoint[]};name:string;url:string;width?:number;height?:number;alpha?:boolean;matte?:{warning?:string|null};clip?:MotionClip}
 export function motionClip(image:GeneratedImage) {
  const c=image.clip;
  if(!c || !['idle','walk','run','jump','fall','land'].includes(c.motion) || !Number.isInteger(c.size) || c.size<32 || c.size>256

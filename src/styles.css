@@ -3516,6 +3516,12 @@ button.message-file{display:inline-flex;align-items:center;gap:10px;color:var(--
 .motion-player input{accent-color:var(--accent);min-width:0;flex:1;margin:0;max-width:100%}
 .motion-player details{color:var(--text-dim);overflow-wrap:anywhere}
 .motion-player summary{cursor:pointer}
+.pose-panel,.motion-export{display:grid;gap:8px;grid-template-columns:minmax(0,1fr);overflow-wrap:anywhere;margin-bottom:8px}
+.pose-panel svg{background:repeating-conic-gradient(#9fa6b3 0 25%,#e9ecf1 0 50%) 0 0/20px 20px;border-radius:10px;cursor:crosshair}
+.pose-panel circle{cursor:pointer}
+.pose-panel select,.motion-export select,.pose-panel input{border-radius:6px;border:1px solid var(--border);background:var(--bg-input);color:var(--text);min-height:36px;padding:4px}
+.pose-panel input{width:76px}
+.motion-export .btn{min-height:36px}
 .generated-images-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,168px),1fr));gap:12px}
 .generated-image-item{min-width:0}
 .generated-image-preview{display:block;width:100%;padding:0;background:none;color:var(--text);border:0;text-align:left;border-radius:8px;cursor:zoom-in}

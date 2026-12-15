@@ -34,7 +34,7 @@ export function rig(image,opts) {
   const separation=scores[Math.floor(split*w)]/Math.max(1,rows);
   if(opts.motions.some(m=>m==='run'||m==='walk') && (rows<2 || separation<.17)) fail('ноги не разделены. Выберите позу с просветом между ногами или уточните split.');
   const actualHip=opts.hip??clamp(gapStart[Math.floor(split*w)]/h-.022,.54,.79);
-  return {...box,hip:actualHip,profile:opts.view==='side',shoulder,split,separation:Math.round(separation*100)/100};
+  return {...box,hip:actualHip,limbs:opts.limbs,profile:opts.view==='side',shoulder,split,separation:Math.round(separation*100)/100};
 }
 export function pose(motion,t,side) {
   const run=motion==='run', gait=run||motion==='walk';
@@ -57,7 +57,7 @@ export function render(image,rig,motion,size,frames) {
   const sheet={width:size*frames,height:size,data:Buffer.alloc(size*size*frames*4)};
   const scale=Math.min(.79*size/h,.59*size/w), H=h*scale,W=w*scale;
   const ground=Math.floor(size*.92), loop=['idle','walk','run'].includes(motion);
-  const L=H*(1-hip), boot=L*.34, profile=rig.profile;
+  const L=H*(1-hip), profile=rig.profile;
   for(let i=0;i<frames;i++) {
     const {rise,squash,limbs}=pose(motion,i/(loop?frames:frames-1),size);
     const top=ground-H*(1-squash)-rise, joint=top+H*hip*(1-squash);
@@ -76,11 +76,14 @@ export function render(image,rig,motion,size,frames) {
       if(Y>=joint) {
         for(const part of [0,1]) {
           const l=limbs[part], sign=part===0?-1:1;
+          const jointMap=rig.limbs?.[part];
+          const boot=jointMap?clamp((1-jointMap.ankle)*H,L*.12,L*.45):L*.34;
           const lift=Math.min(l.lift,L*.36), ankle=ground-lift-boot;
           const z=clamp((Y-joint)/Math.max(1,ankle-joint),0,1);
           const advance=profile?l.foot*.78:sign*(lift*.48+l.foot*.1);
           const bend=profile?l.knee*.65:advance*.5+sign*lift*.25;
-          const dx=z<.5?bend*z*2:bend+(advance-bend)*(z-.5)*2;
+          const k=clamp(jointMap?.knee??.5,.22,.78);
+          const dx=z<k?bend*z/k:bend+(advance-bend)*(z-k)/(1-k);
           const v=Y<ankle?hip+z*(L-boot)/H:1+(Y-ground+lift)/H;
           stamp(dx,v,part,profile&&part===0?.8:1);
         }
@@ -92,7 +95,11 @@ export function render(image,rig,motion,size,frames) {
         if(v<hip && !outer)stamp(0,v,null);
         if(outer && v<hip+.085) {
           const l=limbs[u<.5?0:1];
-          const amount=clamp((v-shoulder)/.29,0,1)*clamp((Math.abs(X)/W-.295)/.1,0,1);
+          const jointMap=rig.limbs?.[u<.5?0:1];
+          const elbow=clamp(jointMap?.elbow??shoulder+.145,shoulder+.04,1);
+          const wrist=clamp(jointMap?.wrist??shoulder+.29,elbow+.04,1.04);
+          const arm=v<elbow?.5*(v-shoulder)/(elbow-shoulder):.5+.5*clamp((v-elbow)/(wrist-elbow),0,1);
+          const amount=arm*clamp((Math.abs(X)/W-.295)/.1,0,1);
           const hand=clamp(l.hand,-W*.23,W*.23);
           const vy=v+amount*hand*.52/H;
           if(vy<hip+.085)stamp(amount*hand*.29,vy,null);

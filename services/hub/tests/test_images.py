@@ -61,6 +61,25 @@ class ImagesService(unittest.TestCase):
         self.assertEqual((job['width'], job['height']), (768,768))
         self.assertEqual([(i['width'],i['height'],i['seed']) for i in job['images']], [(768,768,1),(768,768,2)])
 
+    def test_pose_uses_fixed_raw_tensor_and_only_returns_valid_points(self):
+        data = bytes(192*192*3)
+        body = {'rgb':base64.b64encode(data).decode()}
+        with patch.object(images.urllib.request, 'urlopen') as http:
+            for invalid in ({}, {'rgb':'AA'}, {'rgb':'!'*len(body['rgb'])}):
+                with self.assertRaises(images.ImagesError):
+                    images.pose_request(invalid)
+            http.assert_not_called()
+            response = http.return_value.__enter__.return_value
+            for points in ([], [[1,2,3]]*17, [[True,0,1]]*17, [[0,0,float('nan')]]*17):
+                response.read.return_value = json.dumps({'points':points}).encode()
+                with self.assertRaises(images.ImagesError):
+                    images.pose_request(body)
+            points = [[.1,.2,.3]]*17
+            response.read.return_value = json.dumps({'points':points,'extra':'ignore'}).encode()
+            self.assertEqual(images.pose_request(body), {'model':'movenet-lightning','points':points})
+            self.assertEqual(http.call_args.args[0].data, data)
+            self.assertTrue(http.call_args.args[0].full_url.endswith('/enki/pose-v1'))
+
     def test_hd_and_cutout_are_bounded_and_optional(self):
         opts = {'prompt':'@cutout robot', 'width':1536,'height':1024}
         job = images.validate_request(opts)

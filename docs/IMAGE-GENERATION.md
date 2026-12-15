@@ -9,6 +9,14 @@ even if the generator stays enabled and the presence of the key does not change.
 An unexpected health status is shown as unconfirmed readiness, not as proof that
 ComfyUI is down.
 
+## Pose and export (2.0.282)
+
+`$.image.pose({source:'latest'})` sends a 192×192 RGB thumbnail of an isolated RGBA PNG to authenticated Hub `POST /pose`. The fixed-size tensor goes to the existing ComfyUI HTTP listener over the private LAN; no job history entry. Cache: one detection per last source digest in this session. `animate({pose:true})` uses 12 body points from 17 MoveNet landmarks if sufficiently confident and in upright order. `joints:{leftKnee:[x,y]}` uses original pixel coordinates. Uncertain stylised figures show an orange outline proposal, not a validated pose. Confirm or adjust, then copy coordinates to the chat. `restore:true` only mirrors small transparent gaps bracketed by visible pixels, never invents an entire limb. `clean:false` disables the saturated border-spill heuristic. No change to originals. Same-turn @isolate on a verified already isolated latest result reuses its job.
+
+Install `services/strata/enki_pose.py` as a ComfyUI custom node with `ENKI_POSE_HUB_IP` set to the trusted Hub address. Only that peer can call `/enki/pose-v1`. Under the service account use `~/enki-pose-v1/lightning.onnx` from [Xenova/MoveNet SinglePose Lightning](https://huggingface.co/Xenova/movenet-singlepose-lightning) revision `ed0f314bb7356fd1dbf1e4f52c2d40791bf6534f` (Apache-2.0, digest pinned in extension), ONNX Runtime 1.23.2 CPU under `~/enki-pose-v1/libs`. No user path or user code is evaluated. Ordinary sprite animation remains local without pose or restoration options.
+
+Desktop player exports through a native save dialog: animated WebP lossless, GIF (binary alpha), or ZIP for Spine 4.2 (one root, one slot, attachment timeline + PNG frames; no mesh, not a .spine binary). The selected FPS controls timing. Not qualified in the proprietary editor.
+
 ## Local sprite motion (2.0.281)
 
 The bundled `game-sprite-motion` skill covers planning, preparation and in-game checks. Call `return await $.image.animate({source:'latest', motions:['idle','walk','run','jump','fall','land'], size:96, frames:8, fps:12})` **before** generating the background. Use an upright isolated biped (non-interlaced 8-bit RGBA PNG), arms down and feet visibly separated. An explicit `attachment:1`–`attachment:4` is also accepted. `view:'side'` selects horizontal foot travel instead of the default front view. `hip`, `shoulder`, `split` are optional fractions of visible bounds. This is a cutout deformation rig, not pose estimation or reconstruction of hidden anatomy. Jump height comes from the game.

@@ -5,6 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {decode,encode,matteReport} from '../motion-png.mjs';
 import {audit,pose,rig,motions,render} from '../sprite-motion.mjs';
+import {tensor,resolvePose,applyJoints,restore,cleanMatte} from '../pose.mjs';
 import {animation} from '../animation.mjs';
 import {execute} from '../codemode-core.mjs';
 import {sha256} from '../image-generation-png.mjs';
@@ -16,6 +17,30 @@ function fixture(){
  for(let y=8;y<88;y++)for(let x=12;x<52;x++)if(y<60||x<28||x>36)data.set([x*4,y*2,80,255],(64*y+x)*4);
  return {width:64,height:96,data};
 }
+test('edge spill is removed only where connected to transparent background',()=>{
+ const src=fixture();const magenta=[166,57,200];
+ for(let i=0;i<src.data.length;i+=4)if(!src.data[i+3])src.data.set(magenta,i);
+ const edge=(64*22+12)*4,inner=(64*22+24)*4;
+ src.data.set(magenta,edge);src.data.set(magenta,inner);
+ const clean=cleanMatte(src);assert.equal(clean.removed,1);
+ assert.equal(clean.image.data[edge+3],0);assert.equal(clean.image.data[inner+3],255);assert.equal(src.data[edge+3],255);
+});
+
+test('pose inference is scoped, weak landmarks require confirmation, only bounded gaps are restored',()=>{
+ const src=fixture(),box=tensor(src);assert.equal(box.rgb.length,192*192*4);
+ const output={model:'movenet-lightning',points:Array.from({length:17},()=>[.5,.5,.05])};
+ const weak=resolvePose(src,box,output);assert.equal(weak.usable,false);assert.equal(weak.points[11].source,'outline');
+ assert.throws(()=>applyJoints(src,weak,{}));assert.throws(()=>restore(src,weak));
+ assert.throws(()=>resolvePose(src,box,output,{leftAnkle:[99,99]}));
+ const manual=Object.fromEntries(weak.points.slice(5).map((p,i)=>[p.name,[i%2?20:44,[32,40,48,56,70,85][Math.floor(i/2)]]]));
+ const pose=resolvePose(src,box,output,manual);assert.equal(pose.usable,true);
+ const calibrated=applyJoints(src,pose,{});assert.equal(calibrated.hip,.6);assert.equal(calibrated.limbs.length,2);
+ const hole=(63*64+20)*4;src.data.fill(0,hole,hole+4);
+ const result=restore(src,pose);assert.equal(result.restored,1);assert.equal(src.data[hole+3],0);assert.equal(result.image.data[hole+3],255);
+ assert.deepEqual(result.image.data.subarray(0,hole),src.data.subarray(0,hole));
+ assert.deepEqual(result.image.data.subarray(hole+4),src.data.subarray(hole+4));
+});
+
 test('a real matte is different from an opaque or empty alpha channel',()=>{
  const src=fixture();assert.equal(matteReport(encode(src)).warning,null);
  src.data.fill(255);assert.match(matteReport(encode(src)).warning,/фона/);
@@ -68,6 +93,13 @@ test('sandbox to session-scoped PNG: no GPU calls, idempotence, bounded correcti
  const run=createImages({configFile,cwd:directory,stateTransaction:async(_,f)=>f(state),fetcher:()=>assert.fail('no HTTP')});
  const reviewed=[];
  const go=(size,identity=ctx)=>execute(`return await $.image.animate({source:'attachment:1',size:${size}})`,run,identity,undefined,{onVision:images=>reviewed.push(...images)});
+ let detections=0;
+ const poseRun=createImages({configFile,cwd:directory,stateTransaction:async(_,f)=>f(state),fetcher:async(url,o)=>{
+   detections++;assert.ok(url.endsWith('/pose'));assert.equal(JSON.parse(o.body).rgb.length,192*192*4);
+   return new Response(JSON.stringify({model:'movenet-lightning',points:Array.from({length:17},()=>[.5,.5,.1])}));
+ }});
+ const pose=await execute(`return await $.image.pose({source:'attachment:1'})`,poseRun,ctx);assert.equal(pose.ok,true,pose.error);assert.equal(pose.value.images[0].pose.points.length,17);
+ const refused=await execute(`return await $.image.animate({source:'attachment:1',pose:true})`,poseRun,ctx);assert.equal(refused.ok,false);assert.equal(detections,1);
  const first=await go(96);assert.equal(first.ok,true,first.error);assert.equal(first.value.images.length,6);assert.equal(reviewed.length,1);
  assert.equal(first.value.vision,undefined);assert.equal(state.latest,undefined);assert.deepEqual(state.requests,{});
  for(const img of first.value.images){const bytes=await readFile(new URL(img.url));assert.equal(decode(bytes).width,768);assert.equal(img.clip.frames,8);}

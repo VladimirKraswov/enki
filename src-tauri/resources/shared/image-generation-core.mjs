@@ -108,11 +108,11 @@ export function createImages({ configFile, cwd = process.cwd(), fetcher = fetch,
       return { bytes: raw, mime: 'image/png', ref, sha256: latest.sha256, job_id: latest.job_id, width: size.width, height: size.height };
     };
 
-    if (name === 'animate_sprite' || name === 'audit_sheet') {
+    if (name === 'animate_sprite' || name === 'audit_sheet' || name === 'detect_pose') {
       const ctx = requireContext();
       const input = await source(args.source ?? 'latest');
       const {animation} = await import('./animation.mjs');
-      return animation(name,args,ctx,input,signal);
+      return animation(name,args,ctx,input,signal,rgb=>request(c,'/pose',{method:'POST',body:{rgb},signal,timeout:15000}));
     }
 
     if (name === 'image_inputs') {
@@ -159,6 +159,11 @@ export function createImages({ configFile, cwd = process.cwd(), fetcher = fetch,
         throw Error('В наборе должно быть от 1 до 8 кратких описаний');
       }
       const input = name === 'edit_image' ? await source(args.source) : null;
+      if (input?.job_id && args.prompt.trim() === '@isolate' && args.strength === undefined && (args.variants??1)===1) {
+        const previous = await withImageState(ctx,state=>state.matte);
+        if (previous?.id===input.job_id && previous.hash===input.sha256 && previous.message===ctx.messageID)
+          return {id:input.job_id,state:'completed',reused:true,note:'Фон уже удалён. Используйте исходный PNG, попытка не потрачена.'};
+      }
       if (input && items.length) throw Error('Редактирование принимает один исходник и один prompt, без набора');
       const health = await ready(c, signal);
       const payload = buildJobPayload({ health, config: c, args, items, input });
@@ -202,6 +207,8 @@ export function createImages({ configFile, cwd = process.cwd(), fetcher = fetch,
         if (context && state.state === 'completed' && image.name === 'image-01.png') await rememberImage(context, args.job_id, image.name, raw);
         const cutout = image.prompt === '@isolate' || (typeof image.prompt === 'string' && image.prompt.startsWith('@cutout '));
         const matte = cutout ? (await import('./motion-png.mjs')).matteReport(raw) : undefined;
+        if (context && attempts && image.name==='image-01.png' && matte?.clear>0 && matte.subject>0)
+          await withImageState(context,state=>{state.matte={id:args.job_id,hash:sha256(raw),message:context.messageID};});
         images.push({ name: image.name, url, prompt: image.prompt, seed: image.seed, ...assertPng(raw), bytes: raw.length,
           ...(raw[25] === 6 || raw[25] === 4 ? { alpha:true } : {}), ...(matte ? {matte} : {}) });
         if (args.include_vision || (auto && !vision.length)) vision.push(raw.toString('base64'));

@@ -100,6 +100,30 @@ def png_size(png: bytes) -> tuple[int, int] | None:
     return (w, h) if 0 < w <= 2048 and 0 < h <= 2048 else None
 
 
+def pose_request(body: dict) -> dict:
+    encoded = body.get('rgb') if isinstance(body, dict) else None
+    if not isinstance(encoded, str) or len(encoded) != 192 * 192 * 4:
+        raise ImagesError(422, 'pose_input', 'Ожидается RGB 192×192')
+    try:
+        raw = base64.b64decode(encoded, validate=True)
+        if len(raw) != 192 * 192 * 3:
+            raise ValueError()
+    except ValueError:
+        raise ImagesError(422, 'pose_input', 'Повреждённый RGB') from None
+    request = urllib.request.Request(COMFY + '/enki/pose-v1', data=raw,
+                                     headers={'Content-Type':'application/octet-stream'})
+    try:
+        with urllib.request.urlopen(request, timeout=10) as response:
+            points = json.loads(response.read(8192))['points']
+        if (not isinstance(points, list) or len(points) != 17 or
+                not all(isinstance(point, list) and len(point) == 3 and
+                        all(type(v) in (int, float) and 0 <= v <= 1 for v in point) for point in points)):
+            raise ValueError()
+        return {'model':'movenet-lightning', 'points':points}
+    except (OSError, ValueError, TypeError, KeyError):
+        raise ImagesError(503, 'pose_unavailable', 'Сервис распознавания позы не готов') from None
+
+
 def preview_jpeg(frame: bytes) -> bytes | None:
     """Extract a preview picture from a ComfyUI binary WebSocket frame.
 
@@ -1047,6 +1071,8 @@ class Images:
             method = handler.command
             if parts in ([], ["health"]) and method == "GET":
                 return handler.respond(200, self.health())
+            if parts == ['pose'] and method == 'POST':
+                return handler.respond(200, pose_request(body))
             if parts == ["jobs"] and method == "POST":
                 return handler.respond(201, self.submit(body))
             if parts == ["model"] and method == "POST":

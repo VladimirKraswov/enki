@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
+import { isNative } from '../native/platform';
+import { capabilityNative } from '../capabilities/integration';
 import { useImageVisibility } from '../images/preview';
 import type { GeneratedImage, MotionClip } from '../images/results';
 
@@ -9,6 +11,17 @@ export default function MotionPreview({image,clip,load,open}:{image:GeneratedIma
   const [src,setSrc]=useState(''),[error,setError]=useState(false),[retry,setRetry]=useState(0);
   const [frame,setFrame]=useState(0),[fps,setFps]=useState(clip.fps),[playing,setPlaying]=useState(false);
   const {frames,size,loop}=clip;
+  const [format,setFormat]=useState('webp'),[saving,setSaving]=useState(false),[status,setStatus]=useState('');
+  async function save(){
+    if(saving)return;
+    setPlaying(false);setSaving(true);setStatus('');
+    try{
+      const blob=await load(image);
+      const dataUrl=await new Promise<string>((resolve,reject)=>{const reader=new FileReader();reader.onerror=reject;reader.onload=()=>resolve(String(reader.result));reader.readAsDataURL(blob);});
+      const saved=await capabilityNative<boolean>('motion_export',{dataUrl,count:frames,fps,repeat:loop,format});
+      setStatus(saved?'Сохранено':'');
+    }catch{setStatus('Не удалось сохранить. Проверьте папку и расширение.');}finally{setSaving(false);}
+  }
   useEffect(()=>{
     let url='',disposed=false;
     if(!visible){setPlaying(false);setSrc('');return;}
@@ -43,6 +56,7 @@ export default function MotionPreview({image,clip,load,open}:{image:GeneratedIma
       <input type="range" min={0} max={frames-1} value={frame} aria-label="Кадр" onChange={e=>step(+e.target.value)}/>
       <label>{fps} FPS <input type="range" min={2} max={30} value={fps} aria-label="Частота кадров" onChange={e=>setFps(+e.target.value)}/></label>
     </>}
+    {isNative() && <div className="motion-export"><select aria-label="Формат экспорта" disabled={saving} value={format} onChange={e=>{setFormat(e.target.value);setStatus('');}}><option value="webp">WebP</option><option value="gif">GIF</option><option value="zip">Spine 4.2 · ZIP</option></select><button className="btn small" disabled={!src||saving} onClick={()=>void save()}>{saving?'Запись…':'Экспорт…'}</button>{format==='zip'&&<small>Покадровый JSON + PNG, без сетки</small>}<small role="status">{status}</small></div>}
     <details><summary>{clip.warnings.length?`Замечания · ${clip.warnings.length}`:'Параметры ленты'}</summary>
       <small>{loop?'Цикл':'Один проход'} · {frames*size} × {size}<br/>Опора: {clip.anchor.join(', ')}<br/>{clip.warnings.join(' · ')||'Границы и смена кадров без замечаний. Оцените движение визуально.'}</small>
     </details>

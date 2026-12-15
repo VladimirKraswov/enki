@@ -27,6 +27,28 @@ async function fixture(){
  const call=(name:string,args:any={})=>run(name,{...args,__enkiImageContext:identity});
  return {dir,configFile,run,call,posts,stage,identity,cleanup:()=>fs.rm(dir,{recursive:true,force:true})};
 }
+it('reuses a verified same-turn cutout instead of consuming the background slot',async()=>{
+ const f=await fixture();try{
+  // @ts-expect-error Shared Node codec
+  const {encode}=await import('../src-tauri/resources/shared/motion-png.mjs');
+  const data=Buffer.alloc(32*32*4);data.fill(255,128,512);
+  const bytes=encode({width:32,height:32,data});
+  let posts=0;
+  const run=scopedImages({configFile:f.configFile,cwd:f.dir,fetcher:async(url:string,o:any={})=>{
+   if(url.endsWith('/health'))return new Response(JSON.stringify({...JSON.parse(health),alpha_modes:['isolate','cutout']}));
+   if(o.method==='POST'){posts++;return new Response(JSON.stringify(view()),{status:201});}
+   if(url.endsWith('/metadata'))return new Response('{}');
+   if(url.includes('/images/image-'))return new Response(bytes);
+   return new Response(JSON.stringify(completed({images:[{name:'image-01.png',prompt:'@cutout robot'}]})));
+  }});
+  const call=(name:string,args:any)=>run(name,{...args,__enkiImageContext:f.identity});
+  await call('generate_image',{prompt:'@cutout robot',request_key:'hero'});
+  await call('get_images',{job_id:job});
+  expect((await call('edit_image',{source:'latest',prompt:'@isolate',request_key:'mask'})).reused).toBe(true);
+  await call('generate_image',{prompt:'background',request_key:'bg'});expect(posts).toBe(2);
+ }finally{await f.cleanup();}
+});
+
 it('reviews only this request, stops after a correction and never claims text-only review',async()=>{
  const f=await fixture();try{
   const get=()=>f.call('get_images',{job_id:job,auto_review:true});

@@ -24,6 +24,7 @@ mod media_analysis_ocr;
 mod media_helper;
 mod migration;
 mod model_credentials;
+mod motion_export;
 mod paths;
 mod pi_branch_index;
 mod pricing;
@@ -210,6 +211,7 @@ pub fn run() {
             images::image_settings,
             images::image_asset,
             images::image_export,
+            motion_export::motion_export,
             images::image_job,
             images::image_job_preview,
             images::image_job_cancel,

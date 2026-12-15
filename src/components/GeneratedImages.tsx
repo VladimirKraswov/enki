@@ -1,4 +1,5 @@
 import { lazy, memo, Suspense, useEffect, useRef, useState } from "react";
+import PosePreview, {validPose} from './PosePreview';
 import MotionPreview from './MotionPreview';
 import { motionClip, type GeneratedImage, type ImageResult } from "../images/results";
 import { imageRatio, imageThumbnailBlob, useImageVisibility } from "../images/preview";
@@ -62,12 +63,12 @@ export default memo(function GeneratedImages({ result, revision }: { result: Ima
   const review = (revision ?? result).review;
   const files = images.map(image => ({ key: image.url, name: image.name, mime: "image/png", url: image.url, width: image.width, height: image.height }));
   return <section className={`image-job-card generated-images${files.length > 1 ? " multi" : ""}`} aria-label="Созданные изображения">
-    <header className="image-card-header"><span className="image-card-title">{animated ? `Анимация · ${files.length}` : revision ? 'Сравнение версий' : files.length === 1 ? 'Изображение' : `Изображения · ${files.length}`}</span>
+    <header className="image-card-header"><span className="image-card-title">{files.length===1&&validPose(images[0]) ? 'Скелет · MoveNet' : animated ? `Анимация · ${files.length}` : revision ? 'Сравнение версий' : files.length === 1 ? 'Изображение' : `Изображения · ${files.length}`}</span>
       <span className="image-card-state"><Icon name="check" size={15} />Готово · PNG</span></header>
     {typeof review?.correction_reason==='string' && <p className="asset-reason"><strong>Причина правки · </strong>{review.correction_reason.slice(0,240)}</p>}
     <div className="generated-images-grid">{images.map((image,i) => <div key={image.url} className="asset-tile">
       {revision && <strong>{i<result.images.length ? '1 · Исходный вариант' : '2 · После правки'}</strong>}
-      {animated && image.clip ? <MotionPreview image={image} clip={image.clip} load={loadMotion} open={()=>setOpened(image.url)}/> : <Thumb image={image} onOpen={setOpened}/>}
+      {validPose(image) ? <PosePreview image={image} load={loadMotion}/> : animated && image.clip ? <MotionPreview image={image} clip={image.clip} load={loadMotion} open={()=>setOpened(image.url)}/> : <Thumb image={image} onOpen={setOpened}/>}
       {typeof image.matte?.warning==='string' && <small className="asset-reason">{image.matte.warning.slice(0,160)}</small>}
       <div className="asset-actions">
         <button className="btn small" type="button" onClick={()=>setOpened(image.url)}>{animated ? 'Лента PNG' : 'Оригинал'}</button>
