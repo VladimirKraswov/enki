@@ -13,6 +13,21 @@ it('appends new IDs only; preserves settings on duplicate refresh and timeout',a
  const failed=await run(a.content,async()=>{throw Error('secret');});expect(failed.content).toBe(a.content);expect(failed.errors).toHaveLength(1);expect(failed.errors.join()).not.toContain('secret');
 });
 
+it('restores an omitted output limit from unanimous provider siblings without overriding explicit limits',async()=>{
+ const original=JSON.stringify({providers:{bridge:{baseUrl,api,models:[{id:'known-a',maxTokens:32768},{id:'known-b',maxTokens:32768},{id:'missing-limit'},{id:'explicit-limit',maxTokens:32768}]}}});
+ const rt2={...rt,getModels:()=>[{provider:'bridge',id:'known-a',api,baseUrl}]} as unknown as typeof rt;
+ const data=['known-a','known-b','missing-limit','explicit-limit','new-model'].map(id=>({id}));
+ const out=await discoverConfigured(rt2,original,AbortSignal.timeout(5000),async()=>Response.json({data}));
+ const models=JSON.parse(out.content).providers.bridge.models;
+ expect(models.find((m:any)=>m.id==='missing-limit').maxTokens).toBe(32768);
+ expect(models.find((m:any)=>m.id==='new-model').maxTokens).toBe(32768);
+ expect(models.find((m:any)=>m.id==='explicit-limit').maxTokens).toBe(32768);
+ expect((await discoverConfigured(rt2,out.content,AbortSignal.timeout(5000),async()=>Response.json({data}))).content).toBe(out.content);
+ const mixed=JSON.stringify({providers:{bridge:{baseUrl,api,models:[{id:'known-a',maxTokens:16384},{id:'known-b',maxTokens:32768},{id:'unknown'}]}}});
+ const unchanged=await discoverConfigured(rt2,mixed,AbortSignal.timeout(5000),async()=>Response.json({data}));
+ expect(JSON.parse(unchanged.content).providers.bridge.models.find((m:any)=>m.id==='unknown').maxTokens).toBeUndefined();
+});
+
 it('fills only missing standard windows, not opt-in maximums or owner values',async()=>{
  const data=[{id:'old',context_window:272000,max_context_window:872000},{id:'fresh',context_window:262144},{id:'maximum',max_context_window:872000},{id:'tiny',context_window:128},{id:'bad',context_window:'99999'},{id:'huge',context_window:1e10}];
  const run=(original:string)=>discoverConfigured(rt,original,AbortSignal.timeout(5000),async()=>Response.json({data}));
