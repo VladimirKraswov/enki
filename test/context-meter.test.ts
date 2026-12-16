@@ -43,6 +43,21 @@ it("offers native compaction for an idle Pi chat and keeps it disabled while run
   expect(button.disabled).toBe(true);
   expect(document.body.textContent).not.toContain("Автосжатие отключено в OpenCode");
 });
+it('resets only after explicit confirmation without a selected model', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  root = createRoot(document.body.appendChild(document.createElement('div')));
+  act(() => root.render(createElement(ContextMeter)));
+  act(() => document.querySelector<HTMLButtonElement>('.context-trigger')!.click());
+  const click = (text: string) => act(() => [...document.querySelectorAll('button')].find(b => b.textContent === text)!.click());
+  click('Сбросить контекст');
+  expect(document.body.textContent).toContain('без обращения к модели');
+  click('Отмена');
+  expect(fake.compact).not.toHaveBeenCalled();
+  click('Сбросить контекст');
+  click('Подтвердить сброс');
+  expect(fake.compact).toHaveBeenCalledExactlyOnceWith('pi-chat', 'context.reset');
+});
 it("shows monthly Enki consumption and the configured limit next to the context meter", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });

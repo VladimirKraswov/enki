@@ -288,7 +288,7 @@ export interface ModelRef {
   variant?: string | null;
 }
 
-export type CommandKind = "prompt" | "steer" | "abort" | "compact" | "model.set" | "model.transition";
+export type CommandKind = "prompt" | "steer" | "abort" | "compact" | "context.reset" | "model.set" | "model.transition";
 
 export interface PromptCommandPayload {
   parts: PromptPart[];
@@ -327,7 +327,7 @@ export type CompactCommand = CommandBase & { kind: "compact"; payload: CompactCo
 export type ModelSetCommand = CommandBase & { kind: "model.set"; payload: ModelSetPayload };
 export type ModelTransitionCommand = CommandBase & { kind: "model.transition"; payload: ModelTransitionPayload };
 export type AbortCommand = CommandBase & { kind: "abort"; payload: Record<string, never> };
-export type CommandRequest = PromptCommand | CompactCommand | ModelSetCommand | ModelTransitionCommand | AbortCommand;
+export type CommandRequest = PromptCommand | CompactCommand | (CommandBase & { kind: "context.reset"; payload: { confirmed: true } }) | ModelSetCommand | ModelTransitionCommand | AbortCommand;
 
 export type CommandState =
   /** Durably recorded; waiting for the session worker, model readiness or a lease. */
@@ -494,6 +494,9 @@ export function validateCommand(value: unknown): CommandRequest | string {
         ...(payload.hubRoute === true ? { hubRoute: true } : {}),
       } };
     }
+    case "context.reset":
+      if (payload.confirmed !== true) return "Подтвердите сброс контекста.";
+      return { ...base, kind: "context.reset", payload: { confirmed: true } };
     case "compact": {
       if (payload.model !== undefined && !isModelRef(payload.model)) return "Некорректная модель сжатия.";
       const instructions = payload.customInstructions;

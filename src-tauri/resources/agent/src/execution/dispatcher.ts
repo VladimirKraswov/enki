@@ -94,7 +94,7 @@ export class Dispatcher {
 
   preparingCount(): number { return this.gates.size; }
   preparingSessions(): string[] { return [...new Set([...this.gates.values()].map(g => g.sessionID))]; }
-  visiblePreparingSessions(): string[] { return [...new Set([...this.gates.values()].filter(g=>['prompt','compact','model.set','model.transition'].includes(g.kind)).map(g=>g.sessionID))]; }
+  visiblePreparingSessions(): string[] { return [...new Set([...this.gates.values()].filter(g=>['prompt','compact','context.reset','model.set','model.transition'].includes(g.kind)).map(g=>g.sessionID))]; }
 
   submit(request: CommandRequest, origin?: { source?: string; sourceId?: string | null }): SubmitResult {
     const begun = this.ledger.begin(request, origin);
@@ -106,13 +106,13 @@ export class Dispatcher {
       this.emit(receipt, request);
       return { status: 202, receipt };
     }
-    if (["prompt", "compact", "model.set", "model.transition"].includes(request.kind) && this.inFlight(request.sessionID)) {
+    if (["prompt", "compact", "context.reset", "model.set", "model.transition"].includes(request.kind) && this.inFlight(request.sessionID)) {
       const receipt = this.ledger.update(request.id, "rejected", { error: "В этом чате уже выполняется или готовится операция. Дождитесь её завершения либо остановите её." })!;
       this.emit(receipt, request); return { status: 202, receipt };
     }
     const reservation: Reservation = { sessionID: request.sessionID, kind: request.kind, abort: new AbortController(), leased: false };
     this.gates.set(request.id, reservation);
-    const track=['prompt','compact','model.set','model.transition'].includes(request.kind);
+    const track=['prompt','compact','context.reset','model.set','model.transition'].includes(request.kind);
     if(track)this.journal.append(request.directory,request.sessionID,{type:'session.status',properties:{sessionID:request.sessionID,status:{type:'waiting',message:'Подготовка операции'}}});
     const execution = this.execute(request, reservation).catch((error: unknown) => {
       // Never reaching the SDK call is provably "not executed" (rejected);
@@ -240,6 +240,13 @@ export class Dispatcher {
       case "abort": {
         await this.abort(request.sessionID);
         this.emit(this.ledger.update(request.id, "completed"), request);
+        return;
+      }
+      case "context.reset": {
+        this.ledger.update(request.id, 'dispatching');
+        await this.registry.resetContext(request.sessionID, signal);
+        this.journal.append(request.directory, request.sessionID, { type: 'session.compacted', properties: { sessionID: request.sessionID, reset: true } });
+        this.emit(this.ledger.update(request.id, 'completed'), request);
         return;
       }
       case "compact": {

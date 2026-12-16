@@ -14,6 +14,10 @@ const model = { providerID: "deepseek", modelID: "deepseek-chat" };
 it("validates every command kind and normalizes payloads", () => {
   const prompt = validateCommand({ id: "c1", kind: "prompt", sessionID: "s", directory: "/p", payload: { parts: [{ type: "text", text: "hi" }], model, extra: "dropped", source: "queue", sourceId: "q1" } });
   expect(prompt).toEqual({ id: "c1", kind: "prompt", sessionID: "s", directory: "/p", payload: { parts: [{ type: "text", text: "hi" }], model, source: "queue", sourceId: "q1" } });
+  const reset = { id: 'reset', kind: 'context.reset', sessionID: 's', directory: '/p' };
+  expect(validateCommand(reset)).toBeTypeOf('string');
+  expect(validateCommand({ ...reset, payload: { confirmed: 'true' } })).toBeTypeOf('string');
+  expect(validateCommand({ ...reset, payload: { confirmed: true } })).toEqual({ ...reset, payload: { confirmed: true } });
   expect(validateCommand({ id: "c2", kind: "compact", sessionID: "s", directory: "/p", payload: {} })).toMatchObject({ kind: "compact" });
   expect(validateCommand({ id: "c3", kind: "model.transition", sessionID: "s", directory: "/p", payload: { model, budget: -1 } })).toBeTypeOf("string");
   expect(validateCommand({ id: "c3b", kind: "model.transition", sessionID: "s", directory: "/p", payload: { model, reset_context: true } })).toEqual({ id: "c3b", kind: "model.transition", sessionID: "s", directory: "/p", payload: { model, reset_context: true } });

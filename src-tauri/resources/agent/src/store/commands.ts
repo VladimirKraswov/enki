@@ -16,7 +16,7 @@ export function payloadHash(request: Pick<CommandRequest, "kind" | "sessionID" |
   return createHash("sha256").update(canonicalJson({ kind: request.kind, sessionID: request.sessionID, directory: request.directory, payload: request.payload })).digest("hex");
 }
 
-const KINDS: readonly CommandKind[] = ["prompt", "steer", "abort", "compact", "model.set", "model.transition"];
+const KINDS: readonly CommandKind[] = ["prompt", "steer", "abort", "compact", "context.reset", "model.set", "model.transition"];
 const STATES: readonly CommandState[] = ["accepted", "dispatching", "running", "completed", "failed", "rejected", "cancelled", "uncertain"];
 
 function member<T extends string>(values: readonly T[], value: string, field: string): T {

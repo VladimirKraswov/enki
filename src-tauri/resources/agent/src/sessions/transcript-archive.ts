@@ -10,11 +10,12 @@ import type { SdkEntry } from '../sdk/adapter.ts';
 import { entriesPage, emitsMessage } from '../sdk/history.ts';
 
 export { ROTATE_BYTES };
+export const RESET_NOTICE = 'Контекст сброшен по запросу пользователя. Прежняя переписка сохранена в чате и не передаётся модели.';
 const MAX_LINE = 12 * 1024 * 1024,
   PAGE_BYTES = 16 * 1024 * 1024;
 const unsafe = () =>
   new Error(
-    'Большая история: нет безопасной границы сводки или нарушена цепочка записей. Оригинал сохранён. Продолжите в новом чате.',
+    'Большая история: повреждена запись или нарушена цепочка. Оригинал сохранён; требуется проверка истории.',
   );
 interface Link {
   shard: string;
@@ -27,6 +28,7 @@ interface Header {
   id: string;
   cwd: string;
   enkiArchive?: Link;
+  enkiInactive?: string[];
 }
 function parse<T>(line: string): T {
   try {
@@ -87,14 +89,18 @@ export function* records(file: string, reverse = false, boundary?: number) {
   }
 }
 
-export function rotateTranscript(file: string, id: string, validate: (candidate: string) => void): void {
+export function rotateTranscript(file: string, id: string, validate: (candidate: string) => void, reset = false): void {
   const stat = fs.lstatSync(file);
-  if (stat.size < ROTATE_BYTES) return;
+  if (stat.size < ROTATE_BYTES) {
+    if (reset) throw new Error('История изменилась. Повторите сброс.');
+    return;
+  }
   if (!stat.isFile()) throw unsafe();
   const dir = path.dirname(file),
     shard = path.basename(dir),
     header = headerOf(file);
   if (header.id !== id || !SESSION_LAYOUT.shard.test(shard)) throw unsafe();
+  const inactive = new Set(header.enkiInactive ?? []);
   const offsets = new Map<string, number>();
   const metadata = new Map<string, { offset: number; line: string }>();
   let previous: string | null = null,
@@ -112,16 +118,28 @@ export function rotateTranscript(file: string, id: string, validate: (candidate:
       offsets.size >= 500000
     )
       throw unsafe();
+    if (e.type === 'message' && e.message?.role === 'system') {
+      for (const tool of e.message.toolsAdded ?? []) inactive.delete(tool.name);
+      for (const tool of e.message.toolsRemoved ?? [])
+        if (['read', 'bash', 'edit', 'write'].includes(tool.name)) inactive.add(tool.name);
+    }
     if (e.type === 'compaction') {
-      if (!e.summary?.trim() || !offsets.has(e.firstKeptEntryId)) throw unsafe();
-      cut = offsets.get(e.firstKeptEntryId)!;
+      if (typeof e.summary !== 'string' || !e.summary.trim()) throw unsafe();
+      // SDK null becomes the summary's own id. Only Enki's old explicit
+      // resets used an empty string. Neither form keeps an earlier entry.
+      const marker = e.firstKeptEntryId;
+      const legacy = marker === '' && (e.details as { context_reset?: unknown } | undefined)?.context_reset === true;
+      cut = legacy || marker === e.id ? offset : offsets.get(marker) ?? -1;
+      if (cut < 0) throw unsafe();
     }
     if (['model_change', 'thinking_level_change', 'session_info'].includes(e.type))
       metadata.set(e.type, { offset, line });
     offsets.set(e.id, offset);
     previous = e.id;
   }
-  if (cut <= 0 || stat.size - cut > 24 * 1024 * 1024) throw unsafe();
+  if (reset) cut = stat.size;
+  if (cut <= 0 || stat.size - cut > 24 * 1024 * 1024)
+    throw new Error('Большая история: нет подходящей сводки или после неё больше 24 МиБ. В меню контекста выберите «Сбросить контекст». Переписка сохранится.');
   const key = randomUUID(),
     name = `history-${key}.archive`,
     archive = path.join(dir, name),
@@ -137,10 +155,11 @@ export function rotateTranscript(file: string, id: string, validate: (candidate:
   const fd = fs.openSync(tmp, 'wx', 0o600);
   try {
     try {
-      fs.writeFileSync(fd, JSON.stringify({ ...header, enkiArchive: link }) + '\n');
+      fs.writeFileSync(fd, JSON.stringify({ ...header, enkiArchive: link, enkiInactive: [...inactive] }) + '\n');
       let parentId: string | null = null;
       const write = (line: string) => {
         const e = parse<SdkEntry>(line);
+        if (e.type === 'compaction' && e.firstKeptEntryId === '') e.firstKeptEntryId = e.id;
         fs.writeFileSync(fd, JSON.stringify({ ...e, parentId }) + '\n');
         parentId = e.id;
       };
@@ -151,7 +170,13 @@ export function rotateTranscript(file: string, id: string, validate: (candidate:
         if (row.line.trim()) tail.push(row.line);
       }
       for (const line of tail.reverse()) write(line);
-      if (parentId !== previous || fs.fstatSync(fd).size > 24 * 1024 * 1024) throw unsafe();
+      if (reset) {
+        const resetId = randomUUID();
+        write(JSON.stringify({ type: 'compaction', id: resetId, timestamp: new Date().toISOString(),
+          firstKeptEntryId: resetId, details: { context_reset: true }, tokensBefore: 0,
+          summary: RESET_NOTICE }));
+      } else if (parentId !== previous) throw unsafe();
+      if (fs.fstatSync(fd).size > 24 * 1024 * 1024) throw unsafe();
       fs.fsyncSync(fd);
     } finally {
       fs.closeSync(fd);

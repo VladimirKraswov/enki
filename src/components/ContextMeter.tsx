@@ -3,10 +3,22 @@ import { FloatingPopover } from './FloatingPopover';
 import { store, useAppState } from '../state/store';
 
 const n = (value: number | null) => value === null ? '—' : value.toLocaleString('ru-RU');
+function ResetContext({ sessionId, disabled, close }: { sessionId: string; disabled: boolean; close: () => void }) {
+  const [confirm, setConfirm] = useState(false);
+  return confirm ? <div role="group" aria-label="Подтверждение сброса">
+    <p>Переписка останется в этом чате, но модель больше не увидит прежние сообщения. Сброс выполняется без обращения к модели.</p>
+    <div className="btn-row">
+      <button className="btn small" onClick={() => setConfirm(false)}>Отмена</button>
+      <button className="btn small" disabled={disabled} onClick={() => {
+        close(); void store.compactSession(sessionId, 'context.reset');
+      }}>Подтвердить сброс</button>
+    </div>
+  </div> : <button className="btn small" disabled={disabled} onClick={() => setConfirm(true)}>Сбросить контекст</button>;
+}
 export function ContextMeter() {
   const ref = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
-  const { activeSessionId } = useAppState();
+  const { activeSessionId, ui } = useAppState();
   const c = store.contextInfo(), choice = store.getModelChoice();
   const fallback = c.source === 'fallback' || (choice && store.modelInfo(choice.providerID, choice.modelID)?.limit?.contextIsDefault);
   const origin = c.source === 'profile' ? 'Профиль' : c.source === 'catalog' ? 'Каталог' : fallback ? 'Резервное окно' : 'Контекст';
@@ -34,6 +46,9 @@ export function ContextMeter() {
           onClick={() => activeSessionId && void store.compactSession(activeSessionId)}>Сжать сейчас</button>}
         <button className="btn small" onClick={() => { setOpen(false); store.setUi({settingsOpen:true, openModelContext:true}); }}>Настройки</button>
       </div>
+      {activeSessionId && store.conversation().capabilities.compaction && <div className="btn-row">
+        <ResetContext key={activeSessionId} sessionId={activeSessionId} disabled={store.isRunning() || !!ui?.sending} close={() => setOpen(false)} />
+      </div>}
     </FloatingPopover>}
   </div>;
 }

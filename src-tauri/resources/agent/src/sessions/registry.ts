@@ -10,10 +10,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { isReadOnlyOrigin, type MessageDTO, type ModelRef, type PermissionRule, type SessionStatusDTO } from "../protocol.ts";
-import { branchSessionFile, listSessionFiles, openReadableSessionReader, openSessionReader } from "../sdk/adapter.ts";
+import { appendColdReset, branchSessionFile, validateTranscript, listSessionFiles, openReadableSessionReader, openSessionReader } from "../sdk/adapter.ts";
 import { entriesPage, entriesToMessages } from "../sdk/history.ts";
 import { SessionWorker, type WorkerDeps } from "./worker.ts";
-import { archivePage, ROTATE_BYTES } from './transcript-archive.ts';
+import { archivePage, rotateTranscript, RESET_NOTICE, ROTATE_BYTES } from './transcript-archive.ts';
 import { moveSessionTranscript } from "./move.ts";
 import type { SessionCatalog, SessionRecord } from "./catalog.ts";
 
@@ -65,6 +65,32 @@ export class SessionRegistry {
 
   live(id: string): SessionWorker | undefined {
     return this.workers.get(id);
+  }
+
+  async resetContext(id: string, signal: AbortSignal): Promise<void> {
+    this.assertAdmission();
+    const record = this.catalog.get(id);
+    if (!record || isReadOnlyOrigin(record.origin) || record.origin.kind === 'opencode')
+      throw new Error('История недоступна для изменения.');
+    const file = record.sessionFile;
+    if (this.opening.has(id) || this.evicting.has(id)) throw new Error('Чат открывается или закрывается. Повторите сброс позже.');
+    const live = this.live(id);
+    if (!file) throw new Error('Нет сохранённой переписки для сброса.');
+    if (fs.lstatSync(file).size < ROTATE_BYTES) {
+      if (live) return live.resetContext(signal);
+      signal.throwIfAborted();
+      return appendColdReset(file, this.deps.sessionDir(record.directory, id), id, RESET_NOTICE);
+    }
+    // A normal worker open needs a usable summary. An explicit reset can
+    // seal the entire checked chain before the SDK opens it instead.
+    if (live?.idle()) await this.recycle(id, live);
+    this.assertAdmission();
+    signal.throwIfAborted();
+    if (this.live(id) || this.opening.has(id) || this.evicting.has(id) || this.catalog.get(id)?.sessionFile !== file)
+      throw new Error('Чат изменился или занят. Повторите сброс позже.');
+    if (record.origin.kind !== 'pi' || fs.realpathSync(path.dirname(file)) !== fs.realpathSync(this.deps.sessionDir(record.directory, id)))
+      throw new Error('Нельзя сбросить контекст внешнего архива.');
+    rotateTranscript(file, id, validateTranscript, true);
   }
 
   async worker(id: string): Promise<SessionWorker> {

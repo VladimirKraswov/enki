@@ -328,12 +328,30 @@ export async function openAgentSession(options: OpenSessionOptions): Promise<Ope
       modelRuntime: options.modelRuntime, settingsManager, resourceLoader, diagnostics: [] };
     const selectedModel = activeSession?.model ?? options.model;
     const selectedThinking = activeSession?.thinkingLevel ?? options.thinking;
+    // Pi 1.8 replays system-message deltas, NOT compaction.systemMessage,
+    // to restore active tools. After rotation the initial declarations may
+    // be in the archive. Fill only unmentioned defaults; never override an
+    // explicit exclusion, a restricted loadout or a tool-free session.
+    let tools = options.tools;
+    const header = sessionManager.getHeader() as { enkiArchive?: unknown; enkiInactive?: string[] } | null;
+    if (!tools && !options.ephemeral && header?.enkiArchive) {
+      const mentioned = new Set<string>();
+      for (const e of sessionManager.getBranch()) {
+        if (e.type !== 'message' || e.message.role !== 'system') continue;
+        for (const tool of [...(e.message.toolsAdded ?? []), ...(e.message.toolsRemoved ?? [])]) mentioned.add(tool.name);
+      }
+      const defaults = settingsManager.getDefaultTools() ?? ['read', 'bash', 'edit', 'write'];
+      const inactive = new Set(header.enkiInactive ?? []);
+      const modifiers = ['read', 'bash', 'edit', 'write'].filter(name => !mentioned.has(name) && defaults.includes(name))
+        .map(name => `${inactive.has(name) ? '-' : '+'}${name}`);
+      if (modifiers.length) tools = modifiers;
+    }
     const created = await createAgentSession({ cwd, agentDir: options.agentDir,
       modelRuntime: options.modelRuntime, settingsManager, resourceLoader, sessionManager,
       ...(input.sessionStartEvent ? { sessionStartEvent: input.sessionStartEvent } : {}),
       ...(selectedModel ? { model: selectedModel } : {}),
       ...(selectedThinking ? { thinkingLevel: selectedThinking } : {}),
-      ...(options.tools ? { tools: options.tools } : {}),
+      ...(tools ? { tools } : {}),
       ...(options.ephemeral ? { noTools: "all" as const } : {}),
     });
     // The SDK's fixed 16k reserve was smaller than a local model's 32k answer.
@@ -675,6 +693,17 @@ export function seedSession(cwd: string, sessionDir: string, id: string, intro: 
   const entryIds = messages.map(message => persisted.appendMessage(message));
   syncOwnedFile(file);
   return { file, entryIds };
+}
+
+/** Cold reset must not initialize providers, tools or an agent just to append a boundary. */
+export function appendColdReset(file: string, sessionDir: string, id: string, summary: string): void {
+  const target = ownedSessionFile(file, sessionDir);
+  const { header } = readEntries(target);
+  if (header.id !== id) throw new Error('Идентификатор истории не совпадает с чатом.');
+  const manager = SessionManager.open(target, sessionDir);
+  if (!manager.getLeafId()) throw new Error('Контекст уже пуст.');
+  manager.appendCompaction(summary, null, 0, { context_reset: true });
+  syncOwnedFile(target);
 }
 
 /** Append-only recovery entries for a session that has no live worker. */

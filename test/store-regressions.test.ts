@@ -469,6 +469,13 @@ it("compaction uses the selected session only, sends no UI model and never start
   expect(commands().some(c => c.kind === "prompt")).toBe(false);
 });
 
+it('sends a dedicated model-free confirmed reset only to the active chat', async () => {
+  choose('ses_a');
+  await store.compactSession('other', 'context.reset');
+  await store.compactSession('ses_a', 'context.reset');
+  expect(commands()).toEqual([expect.objectContaining({ kind: 'context.reset', sessionID: 'ses_a', directory: '/test/A', payload: { confirmed: true } })]);
+});
+
 // No awaited preparation precedes the compact command any more, so there is no
 // late window to race; the same invariant holds at submission time.
 it("a chat the user left or a busy turn never receives a summary request", async () => {

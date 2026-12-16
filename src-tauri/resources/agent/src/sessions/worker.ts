@@ -25,7 +25,7 @@ import type { ModelSlotQueue } from "../sdk/inference-transport.ts";
 import { StreamTranslator } from "../sdk/translate.ts";
 import type { CommandLedger } from "../store/commands.ts";
 import type { EventJournal } from "../store/events.ts";
-import { records, rotateTranscript, ROTATE_BYTES } from './transcript-archive.ts';
+import { records, rotateTranscript, RESET_NOTICE, ROTATE_BYTES } from './transcript-archive.ts';
 import { INTERRUPTED_TOOL_TEXT, type ToolJournal } from "../execution/tools.ts";
 import type { InteractionBroker } from "../interaction/broker.ts";
 import { availabilityProblem, classifyModelFailure, pickCompactionAlternatives, probeModelAvailability, type AlternativeCandidate } from "../models/availability.ts";
@@ -909,6 +909,18 @@ export class SessionWorker {
     if (this.session.isCompacting) this.session.abortCompaction();
   }
 
+  resetContext(signal: AbortSignal): Promise<void> {
+    return this.serial(async () => {
+      this.assertOpen();
+      signal.throwIfAborted();
+      if (!this.idle()) throw new Error('Дождитесь завершения работы агента.');
+      const manager = this.session.sessionManager;
+      if (!manager.getLeafId()) throw new Error('Контекст уже пуст.');
+      manager.appendCompaction(RESET_NOTICE, null, this.usage()?.tokens ?? 0, { context_reset: true });
+      this.session.agent.state.messages = manager.buildSessionContext().messages;
+    });
+  }
+
   compact(customInstructions?: string): Promise<{ tokensBefore: number; tokensAfter: number | null; summary: string }> {
     return this.serial(async () => {
       this.assertOpen();
@@ -1099,7 +1111,7 @@ export class SessionWorker {
     // Explicit user reset: NO summarization inference at all (works even when
     // the source model is dead or the history exceeds its own window). The old
     // history stays in the chat file and on screen; it only leaves the model
-    // context via a real SDK compaction entry with an empty keep-marker, so
+    // context via a real SDK compaction entry with a self keep-marker, so
     // nothing before it is replayed. Then the ordinary fit gate re-checks.
     if (options.resetContext) {
       this.applyContextReset(name, before.tokens, incoming, budget.limit, result, progress, fenced);
@@ -1208,8 +1220,8 @@ export class SessionWorker {
     }
   }
 
-  /** The ONE context-reset mutation: a real SDK compaction entry with an
-   * empty keep-marker and NO model inference. The full transcript stays in
+  /** Transition reset: a real SDK compaction entry with a
+   * self keep-marker and NO model inference. The full transcript stays in
    * the chat file and on screen; nothing of it is replayed to the model.
    * The fresh context is re-checked against the target before it is selected. */
   private applyContextReset(name: string, tokensBefore: number, incoming: number, limit: number,
@@ -1218,7 +1230,7 @@ export class SessionWorker {
     if (leafId) {
       this.session.sessionManager.appendCompaction(
         `Контекст сброшен по запросу пользователя перед переходом в ${name}. Прежняя история осталась в чате, но больше не передаётся модели; суммаризация не выполнялась.`,
-        "", tokensBefore, { context_reset: true });
+        null, tokensBefore, { context_reset: true });
       // Mirror the SDK's own compaction commit so the next prompt starts
       // from the compacted context immediately.
       this.session.agent.state.messages = this.session.sessionManager.buildSessionContext().messages;
@@ -1293,7 +1305,7 @@ export class SessionWorker {
     const before = this.contextEstimate(true);
     manager.appendCompaction(
       "Контекст сброшен: запрос превышал допустимый размер у провайдера модели. История осталась в чате, но больше не отправляется модели.",
-      "", before.tokens, { context_reset: true });
+      null, before.tokens, { context_reset: true });
     this.session.agent.state.messages = manager.buildSessionContext().messages;
   }
 

@@ -3171,14 +3171,13 @@ class Store {
     if (this.submissions.cancelPreparing()) this.patchUi({ sending: false });
   }
 
-  async compactSession(sessionId: string): Promise<void> {
+  async compactSession(sessionId: string, action: 'compact' | 'context.reset' = 'compact'): Promise<void> {
     const directory = this.state.directory;
-    const model = this.getModelChoice();
+    const reset = action === 'context.reset';
     if (
       !directory ||
       sessionId !== this.state.activeSessionId ||
       this.state.ui.sending ||
-      !model ||
       !this.conversation().capabilities.compaction ||
       this.isRunning(sessionId) ||
       this.compactLocks.has(sessionId) || this.modelTransitionLocks.has(sessionId)
@@ -3194,10 +3193,15 @@ class Store {
       // Manual compaction is a CURRENT-model runtime operation: no payload model
       // (the runtime refuses a different one) and no UI Hub lease; the
       // dispatcher leases the model the SDK actually summarizes with.
-      await backend.submit({ id: `compact-${crypto.randomUUID()}`, kind: "compact", sessionID: sessionId, directory, payload: {} });
-      this.patchUi({ toast: "Запускаю сжатие контекста…" });
+      const base = { id: `${action}-${crypto.randomUUID()}`, sessionID: sessionId, directory };
+      this.patchUi({ toast: reset ? 'Сбрасываю контекст…' : 'Запускаю сжатие контекста…' });
+      const receipt = await backend.submit(reset
+        ? { ...base, kind: 'context.reset', payload: { confirmed: true } }
+        : { ...base, kind: 'compact', payload: {} });
+      if (['failed', 'cancelled', 'uncertain'].includes(receipt.state)) throw new Error(receipt.error || 'Результат не подтверждён.');
     } catch (e) {
-      this.patchUi({ toast: `Не удалось сжать контекст: ${errText(e)}` });
+      if (generation === this.connectionGeneration && directory === this.state.directory && sessionId === this.state.activeSessionId)
+        this.patchUi({ toast: `Не удалось ${reset ? 'сбросить' : 'сжать'} контекст: ${errText(e)}` });
     } finally {
       this.compactLocks.delete(sessionId);
     }
@@ -3853,12 +3857,18 @@ class Store {
     // Compaction is a runtime mutation with a measured result. Do not leave a
     // "sent" toast or an old token count behind: surface the actual outcome and
     // re-read the compacted branch before the next status is drawn.
+    if (event.type === 'command.updated') {
+      const r = event.properties?.receipt as { kind?: string; sessionID?: string; state?: string; error?: string } | undefined;
+      if (r?.sessionID && r.sessionID === this.state.activeSessionId && (r.kind === 'compact' || r.kind === 'context.reset') &&
+        ['cancelled', 'failed', 'rejected', 'uncertain'].includes(r.state ?? ''))
+        this.patchUi({ toast: `${r.kind === 'compact' ? 'Сжатие' : 'Сброс контекста'}: ${r.error || 'Результат не подтверждён.'}` });
+    }
     if (event.type === "session.compaction" || event.type === "session.compacted") {
       const sid = event.properties?.sessionID;
       if (typeof sid === "string" && sid === this.state.activeSessionId) {
         const failed = event.properties?.ok === false;
         const after = event.properties?.tokensAfter;
-        this.patchUi({ toast: failed
+        this.patchUi({ toast: event.properties?.reset === true ? 'Контекст сброшен. Переписка сохранена.' : failed
           ? `Сжатие контекста не удалось: ${typeof event.properties?.error === "string" ? event.properties.error : "причина не сообщена"}`
           : typeof after === "number" && Number.isFinite(after)
             ? `Контекст сжат: ${after.toLocaleString("ru-RU")} токенов в рабочем контексте.`

@@ -69,6 +69,11 @@ it('archives a compacted linear chat, recovers once, pages across the cut and ke
   }
   const user = (content: string) => ({ type: 'message', message: { role: 'user', timestamp: 1, content } });
   const padding = 'x'.repeat(250000);
+  for (const marker of ['', '', 'self']) {
+    const key = marker || `reset-${parentId}`;
+    add(key, { type: 'compaction', summary: 'fresh', firstKeptEntryId: marker,
+      tokensBefore: 99, ...(marker ? {} : { details: { context_reset: true } }) });
+  }
   for (let n = 0; n < Number(process.env.ENKI_RECOVERY_ROWS ?? 280); n++) add('old' + n, user(padding));
   add('already', {
     type: 'message',
@@ -89,6 +94,8 @@ it('archives a compacted linear chat, recovers once, pages across the cut and ke
     firstKeptEntryId: 'keep',
     tokensBefore: 90000,
   });
+  // A system delta survived the cut, but the original tool declarations did not.
+  add('delta', { type: 'message', message: { role: 'system', content: 'updated', timestamp: 2 } });
   add('action', {
     type: 'message',
     message: fauxAssistantMessage([fauxToolCall('bash', {}, { id: 'unfinished' })], { stopReason: 'toolUse' }),
@@ -134,11 +141,16 @@ it('archives a compacted linear chat, recovers once, pages across the cut and ke
         .flatMap((m) => m.parts)
         .filter((p) => p.callID === 'unfinished' && p.state?.status === 'error'),
     ).toHaveLength(1);
-    next.scripted.setResponses([fauxAssistantMessage('ok')]);
+    let tools: string[] = [];
+    next.scripted.setResponses([ctx => {
+      tools = ctx.tools?.map(t => t.name) ?? [];
+      return fauxAssistantMessage('ok');
+    }]);
     await next.command(promptCommand(next, 'resume', id, dir, 'continue'));
     const resumed = await next.waitReceipt('resume', ['completed', 'rejected', 'failed', 'cancelled']);
     expect(resumed.state, resumed.error ?? 'resume').toBe('completed');
     expect(next.scripted.calls()).toBe(1);
+    expect(tools).toEqual(expect.arrayContaining(['bash', 'read', 'edit', 'write', 'question']));
     expect(next.runtime.registry.historyPage(rec, 1, 'keep').messages[0]?.info.id).toBe('older');
     const older = next.runtime.registry.historyPage(rec, 2, 'older');
     expect(older.messages).toHaveLength(2);
