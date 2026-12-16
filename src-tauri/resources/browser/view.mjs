@@ -2,6 +2,25 @@
 // privileged Desktop WebView. No extra listener, exposed CDP or injected script.
 import { randomBytes } from 'node:crypto';
 
+// CDP metadata describes the surface, not necessarily the bitmap delivered
+// during a resize. Read the JPEG SOF marker without decoding a whole frame.
+export function matchesBitmap(image, width, height) {
+  const bytes = Buffer.from(image.slice(0, 4096), 'base64');
+  if (bytes[0] !== 0xff || bytes[1] !== 0xd8) return false;
+  let i = 2;
+  while (i + 4 <= bytes.length && bytes[i++] === 0xff) {
+    while (bytes[i] === 0xff) i++;
+    const marker = bytes[i++];
+    if (i + 2 > bytes.length || marker === 0xda || marker === 0xd9) return false;
+    const length = bytes.readUInt16BE(i);
+    if (length < 2) return false;
+    if ([0xc0, 0xc1, 0xc2].includes(marker))
+      return length >= 8 && i + 7 <= bytes.length && bytes.readUInt16BE(i + 3) === height && bytes.readUInt16BE(i + 5) === width;
+    i += length;
+  }
+  return false;
+}
+
 export function projectFrame(frame, knownImage) {
   if (!frame.image || !frame.imageKey || frame.imageKey !== knownImage) return frame;
   const { image: _image, ...metadata } = frame;
@@ -117,7 +136,8 @@ const castEpochs = new WeakMap();
   async function resize(width, height) {
     if (!Number.isInteger(width) || !Number.isInteger(height) || width < 320 || width > 1920 || height < 240 || height > 1200)
       throw new Error('Invalid viewport');
-    if (width === size.width && height === size.height) return;
+    const viewport = active?.viewportSize();
+    if (width === size.width && height === size.height && (!viewport || (viewport.width === width && viewport.height === height))) return;
     size = { width, height }; geometryChanged(); cursor = undefined;
     if (active && !active.isClosed()) {
       // The screencast encodes at the old size: restart it after the reflow.
@@ -206,7 +226,16 @@ const castEpochs = new WeakMap();
       // A CDP session emits 'error' when the browser dies; an EventEmitter
       // 'error' without a listener is fatal for the whole daemon.
       session.on('error', () => {});
+      // Chromium on macOS may subtract its (invisible) toolbar from the
+      // compositor surface. CSS screenshots are then full height but the
+      // screencast is cropped, destroying 1:1 pointer coordinates.
+      if (castEpochs.get(value) !== epoch) { await session.detach(); return; }
+      const viewport = value.viewportSize();
+      if (viewport?.width === size.width && viewport.height === size.height)
+        await session.send('Emulation.setVisibleSize', size).catch(() => {});
       const record = { session, width: size.width, height: size.height, paint: undefined };
+      let painted;
+      const firstPaint = new Promise(resolve => { painted = resolve; });
       session.on('Page.screencastFrame', event => {
         if (!event || typeof event.data !== 'string') return;
         // The timestamp belongs to Chromium's paint, which can be delivered
@@ -214,22 +243,31 @@ const castEpochs = new WeakMap();
         // with their original revision so they cannot authorize coordinates.
         const at = event.metadata?.timestamp ? event.metadata.timestamp * 1000 : Date.now();
         const version = versions.findLast(entry => entry.at <= at);
-        if (castEpochs.get(value) === epoch && version && (!record.paint || at >= record.paint.at))
+        const { deviceWidth, deviceHeight } = event.metadata ?? {};
+        if ((deviceWidth && deviceHeight && (deviceWidth !== size.width || deviceHeight !== size.height)) ||
+            ((deviceWidth || event.data.startsWith('/9j/')) && !matchesBitmap(event.data, size.width, size.height))) {
+          record.paint = undefined; // fall back to a CSS screenshot, never stretch a crop
+        } else if (castEpochs.get(value) === epoch && version && (!record.paint || at >= record.paint.at)) {
           record.paint = { ...version, at, image: event.data, url: value.url() };
+          painted();
+        }
         void session.send('Page.screencastFrameAck', { sessionId: event.sessionId }).catch(() => {});
       });
       await session.send('Page.startScreencast', { format: 'jpeg', quality: 65,
         maxWidth: size.width, maxHeight: size.height, everyNthFrame: 1 });
       if (value.isClosed() || castEpochs.get(value) !== epoch) { await session.detach().catch(() => {}); return; }
       casts.set(value, record);
+      // The first screenshot immediately after a resize can still be the
+      // old (or blank) surface. Wait briefly for the compositor, not a fixed sleep.
+      if (castEpochs.has(value)) await bounded(firstPaint, Math.min(150, castIdleMs / 4)).catch(() => {});
       return record;
     } catch { await session?.detach().catch(() => {}); }
   }
   function startCast(value, size) {
-    if (castStarts.has(value)) return;
+    if (castStarts.has(value)) return castStarts.get(value);
     const start = cast(value, size).finally(() => castStarts.delete(value));
     castStarts.set(value, start);
-    void bounded(start, 600).catch(() => {});
+    return start;
   }
   /** Title of one page, cached and bounded: an unresponsive renderer never
    * blocks the frame for longer than TITLE_TIMEOUT_MS. */
@@ -351,8 +389,11 @@ const castEpochs = new WeakMap();
     const retained = reason => ({ ...lastFrame, stale: true, staleReason: reason, busy, mode, blocked: blockState(current),
       cursor: lastFrame.cursor && Date.now() - lastFrame.cursor.at < 8000 ? lastFrame.cursor : null });
     observedNow(current);
-    // A warm screencast answers synchronously; a cold one is started in the
-    // background so this frame is never delayed by stream setup.
+    // Never race a cold CSS screenshot against compositor resizing. Only
+    // the first capture at a new size waits for the bounded setup.
+    const existing = casts.get(current);
+    if (current.context?.()?.newCDPSession && (!existing || existing.width !== size.width || existing.height !== size.height))
+      await bounded(startCast(current, size), 600).catch(() => {});
     const warm = casts.get(current);
     const matchingCast = warm && warm.width === size.width && warm.height === size.height;
     const paint = matchingCast ? warm.paint : undefined;
@@ -365,7 +406,6 @@ const castEpochs = new WeakMap();
     // one, keep sampling real viewport pixels, not our own last screenshot.
     const verified = matchingCast && paint && lastFrame?.revision === capturedRevision && lastFrame.url === capturedUrl
       && lastFrame.width === size.width && lastFrame.height === size.height ? lastFrame : undefined;
-    if (!matchingCast) startCast(current, size);
     const capture = (async () => {
       // A cached screencast frame from a browser that has died would look fresh
       // forever. A lost connection is a failed capture, so the panel shows the
@@ -378,10 +418,19 @@ const castEpochs = new WeakMap();
       // when the stream has not delivered anything yet.
       const image = source?.image || verified?.image
         || (await current.screenshot({ type: 'jpeg', quality: 65, timeout: 1000, scale: 'css', clip: { x: 0, y: 0, ...size } })).toString('base64');
+      if (!source && !verified && image.startsWith('/9j/') && !matchesBitmap(image, size.width, size.height))
+        throw Object.assign(new Error('Viewport bitmap changed during capture'), { frameChanged: true });
       const tabs = await Promise.all(pages.map(async (value, index) => ({ index, id: pageId(value), url: value.url(), title: await titleOf(value), active: value === agentPage })));
       const id = pageId(current);
       // The projected title belongs to the observed page, not only to the agent page.
       const title = tabs.find(value => value.id === id)?.title ?? await titleOf(current);
+      // Typing can supersede a fallback screenshot while it is encoding. This
+      // isn't a transport failure: keep the last visible frame marked stale
+      // until the next paint. Geometry, scroll and navigation still fail closed.
+      if (!source && capturedRevision !== revision && capturedGeometry === geometryRevision && capturedScroll === scrollRevision &&
+          active === agentPage && !current.isClosed() && capturedUrl === current.url() && lastFrame?.url === capturedUrl &&
+          lastFrame.geometryRevision === capturedGeometry && lastFrame.scrollRevision === capturedScroll)
+        return retained('paint');
       if (capturedGeometry !== geometryRevision || (!source && capturedRevision !== revision) || capturedUrl !== current.url() || active !== agentPage || current.isClosed())
         throw Object.assign(new Error('Frame changed during capture'), { frameChanged: true });
       const paintedRevision = source?.revision ?? capturedRevision;
@@ -407,6 +456,17 @@ const castEpochs = new WeakMap();
       return retained(error.deadline ? 'deadline' : 'capture');
     }
   }
+  // A WebGL surface can repaint every vsync. Only a live drag (never a
+  // click) may use a confirmed Chromium canvas hit instead of frozen RGB.
+  async function canvasHit(current, x, y) {
+    const cdp = casts.get(current)?.session;
+    if (!cdp) return;
+    try {
+      const { backendNodeId } = await cdp.send('DOM.getNodeForLocation', { x: Math.floor(x), y: Math.floor(y) });
+      const { node } = await cdp.send('DOM.describeNode', { backendNodeId });
+      if (node.nodeName === 'CANVAS') return backendNodeId;
+    } catch { /* fail closed, use the normal pixel proof */ }
+  }
   async function assertPointerPaint(args, method) {
     const expected = args.expected;
     if (expected?.imageKey === undefined) return;
@@ -417,6 +477,14 @@ const castEpochs = new WeakMap();
     const changed = () => Object.assign(new Error('Изображение под указателем изменилось. Повторите действие по свежему кадру.'), {code:'STALE_POINTER_PAINT'});
     if (!seen || seen.geometryRevision !== geometryRevision || seen.scrollRevision !== scrollRevision) throw changed();
     const latest = casts.get(current)?.paint;
+    if (method === 'desktop/drag' && args.phase === 'start' && recent && Date.now() - recent.at < 400 &&
+        framePaints.has(seen) && latest?.revision === revision && latest.url === current.url()) {
+      const canvas = await canvasHit(current, args.x, args.y);
+      if (canvas && canvas === await canvasHit(current, args.endX, args.endY) && Date.now() - recent.at < 400) {
+        assertCurrent(expected, method);
+        return canvas;
+      }
+    }
     let image;
     if (framePaints.has(seen) && latest?.revision === revision && latest.url === current.url() && Date.now() - latest.at < 1500) image = latest.image;
     else {
@@ -461,6 +529,46 @@ const castEpochs = new WeakMap();
     if (cast) cast.paint = undefined;
     revision++; markChange();
   }
+  let held;
+  async function releaseDrag() {
+    const drag = held;
+    if (!drag) return;
+    held = undefined;
+    clearTimeout(drag.timer);
+    if (!drag.page.isClosed()) {
+      await drag.page.mouse.up({ button: drag.button });
+      if (active === drag.page) inputChangedPaint(drag.page);
+    }
+  }
+  async function liveDrag(current, args) {
+    const { phase, gesture, button, expected, x, y, endX, endY } = args;
+    if (!Number.isSafeInteger(gesture) || !expected?.imageKey || !['left','middle','right'].includes(button))
+      throw new Error('Invalid drag');
+    if (phase === 'start') {
+      await releaseDrag();
+      const canvas = await assertPointerPaint(args, 'desktop/drag');
+      await current.mouse.move(x, y);
+      if (canvas && await canvasHit(current, x, y) !== canvas) throw new Error('Область вращения изменилась.');
+      assertCurrent(expected, 'desktop/drag');
+      observationEpoch++;
+      await current.mouse.down({ button });
+      cursor = undefined;
+      held = { page: current, gesture, button, imageKey: expected.imageKey };
+    } else if (!['move','end','cancel'].includes(phase) || !held || held.page !== current || held.gesture !== gesture ||
+        held.button !== button || held.imageKey !== expected.imageKey) throw new Error('Перетаскивание уже завершено.');
+    clearTimeout(held.timer);
+    try {
+      if (phase !== 'cancel') await current.mouse.move(endX, endY);
+      if (phase === 'end' || phase === 'cancel') await releaseDrag();
+      else {
+        // Lost capture, hidden panel or abandoned IPC must never leave a button down.
+        const drag = held;
+        drag.timer = setTimeout(() => { if (held === drag) void releaseDrag().catch(() => {}); }, 5000);
+        drag.timer.unref?.();
+      }
+      return { applied: true };
+    } catch (error) { await releaseDrag(); throw error; }
+  }
   async function manual(method, args) {
     const current = await page();
     const point = (x, y) => {
@@ -471,6 +579,7 @@ const castEpochs = new WeakMap();
       point(args.x, args.y);
       if (method === 'desktop/drag') point(args.endX, args.endY);
       assertCurrent(args.expected, method);
+      if (method === 'desktop/drag' && args.phase) return liveDrag(current, args);
       await assertPointerPaint(args, method);
       observationEpoch++;
       cursor = { x: args.x, y: args.y, owner: 'user', action: method, at: Date.now() };
@@ -526,5 +635,5 @@ const castEpochs = new WeakMap();
     return { applied: true };
   }
   async function identity() { const current = await page(); return JSON.stringify([pageId(current), current.url(), current.viewportSize(), mode, interruptionEpoch, observationEpoch, navigationEpoch]); }
-  return { manual, identity, interrupt: (invalidate = true) => { interruptionEpoch++; if (invalidate) observationEpoch++; }, page, before, after, frame, assertCurrent, assertChrome, resize, setMode, state, policy, changed: () => { observationEpoch++; }, failed: () => { busy = false; } };
+  return { manual, releaseDrag, identity, interrupt: (invalidate = true) => { interruptionEpoch++; if (invalidate) observationEpoch++; }, page, before, after, frame, assertCurrent, assertChrome, resize, setMode, state, policy, changed: () => { observationEpoch++; }, failed: () => { busy = false; } };
 }

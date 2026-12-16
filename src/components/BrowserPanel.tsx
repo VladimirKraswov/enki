@@ -16,7 +16,7 @@ import type { AppState } from "../state/types";
 import { presentations, presentationKey } from "./browserPresentationState";
 
 const FRAME_MS = 150, IDLE_FRAME_MS = 250, MAX_BACKOFF_MS = 800;
-const INPUT_FRAME_MS = 32, ANIMATION_FRAME_MS = 95, ACTIVITY_MS = 350, WHEEL_BATCH_MS = 32;
+const INPUT_FRAME_MS = 16, ANIMATION_FRAME_MS = 40, ACTIVITY_MS = 350, WHEEL_BATCH_MS = 16;
 const PIXEL_ACTIONS = new Set(["click", "drag", "wheel", "text", "key", "copy", "dialog"]);
 const POINTER_ACTIONS = new Set(["click", "drag", "wheel"]);
 const DURING_SCROLL = new Set(["wheel", "text", "key", "copy"]);
@@ -71,7 +71,9 @@ export function BrowserPanel() {
   const surface = useRef<HTMLDivElement>(null);
   const pixelsHost = useRef<HTMLDivElement>(null);
   const pixels = useRef<BrowserPixels | undefined>(undefined);
-  const gesture = useRef<{x:number;y:number;clientX:number;clientY:number;rect:DOMRect;seen:BrowserFrame} | undefined>(undefined);
+  const gesture = useRef<{x:number;y:number;clientX:number;clientY:number;rect:DOMRect;seen:BrowserFrame;
+    pointerId:number;button:string;id:number;live?:boolean} | undefined>(undefined);
+  const sequence = useRef(0);
   const refreshFrame = useRef<(() => void) | undefined>(undefined);
   const latestFrame = useRef<BrowserFrame | undefined>(undefined);
   const screen = useRef<HTMLDivElement>(null);
@@ -88,18 +90,19 @@ export function BrowserPanel() {
     const current = () => alive.current && epoch === generation.current;
     // Check at dispatch, not enqueue: a preceding focus click can fail after
     // the user has already typed or pressed Enter. Never replay these keys.
-    if (focusUncertain.current && ["text", "key", "copy"].includes(action)) {
+    const tab = action === 'key' && args.key === 'Tab';
+    if (focusUncertain.current && !tab && ["text", "key", "copy"].includes(action)) {
       setError("Ввод не отправлен: предыдущее нажатие не подтверждено. Нажмите на нужное поле ещё раз.");
       return;
     }
     const pointing = action === "click" || action === "drag";
     const wheel = action === "wheel";
     if (wheel) wheelInFlight.current = true;
-    else setWorking(true);
+    else if (!args.phase) setWorking(true);
     try {
       const result = await browserNative<{text?:string; scrollRevision?:number; navigationFailure?:string; challengeId?:string}>("browser_input", { action, args });
       if (current()) {
-        if (pointing) focusUncertain.current = false;
+        if (pointing || tab) focusUncertain.current = false;
         if (action === "navigate" && result?.navigationFailure === "http-auth-required" && result.challengeId && typeof args.scopeKey === "string") {
           const url = safeExternalUrl(String(args.url ?? "").trim());
           if (url && /^https?:/.test(url)) { setAuthError(""); setAuth({url,id:result.challengeId,scopeKey:args.scopeKey}); setAddress(url); }
@@ -111,7 +114,16 @@ export function BrowserPanel() {
       }
     }
     catch (e) { if (current()) {
-      if (pointing) focusUncertain.current = true;
+      if (pointing || tab) {
+        focusUncertain.current = true;
+        // Only a NEW Tab after the refusal may establish keyboard focus.
+        queue.current?.clearWhere(item => ['text','key','copy'].includes(item.action));
+      }
+      if (args.phase) {
+        if (gesture.current?.id === args.gesture) gesture.current = undefined;
+        queue.current?.clearWhere(item => item.action === 'drag' && item.args.gesture === args.gesture);
+        if (screen.current) delete screen.current.dataset.pressed;
+      }
       setError(e instanceof Error ? e.message : String(e));
       if (wheel) { scrollPending.current = null; setScrolling(false); }
     } }
@@ -121,7 +133,7 @@ export function BrowserPanel() {
           wheelInFlight.current = false;
           const painted = pixels.current?.frame;
           if (painted) decoded(painted);
-        } else setWorking(false);
+        } else if (!args.phase) setWorking(false);
         interactiveUntil.current = Date.now() + ACTIVITY_MS;
         refreshFrame.current?.();
       }
@@ -210,7 +222,7 @@ export function BrowserPanel() {
     };
     const onVisibility = () => {
       clearTimeout(timer);
-      if (suspended()) return;
+      if (suspended()) { gesture.current = undefined; return; }
       if (inFlight) refreshPending = true;
       else void poll();
     };
@@ -260,6 +272,15 @@ export function BrowserPanel() {
       setScrolling(true);
     }
   }
+  function dragPhase(start: NonNullable<typeof gesture.current>, phase: 'start'|'move'|'end'|'cancel', x = start.x, y = start.y) {
+    input('drag', { x:start.x, y:start.y, endX:x, endY:y, phase, button:start.button, gesture:start.id }, start.seen);
+  }
+  function cancelGesture() {
+    const start = gesture.current;
+    gesture.current = undefined;
+    if (screen.current) delete screen.current.dataset.pressed;
+    if (start?.live) dragPhase(start, 'cancel');
+  }
   function decoded(next: BrowserFrame) {
     if (next.stale) return;
     if (viewport.current?.width === next.width && viewport.current?.height === next.height) setResizing(false);
@@ -306,7 +327,9 @@ export function BrowserPanel() {
         if (cancelled || detachPending.current) return;
         const scopeKey = latestFrame.current?.scopeKey;
         if (!scopeKey) return;
-        void browserNative("browser_input", { action: "resize", args: { ...next, scopeKey } }).catch(e => {
+        void browserNative("browser_input", { action: "resize", args: { ...next, scopeKey } }).then(() => {
+          if (!cancelled && epoch === generation.current) refreshFrame.current?.();
+        }).catch(e => {
           if (!cancelled && epoch === generation.current && viewport.current === next) {
             viewport.current = undefined;
             setResizing(false);
@@ -458,7 +481,7 @@ export function BrowserPanel() {
       <div ref={screen} className={`browser-screen${(frameError || resizing) ? " stale" : ""}`} tabIndex={0} role="application"
         aria-label="Страница браузера: клик, ввод и прокрутка. Shift+Tab — выйти из страницы."
         onPointerDown={e => {
-          if (e.button !== 0 || !pixels.current?.image || frame?.busy || resizing || scrollPending.current || frameError) return;
+          if (gesture.current || ![0,1,2].includes(e.button) || !pixels.current?.image || frame?.busy || resizing || scrollPending.current || frameError) return;
           const seen = pixels.current?.frame;
           const rect = pixels.current.image.getBoundingClientRect();
           const p = seen && browserPoint(e.clientX, e.clientY, rect, seen);
@@ -466,23 +489,41 @@ export function BrowserPanel() {
           e.preventDefault(); e.currentTarget.focus({ preventScroll: true });
           e.currentTarget.setPointerCapture?.(e.pointerId);
           e.currentTarget.dataset.pressed = "true";
-          gesture.current = {...p, clientX:e.clientX, clientY:e.clientY, rect, seen};
+          gesture.current = {...p, clientX:e.clientX, clientY:e.clientY, rect, seen, pointerId:e.pointerId,
+            button:['left','middle','right'][e.button], id:++sequence.current};
+        }}
+        onContextMenu={e => e.preventDefault()}
+        onPointerMove={e => {
+          const start = gesture.current;
+          if (!start || start.pointerId !== e.pointerId || !start.seen.imageKey || !pixels.current?.image) return;
+          if (!start.live && Math.hypot(e.clientX-start.clientX,e.clientY-start.clientY) <= 3) return;
+          const rect = pixels.current.image.getBoundingClientRect();
+          if (rect.left !== start.rect.left || rect.top !== start.rect.top || rect.width !== start.rect.width || rect.height !== start.rect.height ||
+              !compatiblePointerFrame(start.seen, pixels.current.frame)) return cancelGesture();
+          const p = browserPoint(e.clientX,e.clientY,rect,start.seen);
+          if (!p) return cancelGesture();
+          e.preventDefault();
+          dragPhase(start,start.live ? 'move' : 'start',p.x,p.y);
+          start.live = true;
         }}
         onPointerUp={e => {
+          if (gesture.current?.pointerId !== e.pointerId) return;
           delete e.currentTarget.dataset.pressed;
-          const start = gesture.current; gesture.current = undefined;
-          if (!start || !pixels.current?.image || !compatiblePointerFrame(start.seen, pixels.current.frame)) return;
+          const start = gesture.current;
+          if (!start || !pixels.current?.image || !compatiblePointerFrame(start.seen, pixels.current.frame)) return cancelGesture();
           e.preventDefault();
           const rect = pixels.current.image.getBoundingClientRect();
-          if (rect.left !== start.rect.left || rect.top !== start.rect.top || rect.width !== start.rect.width || rect.height !== start.rect.height) return;
+          if (rect.left !== start.rect.left || rect.top !== start.rect.top || rect.width !== start.rect.width || rect.height !== start.rect.height) return cancelGesture();
           const p = browserPoint(e.clientX, e.clientY, rect, start.seen);
-          if (!p) return;
+          if (!p) return cancelGesture();
+          gesture.current = undefined;
+          if (start.live) return dragPhase(start,'end',p.x,p.y);
+          if (start.button !== 'left') return;
           if (Math.hypot(e.clientX-start.clientX,e.clientY-start.clientY) > 3)
             input("drag", {x:start.x,y:start.y,endX:p.x,endY:p.y}, start.seen);
           else input("click", {x:start.x,y:start.y}, start.seen);
         }}
-        onPointerCancel={e => { delete e.currentTarget.dataset.pressed; gesture.current = undefined; }}
-        onLostPointerCapture={e => { delete e.currentTarget.dataset.pressed; gesture.current = undefined; }}
+        onPointerCancel={cancelGesture} onLostPointerCapture={cancelGesture} onBlur={cancelGesture}
         onPaste={e => { e.preventDefault(); input("text", { text: e.clipboardData.getData("text/plain") }); }}
         onKeyDown={e => {
           // IME composition is not projected; half-composed keys must not reach the page.

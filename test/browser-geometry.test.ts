@@ -76,6 +76,21 @@ it("a scroll during capture cannot publish old pixels as fresh", async () => {
   await expect(pending).rejects.toMatchObject({frameChanged:true});
 });
 
+it('keeps the last image marked stale when a typing burst overtakes a screenshot', async () => {
+  const f=fixture();await f.view.page();
+  const initial=await f.view.frame(f.context);
+  f.page.keyboard={insertText:vi.fn()};
+  let release!: (buffer:Buffer)=>void;
+  f.page.screenshot.mockImplementationOnce(()=>new Promise(resolve=>{release=resolve;}));
+  const pending=f.view.frame(f.context);
+  await f.view.manual('desktop/type',{text:'Tes',expected:initial});
+  release(Buffer.from('obsolete'));
+  expect(await pending).toMatchObject({image:initial.image,stale:true,staleReason:'paint'});
+  await f.view.manual('desktop/type',{text:'t',expected:initial});
+  expect(f.page.keyboard.insertText.mock.calls).toEqual([['Tes'],['t']]);
+  expect((await f.view.frame(f.context)).revision).toBeGreaterThan(initial.revision);
+});
+
 it("manual wheel batches retain their target while clicks still require the scrolled pixels", async () => {
   const f = fixture();
   f.page.mouse = { wheel: vi.fn() };

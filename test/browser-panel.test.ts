@@ -59,6 +59,31 @@ it('does not type or submit into the old field after a failed focus click', asyn
   expect(calls()).toEqual(['click','click','text']);
 });
 
+it('lets a deliberate Tab recover after a refused click, then streams motion before release', async () => {
+  const actions: string[] = [];
+  fake.invoke.mockImplementation(async (name, payload) => {
+    if (name === 'browser_view') return {...frame,pageId:'p',revision:1,geometryRevision:1,scrollRevision:0,imageKey:'a'.repeat(32)};
+    if (name !== 'browser_input') return;
+    const { action, args } = payload;
+    actions.push(args.phase ?? args.key ?? action);
+    if (action === 'click') throw Error('stale');
+    return {applied:true};
+  });
+  await mount();
+  const screen=document.querySelector<HTMLElement>('[role=application]')!,img=document.querySelector('img')!;
+  vi.spyOn(img,'getBoundingClientRect').mockReturnValue({left:0,top:0,width:1280,height:800} as DOMRect);
+  await act(async()=>img.dispatchEvent(new Event('load')));
+  await act(async()=>pointerClick(screen,30,15));
+  await act(async()=>screen.dispatchEvent(new KeyboardEvent('keydown',{key:'Tab',bubbles:true})));
+  expect(actions).toEqual(['click','Tab']);
+  const mouse=(type:string,x:number)=>screen.dispatchEvent(new MouseEvent(type,{clientX:x,clientY:90,buttons:1,bubbles:true}));
+  await act(async()=>{ mouse('pointerdown',30);mouse('pointermove',54); });
+  expect(actions.at(-1)).toBe('start');
+  await act(async()=>mouse('pointermove',95));
+  await act(async()=>mouse('pointerup',100));
+  expect(actions.slice(-3)).toEqual(['start','move','end']);
+});
+
 it('shares only the painted image to the original draft, never a foreign chat or pending pixels', async () => {
   const add=vi.spyOn(attachmentDrafts,'add').mockResolvedValue(undefined);
   try {

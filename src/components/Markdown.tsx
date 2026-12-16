@@ -70,28 +70,51 @@ const components:Components={
  // Tables scroll themselves: a squeezed table is worse than a horizontal scroll.
  table({children}) {return <div className="md-table-scroll"><table>{children}</table></div>;},
 };
+const PAGE_SIZE=32768;
 export function needsTextPaging(source:string) {
- if(source.length>32768)return true;
- let offset=-1;for(let n=0;n<301;n++){offset=source.indexOf('\n',offset+1);if(offset<0)return false;}
- return true;
+ return source.length>PAGE_SIZE;
+}
+// Never turn a normal response into a code viewer just because the author
+// used blank lines. For longer prose, break only between complete blocks.
+function prosePages(source:string):string[]|undefined {
+ if(source.length>8*PAGE_SIZE)return;
+ const pages:string[]=[];
+ let start=0, boundary=0, fence='';
+ for(const line of source.matchAll(/[^\n]*\n|[^\n]+$/g)) {
+  const end=line.index+line[0].length;
+  if(end-start>PAGE_SIZE){
+   if(boundary<=start || end-boundary>PAGE_SIZE)return;
+   pages.push(source.slice(start,boundary));start=boundary;
+  }
+  const marker=/^ {0,3}(`{3,}|~{3,})(.*)/.exec(line[0]);
+  if(marker){
+   if(!fence)fence=marker[1];
+   else if(marker[1].startsWith(fence)&&!marker[2].trim())fence='';
+  }else if(!fence&&!line[0].trim())boundary=end;
+ }
+ pages.push(source.slice(start));
+ return pages;
 }
 function LargeText({source}:{source:string}) {
- const [requested,setPage]=useState(0), size=32768;
- const pages=Math.max(1,Math.ceil(source.length/size)), page=Math.min(requested,pages-1);
+ const [requested,setPage]=useState(0), size=PAGE_SIZE;
+ const prose=useMemo(()=>prosePages(source),[source]);
+ const pages=prose?.length??Math.ceil(source.length/size), page=Math.min(requested,pages-1);
  let start=page*size,end=Math.min(source.length,start+size);
  // Include complete UTF-16 pairs at chunk boundaries. Full copy always uses the original.
- if(start>0&&source.charCodeAt(start)>=0xdc00&&source.charCodeAt(start)<=0xdfff)start--;
+ if(start>0&&source.charCodeAt(start)>=0xdc00&&source.charCodeAt(start)<=0xdfff)start++;
  if(end<source.length&&source.charCodeAt(end-1)>=0xd800&&source.charCodeAt(end-1)<=0xdbff)end++;
- return <section className="code-block large-message" aria-label="Большой текст">
+ return <section className={prose?'large-message':'code-block large-message'} aria-label="Большой текст">
   <div className="code-toolbar" style={{flexWrap:'wrap'}}><span>Часть {page+1} из {pages}</span><span className="spacer"/>
    <button className="btn small ghost" disabled={!page} onClick={()=>setPage(page-1)}>Предыдущая часть</button>
    <button className="btn small ghost" disabled={page+1>=pages} onClick={()=>setPage(page+1)}>Следующая часть</button>
    <CopyButton text={source} label="Скопировать весь текст"/>
   </div>
-  <pre style={{whiteSpace:'pre-wrap',maxHeight:400,overflow:'auto'}}>{source.slice(start,end)}</pre>
+  {prose?<MarkdownBody key={page} source={prose[page]}/>:<pre style={{whiteSpace:'pre-wrap',maxHeight:400,overflow:'auto'}}>{source.slice(start,end)}</pre>}
  </section>;
 }
-export const Markdown=memo(function Markdown({source}:{source:string}) {
- if(needsTextPaging(source))return <LargeText source={source}/>;
+function MarkdownBody({source}:{source:string}) {
  return <div className="md"><ReactMarkdown remarkPlugins={[remarkGfm]} components={components} skipHtml>{source}</ReactMarkdown></div>;
+}
+export const Markdown=memo(function Markdown({source}:{source:string}) {
+ return needsTextPaging(source)?<LargeText source={source}/>:<MarkdownBody source={source}/>;
 });

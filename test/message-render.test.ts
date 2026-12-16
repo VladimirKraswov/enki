@@ -34,6 +34,31 @@ it('labels yesterday across calendar/year boundaries and leaves missing timestam
  expect(dayLabel(previous,now)).toBe('Вчера');expect(messageTime(previous,now)).toBe('вчера, 23:55');expect(dayLabel(0,now)).toBe('');
  expect(dayLabel(new Date(2024,2,1).getTime(),now)).toContain('2024');
 });
+it('keeps the same Markdown layout as a conversational reply grows past 300 lines',()=>{
+ vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);
+ const el=document.createElement('div');document.body.append(el);root=createRoot(el);
+ const start='Я бы **оставил сервер**.\n\n# 1. Что есть\n\n### Оборудование\n\n';
+ for(const count of [140,170,280]) {
+  const source=start+'Обычный абзац.\n\n'.repeat(count)+'```js\nconst x=1;\n```';
+  act(()=>root!.render(createElement(Markdown,{source})));
+  expect(el.querySelector('strong')?.textContent).toBe('оставил сервер');
+  expect(el.querySelector('h3')?.textContent).toBe('Оборудование');
+  expect(el.querySelectorAll('pre')).toHaveLength(1);
+  expect(el.querySelector('pre')!.textContent).toBe('const x=1;');
+  expect(el.textContent).not.toContain('Часть 1 из 1');
+ }
+});
+it('pages long prose as Markdown without splitting a fenced example',()=>{
+ vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);
+ const el=document.createElement('div');document.body.append(el);root=createRoot(el);
+ const source='## Начало\n\n'+'Абзац. '.repeat(4550)+'\n\n```js\n'+('const a=1;\n\n'.repeat(100))+'```\n\n**Заключение**';
+ act(()=>root!.render(createElement(Markdown,{source})));
+ expect(el.querySelector('h2')?.textContent).toBe('Начало');
+ expect(el.querySelector('pre')).toBeNull();
+ act(()=>(el.querySelectorAll('button')[1] as HTMLButtonElement).click());
+ expect(el.querySelector('pre')?.textContent?.match(/const a/g)).toHaveLength(100);
+ expect(el.querySelector('strong')?.textContent).toBe('Заключение');
+});
 it('pages oversized answers without parsing a giant Markdown tree and copies the original',async()=>{
  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);
  const clipboard=vi.fn().mockResolvedValue(undefined);Object.defineProperty(navigator,'clipboard',{value:{writeText:clipboard},configurable:true});

@@ -750,10 +750,22 @@ fn panel_tool(action: &str, args: &Value) -> Result<Value, String> {
             "desktop/click",
             json!({"x":coord("x",1920.0)?,"y":coord("y",1200.0)?}),
         ),
-        "drag" => (
-            "desktop/drag",
-            json!({"x":coord("x",1920.0)?,"y":coord("y",1200.0)?,"endX":coord("endX",1920.0)?,"endY":coord("endY",1200.0)?}),
-        ),
+        "drag" => {
+            let mut drag = json!({"x":coord("x",1920.0)?,"y":coord("y",1200.0)?,"endX":coord("endX",1920.0)?,"endY":coord("endY",1200.0)?});
+            if let Some(phase) = args.get("phase") {
+                if !matches!(phase.as_str(), Some("start" | "move" | "end" | "cancel"))
+                    || !matches!(args["button"].as_str(), Some("left" | "middle" | "right"))
+                    || args["gesture"].as_u64().is_none()
+                    || !args["expected"]["imageKey"].is_string()
+                {
+                    return Err("Некорректное перетаскивание.".into());
+                }
+                for key in ["phase", "gesture", "button"] {
+                    drag[key] = args[key].clone();
+                }
+            }
+            ("desktop/drag", drag)
+        }
         "wheel" => {
             let dy = args["dy"]
                 .as_f64()
@@ -971,6 +983,10 @@ mod tests {
             ("wheel", json!({"dy":2001})),
             ("wheel", json!({"dx":-2001,"dy":0})),
             ("key", json!({"key":"Alt+F4"})),
+            (
+                "drag",
+                json!({"x":1,"y":1,"endX":2,"endY":2,"phase":"move","gesture":1,"button":"left"}),
+            ),
             ("select", json!({"index":128})),
             ("close", json!({"index":-1})),
             ("text", json!({"text":"a".repeat(16385)})),

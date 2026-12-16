@@ -282,6 +282,8 @@ const server = http.createServer(async (req, res) => {
       }
       // A slower realpath from an older selection cannot overwrite a newer one.
       if (request.revision > selectionRevision) {
+        const previous = sessions.get(selectedKey);
+        if (previous && key !== selectedKey) void previous.serial(() => previous.view.releaseDrag()).catch(() => {});
         selectionRevision = request.revision; selectedKey = key; selectedScope = scope;
       }
       return reply(res, 200, { result: { scope: selectedScope, scopeKey: selectedKey } });
@@ -311,6 +313,7 @@ const server = http.createServer(async (req, res) => {
       const queueMs = performance.now() - queuedAt;
       if (requestSignal.aborted) throw new Error('Cancelled');
       if (manual && key !== selectedKey) throw new Error('Selected chat changed; no input sent');
+      if (request.method !== 'desktop/drag' || !request.phase) await owned.view.releaseDrag();
       if (request.expected) {
         if (request.expected.instanceId !== undefined && request.expected.instanceId !== instanceId)
           throw new Error('Browser restarted; inspect a fresh frame before manual input');

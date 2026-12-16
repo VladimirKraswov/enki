@@ -19,6 +19,17 @@ it("runs in order and merges only waiting typing/scrolling for the same page", a
   ]);
 });
 
+it('keeps drag boundaries but replaces pending motion with the newest point', async () => {
+  const gate = deferred(), seen: BrowserInput[] = [];
+  const q = new InputQueue(async input => { seen.push(input); if (seen.length === 1) await gate.promise; });
+  const send = (phase: string, endX: number) => q.push({action:'drag',args:{gesture:1,phase,endX,expected:{pageId:'a'}}});
+  send('start',1);
+  for (let i=2; i<=150; i++) expect(send('move',i)).toBe(true);
+  expect(send('end',151)).toBe(true);
+  gate.resolve(); await flush();
+  expect(seen.map(x=>[x.args.phase,x.args.endX])).toEqual([['start',1],['move',150],['end',151]]);
+});
+
 it('merges both wheel axes, but does not overflow the horizontal limit', async () => {
   const gate = deferred(), seen: BrowserInput[] = [];
   const queue = new InputQueue(async input => { seen.push(input); if (seen.length === 1) await gate.promise; });

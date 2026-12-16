@@ -37,6 +37,10 @@ export class InputQueue {
     const next = { action: input.action, args: { ...input.args } };
     const tail = this.waiting[this.waiting.length - 1];
     if (tail && tail.action === next.action && sameTarget(tail, next)) {
+      if (next.action === 'drag' && next.args.phase === 'move' && tail.args.phase === 'move' && tail.args.gesture === next.args.gesture) {
+        tail.args = next.args;
+        return true;
+      }
       if (next.action === "text") {
         const text = String(tail.args.text ?? "") + String(next.args.text ?? "");
         if (textBytes(text) <= TEXT_LIMIT_BYTES) { tail.args.text = text; return true; }

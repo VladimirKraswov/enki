@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createView, projectFrame, pointerPixelProof } from '../view.mjs';
+import { createView, projectFrame, pointerPixelProof, matchesBitmap } from '../view.mjs';
 import { EventEmitter } from 'node:events';
 
 function fixture() {
@@ -100,6 +100,33 @@ test('a connected cast without paints does not freeze the fallback screenshot', 
   let clicks=0; p.mouse={click:async()=>{clicks++; p.setBytes('modal closed');}};
   await view.manual('desktop/click',{x:100,y:20,expected:modal});
   const after=await view.frame(context); assert.notEqual(after.imageKey,modal.imageKey); assert.equal(clicks,1);
+  p.emit('close');
+});
+
+test('a cropped compositor frame never replaces full CSS pixels; cancelled drags release once', async () => {
+  const {context,page,view}=fixture(), p=page('https://canvas.test/');
+  const events=[];
+  const cdp=Object.assign(new EventEmitter(),{send:async(method,args)=>events.push([method,args]),detach:async()=>{}});
+  context.newCDPSession=async()=>cdp;
+  await view.resize(320,240);await view.page();await view.frame(context);
+  assert.deepEqual(events.find(([name])=>name==='Emulation.setVisibleSize')?.[1],{width:320,height:240});
+  cdp.emit('Page.screencastFrame',{metadata:{deviceWidth:320,deviceHeight:153},data:Buffer.from('crop').toString('base64'),sessionId:7});
+  const {default:jpeg} = await import('jpeg-js');
+  const crop = jpeg.encode({width:320,height:153,data:Buffer.alloc(320*153*4)},65).data.toString('base64');
+  assert.equal(matchesBitmap(crop,320,153),true);
+  assert.equal(matchesBitmap(crop,320,240),false);
+  assert.equal(matchesBitmap(crop.slice(0,32),320,153),false);
+  cdp.emit('Page.screencastFrame',{metadata:{deviceWidth:320,deviceHeight:240},data:crop,sessionId:8});
+  p.setBytes('full');
+  const expected=await view.frame(context);
+  assert.equal(Buffer.from(expected.image,'base64').toString(),'full');
+  assert(events.some(([name,args])=>name==='Page.screencastFrameAck' && args.sessionId===7));
+  const calls=[];
+  p.mouse={down:async({button})=>calls.push('down '+button),move:async x=>calls.push(x),up:async({button})=>calls.push('up '+button)};
+  const drag=phase=>view.manual('desktop/drag',{phase,gesture:9,button:'middle',expected,x:50,y:30,endX:90,endY:50});
+  await drag('start');await drag('cancel');await view.releaseDrag();
+  await assert.rejects(drag('move'),/завершено/);
+  assert.deepEqual(calls,[50,'down middle',90,'up middle']);
   p.emit('close');
 });
 
