@@ -13,6 +13,7 @@ import { isReadOnlyOrigin, type MessageDTO, type ModelRef, type PermissionRule, 
 import { branchSessionFile, listSessionFiles, openReadableSessionReader, openSessionReader } from "../sdk/adapter.ts";
 import { entriesPage, entriesToMessages } from "../sdk/history.ts";
 import { SessionWorker, type WorkerDeps } from "./worker.ts";
+import { archivePage, ROTATE_BYTES } from './transcript-archive.ts';
 import { moveSessionTranscript } from "./move.ts";
 import type { SessionCatalog, SessionRecord } from "./catalog.ts";
 
@@ -75,8 +76,12 @@ export class SessionRegistry {
     const existing = this.workers.get(id);
     // A worker opened with an outdated resource scope is recycled only at idle,
     // right before its next use: never mid-turn and never with a replayed prompt.
-    if (existing && !existing.isClosed() && existing.idle() && (this.stale.has(id) || existing.endpointChanged())) {
-      await this.recycle(id, existing); return this.worker(id);
+    if (existing && !existing.isClosed() && existing.idle()) {
+      const file = existing.sessionFile();
+      const large = file && (fs.statSync(file, {throwIfNoEntry:false})?.size ?? 0) >= ROTATE_BYTES;
+      if (large || this.stale.has(id) || existing.endpointChanged()) {
+        await this.recycle(id, existing); return this.worker(id);
+      }
     }
     if (existing && !existing.isClosed()) return existing;
     if (existing) this.workers.delete(id);
@@ -210,10 +215,10 @@ export class SessionRegistry {
       return page;
     }
     const worker = this.workers.get(record.id);
-    if (worker) return worker.historyPage(limit, before);
-    if (!record.sessionFile || !fs.existsSync(record.sessionFile)) return { messages: [] };
-    // The persisted reader already owns a private copy of its entries.
-    return entriesPage(record.id, openReadableSessionReader(record.sessionFile).branch(), limit, before);
+    const file = record.sessionFile;
+    if (!file || !fs.existsSync(file)) return worker?.historyPage(limit,before) ?? { messages: [] };
+    const page = worker ? worker.historyPage(limit,before) : entriesPage(record.id, openReadableSessionReader(file).branch(), limit, before);
+    return record.origin.kind==='pi' ? archivePage(file,record.id,page,limit,before) : page;
   }
 
   /** Adopt transcripts found in a directory's session folder (e.g. copied Pi CLI chats). */

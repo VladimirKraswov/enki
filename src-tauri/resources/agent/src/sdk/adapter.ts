@@ -39,7 +39,7 @@ import type {
   ToolResultMessage, UserMessage,
 } from "@earendil-works/pi-ai";
 import fs from "node:fs";
-import { FULL_READ_BUDGET, readHeaderLine, scanHead, scanTail, HEAD_BUDGET, TAIL_BUDGET } from "../sessions/tail-scan.ts";
+import { FULL_READ_BUDGET, ROTATE_BYTES, readHeaderLine, scanHead, scanTail, HEAD_BUDGET, TAIL_BUDGET } from "../sessions/tail-scan.ts";
 import path from "node:path";
 import { ScopedResources } from "../plugin-ui/scoped-resources.ts";
 import { SDK_VERSION } from "../protocol.ts";
@@ -265,6 +265,7 @@ export function ownedSessionFile(file: string, shard: string): string {
   if (!header || header.type !== "session") throw new Error("Заголовок истории Pi повреждён.");
   if ((header.version ?? 1) !== 3)
     throw new Error("Старый формат Pi должен быть импортирован в рабочую копию до запуска.");
+  if (fs.statSync(resolved).size >= ROTATE_BYTES) throw new Error('Для открытия большой истории требуется подготовка архива Enki.');
   openReadableSessionReader(resolved);
   return resolved;
 }
@@ -506,6 +507,7 @@ function readEntries(file: string): { entries: FileEntry[]; header: { version?: 
   }
   return { entries, header: sourceHeader };
 }
+export function validateTranscript(file: string): void { readEntries(file); }
 export function openSessionReader(file: string, _sessionDir: string): SessionReader {
   // No SessionManager.open(): it repairs missing LF and rewrites old formats.
   const { entries, header } = readEntries(file);
@@ -539,10 +541,17 @@ function readBoundedEntries(file: string): { entries: FileEntry[]; header: { ver
   }
   // Keep only the newest parent chain that is fully inside the window.
   const byId = new Map((entries as { id: string; parentId?: string | null }[]).map(entry => [entry.id, entry]));
+  if (byId.size !== entries.length) throw new Error('В истории Pi повторяется идентификатор.');
   const newest = entries.at(-1) as unknown as { id: string } | undefined;
   const chain: FileEntry[] = [];
   let cursor = newest ? byId.get(newest.id) : undefined;
-  while (cursor) { chain.unshift(cursor as unknown as FileEntry); cursor = cursor.parentId ? byId.get(cursor.parentId) : undefined; }
+  const seen = new Set<string>();
+  while (cursor) {
+    if (seen.has(cursor.id)) throw new Error('В истории Pi обнаружен цикл.');
+    seen.add(cursor.id); chain.push(cursor as unknown as FileEntry);
+    cursor = cursor.parentId ? byId.get(cursor.parentId) : undefined;
+  }
+  chain.reverse();
   return { entries: chain, header: { version: header.version ?? 3, cwd: header.cwd, id: header.id }, truncated: true };
 }
 

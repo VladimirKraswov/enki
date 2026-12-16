@@ -24,7 +24,7 @@ export function parseStartup(value: unknown): RuntimeStartup | undefined {
   return { run:p.run, phase:p.phase, startedAt:p.startedAt, elapsedMs:p.elapsedMs, phaseElapsedMs:p.phaseElapsedMs,
     completed:p.completed, total:p.total, error:typeof p.error === 'string' ? p.error.slice(0,600) : null,
     stages:Array.isArray(p.stages) ? p.stages.filter(s=>s && typeof s.phase === 'string' && s.phase.length < 40 && count(s.elapsedMs)).slice(0,20).map(s=>({phase:s.phase,elapsedMs:s.elapsedMs})) : [],
-    ...(['cancelled','verification_timeout','artifact_hash_mismatch','artifact_io','artifact_integrity','node_start','node_readiness','runtime_setup'].includes(p.failureCode ?? '') ? {failureCode:p.failureCode} : {}),
+    ...(['cancelled','verification_timeout','artifact_hash_mismatch','artifact_io','artifact_integrity','node_start','node_readiness','runtime_setup','node_heap_limit','node_string_limit','storage_full','storage_access','runtime_initialization'].includes(p.failureCode ?? '') ? {failureCode:p.failureCode} : {}),
     ...(typeof p.nativeVersion === 'string' && p.nativeVersion.length < 40 ? {nativeVersion:p.nativeVersion} : {}),
     ...(typeof p.bundled === 'string' && p.bundled.length < 128 ? {bundled:p.bundled} : {}),
     ...(typeof p.artifactDigest === 'string' && /^[a-f0-9]{64}$/.test(p.artifactDigest) ? {artifactDigest:p.artifactDigest} : {}) };

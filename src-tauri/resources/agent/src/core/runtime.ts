@@ -825,7 +825,13 @@ export class Runtime {
     const affected = new Set([...uncertain.map((r) => r.sessionID), ...this.tools.interrupted().map((t) => t.sessionID)]);
     for (const sessionID of affected) {
       const record = this.catalog.get(sessionID);
-      if (record) recoverInterruptedTools(record, this.sessionDirOf(record), { tools: this.tools, journal: this.journal });
+      if (!record) continue;
+      try { recoverInterruptedTools(record, this.sessionDirOf(record), { tools: this.tools, journal: this.journal }); }
+      catch (error) {
+        const code = (error as NodeJS.ErrnoException)?.code;
+        const reason = code === 'ENOSPC' ? 'Не хватает места на диске' : code === 'EACCES' ? 'Нет доступа к файлу' : 'Не удалось прочитать или восстановить историю';
+        this.recoveryIssues.push({kind:'session-tools', message:`${reason} (${sessionID}). Прерванные действия не повторялись.`});
+      }
     }
     this.journal.prune();
     this.tools.prune(Date.now() - 30 * 24 * 3600_000);

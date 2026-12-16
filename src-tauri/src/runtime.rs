@@ -36,6 +36,17 @@ use tauri::{Emitter, Manager};
 const READY_DEADLINE: Duration = Duration::from_secs(60);
 const VERIFY_DEADLINE: Duration = Duration::from_secs(15 * 60);
 const START_WAIT: Duration = Duration::from_secs(16 * 60 + 30);
+// Child output may contain private data. Only return fixed diagnostic labels.
+fn startup_channel_error(stderr: &str) -> &'static str {
+    if stderr.contains("heap out of memory") || stderr.contains("FatalProcessOutOfMemory") {
+        "При запуске ядру Enki не хватило памяти (node_heap_limit). Не удаляйте историю чатов."
+    } else if stderr.contains("ERR_STRING_TOO_LONG") {
+        "При запуске ядро не смогло прочитать слишком большую строку (node_string_limit)."
+    } else {
+        "Канал запуска ядра Enki закрылся (control_closed)."
+    }
+}
+
 fn ready_deadline(verified_at: Instant) -> Instant {
     verified_at + READY_DEADLINE
 }
@@ -718,6 +729,9 @@ fn spawn_reader(
                 break;
             }
             match message["type"].as_str() {
+                Some("startup.error") => {
+                    let _ = ready.try_send(message);
+                }
                 Some("ready") => {
                     // Authoritative initial snapshot, ordered before any later
                     // activity frame on this same stream. Absent/invalid stays
@@ -1144,9 +1158,18 @@ impl RuntimeSupervisor {
             match receiver.recv_timeout(remaining.min(Duration::from_millis(100))) {
                 Ok(ready) => break ready,
                 Err(mpsc::RecvTimeoutError::Timeout) => continue,
-                Err(_) => return Err("Канал запуска ядра Enki закрылся (control_closed).".into()),
+                Err(_) => return Err(startup_channel_error(&stderr.text()).into()),
             }
         };
+        if ready["type"] == "startup.error" {
+            return Err(match ready["code"].as_str() {
+                Some("NODE_STRING_LIMIT") => startup_channel_error("ERR_STRING_TOO_LONG"),
+                Some("STORAGE_FULL") => "Недостаточно места для запуска Enki (storage_full).",
+                Some("STORAGE_ACCESS") => "Нет доступа к данным Enki (storage_access).",
+                _ => "Не удалось инициализировать ядро Enki (runtime_initialization).",
+            }
+            .into());
+        }
         if ready["requestId"].as_str() != Some(configure_id.as_str()) {
             return Err("Ответ готовности относится к другому запуску".into());
         }
@@ -1670,6 +1693,19 @@ pub fn shutdown(app: &tauri::AppHandle) {
 mod tests {
     use super::*;
     use std::sync::atomic::AtomicU32;
+
+    #[test]
+    fn startup_failures_never_echo_stderr() {
+        for (raw, label) in [
+            ("JavaScript heap out of memory", "node_heap_limit"),
+            ("ERR_STRING_TOO_LONG", "node_string_limit"),
+            ("unidentified", "control_closed"),
+        ] {
+            let message = startup_channel_error(&format!("PRIVATE {raw}"));
+            assert!(message.contains(label));
+            assert!(!message.contains("PRIVATE"));
+        }
+    }
 
     #[test]
     fn slow_integrity_verification_does_not_consume_node_ready_deadline() {

@@ -138,7 +138,14 @@ async function supervised(args: Args): Promise<void> {
   }, () => { void stop(0); });
   process.stdin.setEncoding('utf8'); process.stdin.on('data', (chunk: string) => reader.push(chunk)); process.stdin.once('end', () => { broker.disconnect(); void stop(10_000); }); process.stdin.once('error', () => { broker.disconnect(); void stop(5_000); });
   try { await configured; await life.start(); }
-  catch { configuredReject(new Error('Runtime startup failed')); if (gate.current) send({ type: 'startup.error', code: 'RUNTIME_STARTUP_FAILED', message: 'Не удалось запустить среду выполнения Enki. Проверьте установленный пакет и повторите подключение.' }); await stop(5_000); }
+  catch (error) {
+    configuredReject(new Error('Runtime startup failed'));
+    const reason = (error as NodeJS.ErrnoException)?.code;
+    const code = reason === 'ERR_STRING_TOO_LONG' ? 'NODE_STRING_LIMIT' : reason === 'ENOSPC' ? 'STORAGE_FULL'
+      : reason === 'EACCES' || reason === 'EPERM' ? 'STORAGE_ACCESS' : 'RUNTIME_STARTUP_FAILED';
+    if (gate.current) send({ type: 'startup.error', code, message: 'Не удалось запустить среду выполнения Enki.' });
+    await stop(5_000);
+  }
 }
 async function daemon(args: Args): Promise<void> {
   let runtime: Runtime | undefined;

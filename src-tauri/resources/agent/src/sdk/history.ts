@@ -234,7 +234,7 @@ export function pageMessages(all: MessageDTO[], limit: number, before?: string):
 }
 
 /** Exactly the entries for which entriesToMessages emits a message (its id is the entry id). */
-function emitsMessage(entry: SdkEntry): boolean {
+export function emitsMessage(entry: SdkEntry): boolean {
   if (entry.type === "message") {
     const kind = role(entry.message);
     if (kind === "user" || kind === "assistant" || kind === "bashExecution") return true;

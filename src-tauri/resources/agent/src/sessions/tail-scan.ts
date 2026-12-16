@@ -6,6 +6,7 @@ import fs from "node:fs";
 
 /** Files up to this size keep the exhaustive, strictly validated parse. */
 export const FULL_READ_BUDGET = 8 * 1024 * 1024;
+export const ROTATE_BYTES = 64 * 1024 * 1024;
 const HEADER_BUDGET = 64 * 1024;
 /** First lines used for a title when the transcript is too large to read whole. */
 export const HEAD_BUDGET = 256 * 1024;

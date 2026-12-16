@@ -121,7 +121,16 @@ impl Startup {
             } else if s.phase == "starting_node" {
                 "node_start"
             } else if s.phase == "waiting_ready" {
-                "node_readiness"
+                [
+                    "node_heap_limit",
+                    "node_string_limit",
+                    "storage_full",
+                    "storage_access",
+                    "runtime_initialization",
+                ]
+                .into_iter()
+                .find(|code| error.contains(code))
+                .unwrap_or("node_readiness")
             } else {
                 "runtime_setup"
             });

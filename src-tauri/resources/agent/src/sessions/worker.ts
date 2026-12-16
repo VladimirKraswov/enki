@@ -4,6 +4,7 @@
 // durably recorded, so HTTP handlers never wait for a whole turn.
 
 import fs from "node:fs";
+import path from 'node:path';
 import { SessionUi, type WorkerUiPorts } from "../plugin-ui/runtime.ts";
 import type { CommandReceipt, MessageDTO, ModelRef, PromptCommand, PromptPart, SessionStatusDTO } from "../protocol.ts";
 import { steeringText } from "../policy/prompt.ts";
@@ -13,7 +14,7 @@ import {resolveHarness} from '../harness-profile.ts';
 import { TaskState, taskExtension, type TaskScope } from '../policy/task-state.ts';
 import { FinishGoal, finishGoalExtension, goalObjective, goalLimit } from '../policy/finish-goal.ts';
 import {
-  ownedSessionFile, appendRecoveryToolResult, bindSessionUi, openReadableSessionReader, contextUsage, estimateSessionContext, findModel, isThinkingLevel, openAgentSession, sessionReaderOf,
+  ownedSessionFile, validateTranscript, appendRecoveryToolResult, bindSessionUi, openReadableSessionReader, contextUsage, estimateSessionContext, findModel, isThinkingLevel, openAgentSession, sessionReaderOf,
   IMAGE_TOKEN_ALLOWANCE, type SessionContextEstimate,
   setSessionCompaction, catalogSnapshot,
   type SdkImage, type SdkModel, type SdkModelRuntime, type SdkSession, type SdkSessionRuntime, type SdkCommandActions, type ResourceSpec, type SettingsSpec,
@@ -24,6 +25,7 @@ import type { ModelSlotQueue } from "../sdk/inference-transport.ts";
 import { StreamTranslator } from "../sdk/translate.ts";
 import type { CommandLedger } from "../store/commands.ts";
 import type { EventJournal } from "../store/events.ts";
+import { records, rotateTranscript, ROTATE_BYTES } from './transcript-archive.ts';
 import { INTERRUPTED_TOOL_TEXT, type ToolJournal } from "../execution/tools.ts";
 import type { InteractionBroker } from "../interaction/broker.ts";
 import { availabilityProblem, classifyModelFailure, pickCompactionAlternatives, probeModelAvailability, type AlternativeCandidate } from "../models/availability.ts";
@@ -182,19 +184,24 @@ export function recoverInterruptedTools(record: SessionRecord, sessionDir: strin
     return 0;
   }
   const existing = new Set<string>();
-  for (const line of fs.readFileSync(record.sessionFile, "utf8").split("\n")) {
+  const wanted = new Set(interrupted.map(t=>t.toolCallId));
+  for (const {line} of records(record.sessionFile)) {
+    if (existing.size === wanted.size) break;
     if (!line.includes('"toolResult"')) continue;
     try {
       const entry = JSON.parse(line) as { type?: string; message?: { role?: string; toolCallId?: string } };
-      if (entry.type === "message" && entry.message?.role === "toolResult" && entry.message.toolCallId) existing.add(entry.message.toolCallId);
+      if (entry.type === "message" && entry.message?.role === "toolResult" && entry.message.toolCallId && wanted.has(entry.message.toolCallId)) existing.add(entry.message.toolCallId);
     } catch { /* A torn final line is not a result. */ }
   }
+  // Confirm results before rotation: even if killed just after the rename,
+  // a result in the archived prefix must not be synthesized a second time.
+  for (const id of existing) deps.tools.reconciled(record.id, id);
+  if (existing.size < wanted.size) prepareTranscript(record, sessionDir);
   let appended = 0;
   for (const tool of interrupted) {
-    if (!existing.has(tool.toolCallId)) {
-      appendRecoveryToolResult(record.sessionFile, sessionDir, { toolCallId: tool.toolCallId, toolName: tool.tool, text: INTERRUPTED_TOOL_TEXT });
-      appended++;
-    }
+    if (existing.has(tool.toolCallId)) continue;
+    appendRecoveryToolResult(record.sessionFile, sessionDir, { toolCallId: tool.toolCallId, toolName: tool.tool, text: INTERRUPTED_TOOL_TEXT });
+    appended++;
     deps.tools.reconciled(record.id, tool.toolCallId);
   }
   deps.journal.append(record.directory, record.id, { type: "session.recovered", properties: {
@@ -202,6 +209,14 @@ export function recoverInterruptedTools(record: SessionRecord, sessionDir: strin
     message: "Выполнение было прервано остановкой Enki Runtime. Результаты незавершённых инструментов неизвестны; ничего не повторялось.",
   } });
   return appended;
+}
+
+function prepareTranscript(record: SessionRecord, shard: string) {
+  const file = record.sessionFile;
+  if (!file || !fs.existsSync(file) || fs.lstatSync(file).size < ROTATE_BYTES) return;
+  if (record.origin.kind !== 'pi' || fs.realpathSync(path.dirname(file)) !== fs.realpathSync(shard))
+    throw Error('Большой внешний архив нельзя изменить автоматически.');
+  rotateTranscript(file, record.id, validateTranscript);
 }
 
 export class SessionWorker {
@@ -257,6 +272,7 @@ export class SessionWorker {
     // Settle tool calls a previous runtime left without a result before the SDK
     // loads the transcript, so the agent state sees every call paired.
     recoverInterruptedTools(record, sessionDir, deps);
+    prepareTranscript(record, sessionDir);
     const model = record.model ? findModel(deps.modelRuntime, record.model.providerID, record.model.modelID) : undefined;
     const resources = await deps.resources(record);
     let instance: SessionWorker | undefined;
@@ -1245,6 +1261,9 @@ export class SessionWorker {
   }
 
   history(): MessageDTO[] {
+    const file = this.sessionFile();
+    if (file && (fs.statSync(file, {throwIfNoEntry:false})?.size ?? 0) >= ROTATE_BYTES)
+      return entriesToMessages(this.id, openReadableSessionReader(file).branch());
     return entriesToMessages(this.id, sessionReaderOf(this.session).branch());
   }
 

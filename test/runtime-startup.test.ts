@@ -43,6 +43,8 @@ it('polls cheap status during ONE pending native ensure, then stops all polling 
  expect(native.invoke.mock.calls).toHaveLength(before);
 });
 it('rejects malformed progress and does not mistake missing native diagnostics for a startup failure',async()=>{
+ expect(parseStartup({...progress,failureCode:'node_heap_limit'})?.failureCode).toBe('node_heap_limit');
+ expect(parseStartup({...progress,failureCode:'sensitive detail'})?.failureCode).toBeUndefined();
  expect(parseStartup({...progress,completed:101})).toBeUndefined();
  expect(parseStartup({...progress,phase:'invented'})).toBeUndefined();
  const {localConnection}=await import('../src/agent/runtime/connection');
