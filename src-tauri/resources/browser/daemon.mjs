@@ -306,6 +306,17 @@ const server = http.createServer(async (req, res) => {
     if (request.owner === 'user' || ['desktop/mode', 'desktop/resize', 'desktop/type', 'desktop/reload', 'desktop/forward', 'desktop/click', 'desktop/drag', 'desktop/wheel', 'desktop/key', 'desktop/copy', 'desktop/dialog'].includes(request.method)) currentSession().view.interrupt(false);
     else if (request.method === 'tools/call') currentSession().view.interrupt(false);
     if (request.method === 'tools/call' || request.owner === 'user' || request.method.startsWith('desktop/') && request.method !== 'desktop/reveal') currentSession().composition?.abort('interrupted');
+    // A navigation holding serial() can itself be waiting for beforeunload.
+    // Only the exact native dialog may be answered out of band, never a tool.
+    if (request.method === 'desktop/dialog') {
+      if (request.scopeKey !== selectedKey || request.expected?.instanceId !== instanceId || requestSignal.aborted)
+        throw new Error('Dialog scope changed');
+      const navigation = owned.navigation;
+      const decision = await owned.view.manual(request.method, request);
+      if (decision.stayed && owned.navigation === navigation && navigation?.pageId === request.expected.pageId)
+        navigation.cancel.abort();
+      return reply(res, 200, { result: decision });
+    }
     const queuedAt = performance.now();
     let beganExecution = false, reportedDeadline = false;
     const result = await serial(async () => {
@@ -352,7 +363,7 @@ const server = http.createServer(async (req, res) => {
         await currentSession().view.page();
         return { revealed: true };
       }
-      if (['desktop/click', 'desktop/drag', 'desktop/wheel', 'desktop/key', 'desktop/copy', 'desktop/dialog'].includes(request.method)) {
+      if (['desktop/click', 'desktop/drag', 'desktop/wheel', 'desktop/key', 'desktop/copy'].includes(request.method)) {
         if (!request.expected) throw new Error('A displayed frame is required');
         return currentSession().view.manual(request.method, request);
       }
@@ -362,9 +373,17 @@ const server = http.createServer(async (req, res) => {
       if (request.method === 'desktop/reload' || request.method === 'desktop/forward') {
         const page = await currentSession().view.page();
         currentSession().view.changed();
-        if (request.method === 'desktop/reload') await page.reload({ timeout: 60000 });
-        else await page.goForward({ timeout: 60000 });
-        return { navigated: true };
+        const cancel = new AbortController();
+        owned.navigation = { cancel, pageId: request.expected?.pageId };
+        try {
+          const options = { timeout: 60000, signal: cancel.signal, waitUntil: 'domcontentloaded' };
+          if (request.method === 'desktop/reload') await page.reload(options);
+          else await page.goForward(options);
+          return { navigated: true };
+        } catch (error) {
+          if (cancel.signal.aborted) return { navigated:false };
+          throw error;
+        } finally { owned.navigation = undefined; }
       }
       // Discovery has no workspace authority and must not consume one backend
       // per chat/worktree in the shared legacy discovery scope. Actual calls
@@ -477,7 +496,7 @@ async function captureFrame(observedPageId) {
     capture.work = (async () => {
       try {
         const frame = await owned.view.frame(context, observedPageId);
-        if (!frame.stale || frame.staleReason === 'paint') {
+        if (!frame.stale || frame.staleReason === 'paint' || frame.blocked?.kind === 'dialog') {
           owned.captureFailures = 0;
           owned.lastFrameError = null;
         } else await recordCaptureFailure(owned, context, frame.staleReason);

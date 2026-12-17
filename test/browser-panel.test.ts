@@ -639,6 +639,24 @@ it("keeps an open browser panel through a transient health failure instead of hi
   expect(fake.invoke.mock.calls.filter(([name])=>name==="browser_session")).toHaveLength(1);
 });
 
+it('can dismiss beforeunload while reload is still waiting for that decision',async()=>{
+  let finish!:()=>void, pending=false;
+  fake.invoke.mockImplementation(async(command,payload)=>{
+    if(command==='browser_view')return {...frame,pageId:'p',instanceId:'i',revision:1,busy:pending,
+      blocked:pending?{kind:'dialog',type:'beforeunload',id:'a'.repeat(32)}:null};
+    if(payload.action==='reload') {pending=true;await new Promise<void>(resolve=>{finish=resolve;});}
+    if(payload.action==='dialog'){pending=false;finish();}
+  });
+  await mount();
+  await act(async()=>document.querySelector<HTMLButtonElement>('[aria-label="Обновить страницу"]')!.click());
+  await act(async()=>vi.advanceTimersByTimeAsync(260));
+  const cancel=[...document.querySelectorAll<HTMLButtonElement>('.browser-dialog button')].at(-1)!;
+  expect(cancel.disabled).toBe(false);
+  await act(async()=>cancel.click());
+  expect(fake.invoke).toHaveBeenCalledWith('browser_input',{action:'dialog',args:expect.objectContaining({accept:false,expected:expect.objectContaining({dialogId:'a'.repeat(32),pageId:'p'})})});
+  expect(document.querySelector('.browser-dialog')).toBeNull();
+});
+
 it("lets the owner answer a blocking page dialog from the panel", async () => {
   fake.invoke.mockImplementation(async command => command === "browser_view"
     ? { ...frame, blocked: { kind: "dialog", type: "confirm" } } : command === "browser_presence" ? { browserOpen: true, scope: frame.scope } : undefined);

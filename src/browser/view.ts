@@ -11,7 +11,7 @@ export interface BrowserFrame {
   scopeKey?: string;
   cursor?: { x: number; y: number; owner: "agent" | "user"; action: string; at: number } | null;
   /** A page that cannot paint or answer: a native dialog is open or its renderer crashed. */
-  blocked?: { kind: "dialog" | "crash"; type?: string } | null;
+  blocked?: { kind: "dialog" | "crash"; type?: string; id?: string; message?: string } | null;
   /** The daemon kept the last painted frame because the page did not answer in time. */
   rateLimited?: boolean;
   stale?: boolean;
@@ -55,6 +55,8 @@ export function parseFrame(value: unknown, validatedImage?: string, retained?: B
     throw new Error("Некорректный курсор.");
   if (f.blocked != null && (typeof f.blocked !== "object" || !["dialog", "crash"].includes(f.blocked.kind)
       || (f.blocked.type !== undefined && typeof f.blocked.type !== "string"))) throw new Error("Некорректное состояние страницы.");
+  if (f.blocked?.message !== undefined && (typeof f.blocked.message !== 'string' || f.blocked.message.length > 1500)) throw new Error('Некорректный текст диалога.');
+  if (f.blocked?.id !== undefined && (typeof f.blocked.id !== 'string' || !/^[a-f0-9]{32}$/.test(f.blocked.id))) throw new Error('Некорректный диалог страницы.');
   if (f.rateLimited !== undefined && typeof f.rateLimited !== 'boolean') throw new Error('Некорректный статус страницы.');
   if (f.stale !== undefined && typeof f.stale !== "boolean") throw new Error("Некорректный признак устаревшего кадра.");
   return f;

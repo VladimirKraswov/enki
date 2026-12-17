@@ -17,6 +17,7 @@ const workspace = path.join(root, 'workspace');
 const fixture = http.createServer((req, res) => {
   res.setHeader('Content-Type', 'text/html');
   // Static but nontrivial texture. No external network requests.
+  if(req.url==='/leave') return res.end('<!doctype html><title>Leave</title><button style="width:180px;height:90px" onclick="window.onbeforeunload=()=>true;this.textContent=123">Arm</button>');
   if(req.url==='/modal') return res.end('<!doctype html><title>Dialog</title><dialog style="position:fixed;inset:20px auto auto 20px;margin:0;border:0;padding:0"><button style="width:80px;height:48px" onclick="this.parentNode.close()">×</button></dialog><script>document.querySelector("dialog").showModal()</script>');
   res.end(`<!doctype html><title>${req.url === '/second' ? 'Second' : 'Projection'}</title><style>html,body{margin:0}div{width:2400px;height:1800px;background:repeating-linear-gradient(135deg,#175673 0 9px,#afbd78 9px 17px)}</style><div></div>`);
 });
@@ -89,6 +90,34 @@ try {
   await rpc({method:'desktop/click',scopeKey:modal.scopeKey,expected,x:60,y:44});
   assert.match(JSON.stringify(await tool('browser_evaluate',{function:'() => document.querySelector("dialog").open ? "still open" : "actually closed"'})),/actually closed/);
   assert.notEqual((await request('view')).value.imageKey,modal.imageKey);
+  await tool('browser_navigate',{url:url+'/leave'});
+  const snapshot=async()=> (await request('view')).value;
+  const target=f=>Object.fromEntries(['pageId','revision','url','width','height','instanceId','geometryRevision','scrollRevision'].map(k=>[k,f[k]]));
+  const initial=await snapshot();
+  await rpc({method:'desktop/click',scopeKey,expected:{...target(initial),imageKey:initial.imageKey},x:60,y:40});
+  let previousDialog;
+  for(const accept of [false,true]) {
+    const prior=await snapshot();
+    const reload=request('rpc',{method:'desktop/reload',scopeKey,expected:target(prior)}).catch(error=>({error}));
+    let pending;
+    for(let n=0;n<15;n++) {
+      await pause(60); pending=await snapshot();
+      if(pending.blocked?.kind==='dialog')break;
+    }
+    assert.equal(pending.blocked?.type,'beforeunload');
+    assert.ok(pending.blocked.id,'a dialog needs a unique decision target');
+    assert.notEqual(previousDialog,pending.blocked.id);
+    const answer={method:'desktop/dialog',scopeKey,expected:{...target(pending),dialogId:pending.blocked.id},accept};
+    if(previousDialog)await request('rpc',{...answer,expected:{...answer.expected,dialogId:previousDialog}},400);
+    await rpc(answer);previousDialog=pending.blocked.id;
+    const result=await reload;
+    assert(!result.error,'navigation must settle without waiting for timeout');
+    assert.equal(result.value.result.navigated,accept);
+    const resolved=await snapshot();assert.equal(resolved.blocked,null);
+    const content=await tool('browser_evaluate',{function:'()=>document.querySelector("button").textContent'});
+    assert(JSON.stringify(content).includes(accept?'Arm':'123'));
+  }
+  console.log('beforeunload: cancelled and confirmed; stale decision refused');
   samples.sort((a,b)=>a-b);
   console.log(JSON.stringify({samples:samples.length,fullBytes:totalFull,compactBytes:totalCompact,savedPercent:Math.round((1-totalCompact/totalFull)*1000)/10,medianCompactMs:Math.round(samples[6]*10)/10,wheelToFrameMs:wheelMs,tabSwitch:true}));
 } finally {

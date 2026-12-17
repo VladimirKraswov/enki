@@ -63,6 +63,9 @@ export function BrowserPanel() {
   const [detaching, setDetaching] = useState(false);
   const [scrolling, setScrolling] = useState(false);
   const [dialogText, setDialogText] = useState("");
+  const [deciding, setDeciding] = useState(false);
+  const decision = useRef(false);
+  useEffect(() => { setDialogText(''); }, [frame?.blocked?.id, frame?.pageId, frame?.scopeKey]);
   const scrollPending = useRef<{pageId?:string;revision?:number;scrollRevision?:number} | null>(null);
   const wheelInFlight = useRef(false);
   const interactiveUntil = useRef(0);
@@ -239,6 +242,23 @@ export function BrowserPanel() {
   useEffect(() => {
     if (!editingAddress.current && !frame?.url?.startsWith("chrome-error:")) setAddress(authUrl ?? frame?.url ?? "");
   }, [frame?.url, authUrl]);
+  async function answerDialog(accept:boolean) {
+    const seen = latestFrame.current, pending = seen?.blocked;
+    if (!local || decision.current || !seen?.scopeKey || pending?.kind !== 'dialog' || pending.id !== frame?.blocked?.id ||
+        seen.pageId !== frame?.pageId || seen.scopeKey !== frame?.scopeKey || detachPending.current) return;
+    const epoch = generation.current;
+    decision.current = true; setDeciding(true);
+    const expected = { ...browserInputTarget(seen), dialogId:pending.id };
+    const prompt = accept && pending.type === 'prompt' ? {promptText:dialogText} : {};
+    try {
+      await browserNative('browser_input',{action:'dialog',args:{scopeKey:seen.scopeKey,expected,accept,...prompt}});
+      if (epoch === generation.current) { setError(''); setDialogText(''); }
+    } catch {
+      if (epoch === generation.current) setError('Не удалось подтвердить ответ на диалог. Проверьте состояние страницы.');
+    } finally {
+      decision.current = false; setDeciding(false); refreshFrame.current?.();
+    }
+  }
   function input(action: string, args: Record<string, unknown> = {}, seen = POINTER_ACTIONS.has(action)
     ? pixels.current?.frame : latestFrame.current) {
     const pageInput = PIXEL_ACTIONS.has(action);
@@ -246,6 +266,7 @@ export function BrowserPanel() {
       if (action === "navigate") setError(frame?.busy ? "Браузер выполняет действие агента. Повторите переход после завершения." : "Браузер ещё не готов к переходу. Проверьте состояние панели.");
       return;
     }
+    if (frame?.blocked?.kind === 'dialog') return;
     if (pageInput && (widthDrag.current || resizing || (scrollPending.current && !DURING_SCROLL.has(action)))) return;
     const pointer = action === "click" || action === "drag";
     if (pointer && !compatiblePointerFrame(seen, latestFrame.current)) {
@@ -316,7 +337,7 @@ export function BrowserPanel() {
     const epoch = generation.current;
     let timer: ReturnType<typeof setTimeout>, cancelled = false;
     const observer = new ResizeObserver(([entry]) => {
-      if (cancelled || detachPending.current || !entry || entry.contentRect.width < 1 || entry.contentRect.height < 1) return;
+      if (cancelled || detachPending.current || latestFrame.current?.blocked?.kind === 'dialog' || !entry || entry.contentRect.width < 1 || entry.contentRect.height < 1) return;
       const next = { width: Math.max(320, Math.min(1920, Math.round(entry.contentRect.width))), height: Math.max(240, Math.min(1200, Math.round(entry.contentRect.height))) };
       if (viewport.current?.width === next.width && viewport.current?.height === next.height) return;
       viewport.current = next; queue.current?.clearWhere(item => PIXEL_ACTIONS.has(item.action)); gesture.current = undefined;
@@ -390,7 +411,7 @@ export function BrowserPanel() {
     } catch (e) { if (epoch === generation.current && alive.current) setError(`Не удалось добавить кадр: ${String(e)}`); }
     finally { sharing.current = false; if (alive.current) setAddingFrame(false); }
   }
-  const locked = !frame?.scopeKey || !!frame?.busy || changingMode || detaching;
+  const locked = !frame?.scopeKey || !!frame?.busy || frame?.blocked?.kind === 'dialog' || changingMode || detaching;
   const mode = frame?.mode ?? app.browser?.mode ?? "fast";
   const cursor = frame?.cursor;
   return <section ref={panel} className={`browser-panel${expanded ? " expanded" : ""}${dragWidth !== undefined ? " resizing-width" : ""}`} style={{ "--browser-panel-width": `${dragWidth ?? preferredWidth}px` } as CSSProperties} aria-label="Встроенный браузер">
@@ -470,10 +491,11 @@ export function BrowserPanel() {
           });
         }}/>}
       {frame?.blocked?.kind === "dialog" && <div className="browser-dialog" role="group" aria-label="Страница ждёт ответа на диалог">
-        <p>{frame.blocked.type === "prompt" ? "Страница просит ввести текст. Пока диалог открыт, она не реагирует." : "Страница ждёт подтверждения. Пока диалог открыт, она не реагирует."}</p>
+        <p>{frame.blocked.type === 'beforeunload' ? 'Уйти со страницы? Несохранённые изменения могут пропасть.' : frame.blocked.type === 'alert' ? 'Страница показывает уведомление.' : frame.blocked.type === 'prompt' ? 'Страница просит ввести текст.' : 'Страница ждёт подтверждения.'}</p>
+        {frame.blocked.message && <p dir="auto" style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere',maxHeight:'20vh',overflow:'auto'}}>Сообщение сайта: {frame.blocked.message}</p>}
         {frame.blocked.type === "prompt" && <input aria-label="Текст ответа" value={dialogText} maxLength={1024} onChange={e => setDialogText(e.target.value)}/>}
-        <button type="button" disabled={working || !!frame?.busy} onClick={() => { const text = dialogText; setDialogText(""); input("dialog", frame.blocked?.type === "prompt" ? { accept: true, promptText: text } : { accept: true }); }}>Принять</button>
-        <button type="button" disabled={working || !!frame?.busy} onClick={() => { setDialogText(""); input("dialog", { accept: false }); }}>Отклонить</button>
+        <button type="button" className="btn small" disabled={deciding} onClick={() => void answerDialog(true)}>{frame.blocked.type === 'beforeunload' ? 'Уйти со страницы' : frame.blocked.type === 'alert' ? 'Закрыть' : 'Принять'}</button>
+        {frame.blocked.type !== 'alert' && <button type="button" className="btn small" disabled={deciding} onClick={() => void answerDialog(false)}>{frame.blocked.type === 'beforeunload' ? 'Остаться' : 'Отклонить'}</button>}
       </div>}
       <div ref={surface} className="browser-scroll">
       {frame?.busy && <p className="browser-error" role="status">Браузер выполняет действие агента.</p>}

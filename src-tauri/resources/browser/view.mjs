@@ -200,14 +200,19 @@ const castEpochs = new WeakMap();
     value.on('dialog', dialog => {
       // The official backend owns dialog handling. Never dismiss here: keep the
       // handle for an explicit decision and report only the safe state.
-      blocked.set(value, { kind: 'dialog', type: dialog.type(), dialog });
+      blocked.set(value, { kind: 'dialog', type: dialog.type(), id: randomBytes(16).toString('hex'), dialog });
+      pageChanged(value);
+    });
+    value.on('dialogclosed', dialog => {
+      if (blocked.get(value)?.dialog !== dialog) return;
+      blocked.delete(value);
       pageChanged(value);
     });
   }
   // Only plain data may reach the frame payload: a dialog handle is native.
   const blockState = value => {
     const state = value && !value.isClosed() ? blocked.get(value) : null;
-    return state ? { kind: state.kind, ...(state.type ? { type: state.type } : {}) } : null;
+    return state ? { kind: state.kind, ...(state.type ? { type: state.type, id: state.id } : {}) } : null;
   };
   async function stopCast(value) {
     if (!value) return;
@@ -309,6 +314,7 @@ const castEpochs = new WeakMap();
     if (JSON.stringify(active.viewportSize()) !== JSON.stringify(size)) { geometryChanged(); cursor = undefined; await active.setViewportSize(size); }
     return active;
   }
+  const handling = new WeakMap();
   async function before(client, params, owner = 'agent', signal) {
     signal?.throwIfAborted();
     const current = await page();
@@ -341,6 +347,7 @@ const castEpochs = new WeakMap();
       selected.set(client, current);
     }
     if (params.name === 'browser_take_screenshot') screenshotStarts.set(client, geometry(current));
+    if (params.name === 'browser_handle_dialog') handling.set(client, blocked.get(current));
     busy = true;
     const args = params.arguments || {};
     let point;
@@ -355,8 +362,12 @@ const castEpochs = new WeakMap();
     busy = false;
     // The owner (or the agent through the official tool) dismissed a dialog:
     // the page is answerable again, so the projection may stop reporting it.
-    if (params.name === 'browser_handle_dialog' && active && !active.isClosed() && !result?.isError)
-      blocked.delete(active);
+    if (params.name === 'browser_handle_dialog' && active && !active.isClosed()) {
+      const pending = blocked.get(active);
+      if (!result?.isError && (!handling.has(client) || handling.get(client) === pending))
+        blocked.delete(active);
+      handling.delete(client);
+    }
     const context = await getContext();
     const pages = context.pages();
     const text = result?.content?.filter(block => block.type === 'text').map(block => block.text).join('\n') || '';
@@ -403,6 +414,16 @@ const castEpochs = new WeakMap();
     const lastFrame = lastFrames.get(current);
     const retained = reason => ({ ...lastFrame, stale: true, staleReason: reason, busy, mode, blocked: blockState(current),
       cursor: lastFrame.cursor && Date.now() - lastFrame.cursor.at < 8000 ? lastFrame.cursor : null });
+    // JS dialogs suspend the renderer. Do not wait for title, pixels or a
+    // resize to expose the decision, including on a newly opened popup.
+    if (blocked.get(current)?.kind === 'dialog') {
+      const same = lastFrame?.url === capturedUrl && lastFrame.width === size.width && lastFrame.height === size.height;
+      const dialog = blocked.get(current).dialog;
+      const message = dialog.type() === 'beforeunload' ? '' : dialog.message?.().slice(0,1500);
+      return { ...(same ? lastFrame : {}), ...size, browserOpen:true, busy, mode, pageId:pageId(current),
+        url:capturedUrl, revision, geometryRevision, scrollRevision, stale:true, staleReason:'dialog',
+        blocked:{...blockState(current), ...(message ? {message} : {})}, tabs:pages.map((p,index)=>({index,id:pageId(p),url:p.url(),title:titles.get(p)?.title ?? '',active:p===agentPage})) };
+    }
     observedNow(current);
     // Never race a cold CSS screenshot against compositor resizing. Only
     // the first capture at a new size waits for the bounded setup.
@@ -591,7 +612,22 @@ const castEpochs = new WeakMap();
       return { applied: true };
     } catch (error) { await releaseDrag(); throw error; }
   }
+  async function decideDialog(args) {
+    const current = active, pending = blocked.get(current), target = args.expected;
+    if (!pending?.dialog || pending.deciding || current.isClosed() || target?.pageId !== pageId(current) ||
+        target.url !== current.url() || target.dialogId !== pending.id || typeof args.accept !== 'boolean')
+      throw new Error('Dialog changed; no decision sent');
+    pending.deciding = true;
+    observationEpoch++;
+    try {
+      if (args.accept) await pending.dialog.accept(typeof args.promptText === 'string' ? args.promptText.slice(0,1024) : undefined);
+      else await pending.dialog.dismiss();
+      if (blocked.get(current) === pending) { blocked.delete(current); pageChanged(current); }
+      return { applied:true, stayed:pending.type === 'beforeunload' && !args.accept };
+    } finally { pending.deciding = false; }
+  }
   async function manual(method, args) {
+    if (method === 'desktop/dialog') return decideDialog(args);
     const current = await page();
     const point = (x, y) => {
       const size = current.viewportSize();
@@ -633,16 +669,6 @@ const castEpochs = new WeakMap();
       await current.keyboard.insertText(args.text);
       inputChangedPaint(current);
       return { typed: true };
-    } else if (method === 'desktop/dialog') {
-      const pending = blocked.get(current);
-      if (!pending?.dialog) throw new Error('No blocking dialog');
-      if (typeof args.accept !== 'boolean') throw new Error('Invalid dialog decision');
-      const text = typeof args.promptText === 'string' ? args.promptText.slice(0, 1024) : undefined;
-      observationEpoch++; geometryChanged();
-      blocked.delete(current);
-      if (args.accept) await pending.dialog.accept(text);
-      else await pending.dialog.dismiss();
-      return { applied: true };
     } else if (method === 'desktop/copy') {
       const text = await current.evaluate(() => {
         const element = document.activeElement;
