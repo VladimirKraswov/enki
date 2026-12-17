@@ -16,6 +16,10 @@ the agent cursor; navigation and DOM-only operations need not move a cursor.
 Start with browser_navigate or browser_snapshot. Use current snapshot references;
 refresh after navigation or major DOM changes. Prefer semantic browser tools over
 coordinate input. Verify each important change with a fresh snapshot/result.
+For nested scrolling (date pickers, dropdowns, modal lists), take a fresh CSS
+viewport screenshot and use browser_mouse_wheel with x and y INSIDE the list
+plus deltaY or deltaX. Without coordinates the wheel uses the previous mouse
+position, often outside the popup. Check the result before scrolling again.
 
 Enki owns one browser service with an independent context and action queue for
 each chat. Calls within a chat are serialized; coordinate with manual input and

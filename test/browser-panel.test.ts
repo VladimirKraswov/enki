@@ -459,14 +459,16 @@ it("coalesces a wheel burst and accepts keyboard input while frame delivery is h
     const screen = document.querySelector<HTMLElement>('[role="application"]')!;
     await act(async () => document.querySelector("img")!.dispatchEvent(new Event("load")));
     hold = true;
+    document.querySelector('img')!.getBoundingClientRect=()=>({left:200,top:100,width:640,height:400} as DOMRect);
     await act(async () => {
-      for (let i = 0; i < 6; i++) screen.dispatchEvent(new WheelEvent("wheel", {deltaY:40,bubbles:true,cancelable:true}));
+      for (let i = 0; i < 6; i++) screen.dispatchEvent(new WheelEvent("wheel", {clientX:520,clientY:230,deltaY:40,bubbles:true,cancelable:true}));
       screen.dispatchEvent(new KeyboardEvent("keydown", {key:"a",bubbles:true,cancelable:true}));
       await vi.advanceTimersByTimeAsync(80);
     });
     const actions = fake.invoke.mock.calls.filter(([name]) => name === "browser_input").map(([, value]) => value);
     expect(actions.map(action => action.action)).toEqual(["wheel", "text"]);
     expect(actions[0].args.dy).toBe(240);
+    expect(actions[0].args).toMatchObject({x:640,y:260});
     expect(actions[1].args.text).toBe("a");
     expect(screen.classList.contains("stale")).toBe(false);
   } finally { delete (document as {hidden?:boolean}).hidden; }
@@ -480,6 +482,7 @@ it("drops the pending scroll when a restarted daemon reuses a page number", asyn
     await mount();
     const screen = document.querySelector<HTMLElement>('[role="application"]')!;
     await act(async () => document.querySelector("img")!.dispatchEvent(new Event("load")));
+    document.querySelector('img')!.getBoundingClientRect=()=>({left:0,top:0,width:1280,height:800} as DOMRect);
     await act(async () => screen.dispatchEvent(new WheelEvent("wheel", {deltaY:40,bubbles:true,cancelable:true})));
     expect(document.body.textContent).toContain("Обновляю после прокрутки");
     current = { ...current, instanceId:"new", revision:1, scrollRevision:0 };
@@ -524,6 +527,7 @@ it("unlocks after scroll at a page edge even when fresh JPEG bytes are unchanged
     await mount();const img=document.querySelector<HTMLImageElement>('img')!;
     Object.defineProperty(img,"complete",{value:true});Object.defineProperty(img,"naturalWidth",{value:1280});
     img.decode=vi.fn(async()=>undefined);
+    img.getBoundingClientRect=()=>({left:0,top:0,width:1280,height:800} as DOMRect);
     await act(async()=>img.dispatchEvent(new Event("load")));
     const screen=document.querySelector<HTMLElement>('[role="application"]')!;
     await act(async()=>screen.dispatchEvent(new WheelEvent("wheel",{deltaY:200,bubbles:true,cancelable:true})));

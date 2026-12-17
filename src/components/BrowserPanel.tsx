@@ -324,8 +324,11 @@ export function BrowserPanel() {
       const dx = event.deltaX * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? node.clientWidth : 1);
       const dy = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? node.clientHeight : 1);
       const cap = (n: number) => Math.max(-WHEEL_LIMIT, Math.min(WHEEL_LIMIT, n));
-      if (seen && Number.isFinite(dx) && Number.isFinite(dy) && (dx || dy))
-        latestInput.current("wheel", { ...(dx ? { dx: cap(dx) } : {}), dy: cap(dy) }, seen);
+      if (!seen || !Number.isFinite(dx) || !Number.isFinite(dy) || (!dx && !dy)) return;
+      const rect = pixels.current?.image?.getBoundingClientRect();
+      const point = rect && browserPoint(event.clientX, event.clientY, rect, seen);
+      if (!point) return;
+      latestInput.current('wheel', { ...point, ...(dx ? { dx: cap(dx) } : {}), dy: cap(dy) }, seen);
     };
     node.addEventListener("wheel", wheel, { passive: false });
     return () => node.removeEventListener("wheel", wheel);

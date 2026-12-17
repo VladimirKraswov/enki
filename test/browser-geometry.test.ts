@@ -91,6 +91,16 @@ it('keeps the last image marked stale when a typing burst overtakes a screenshot
   expect((await f.view.frame(f.context)).revision).toBeGreaterThan(initial.revision);
 });
 
+it('targeted agent wheel requires fresh CSS pixels and a complete in-bounds point',async()=>{
+  const f=fixture();await f.observe();f.page.mouse={move:vi.fn()};
+  const wheel={name:'browser_mouse_wheel',arguments:{x:300,y:210,deltaY:80}};
+  await expect(f.view.before(f.client,{...wheel,arguments:{x:30,deltaY:80}})).rejects.toMatchObject({recovery:'geometry'});
+  await expect(f.view.before(f.client,{...wheel,arguments:{x:30,y:800,deltaY:80}})).rejects.toMatchObject({recovery:'geometry'});
+  await f.view.before(f.client,wheel);await f.view.after(f.client,wheel,{content:[]});
+  await expect(f.view.before(f.client,wheel)).rejects.toMatchObject({recovery:'geometry'});
+  expect(f.page.mouse.move.mock.calls).toEqual([[300,210]]);
+});
+
 it("manual wheel batches retain their target while clicks still require the scrolled pixels", async () => {
   const f = fixture();
   f.page.mouse = { wheel: vi.fn() };

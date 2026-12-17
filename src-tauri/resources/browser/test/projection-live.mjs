@@ -17,6 +17,7 @@ const workspace = path.join(root, 'workspace');
 const fixture = http.createServer((req, res) => {
   res.setHeader('Content-Type', 'text/html');
   // Static but nontrivial texture. No external network requests.
+  if(req.url==='/dates') return res.end(`<!doctype html><title>Dates</title><style>body{margin:0;height:2400px}dialog{position:fixed;inset:100px auto auto 100px;margin:0;padding:0;border:0}#dates{overflow:auto;height:160px;width:280px}button{display:block;width:100%;height:40px}</style><dialog open><button onclick="this.nextElementSibling.hidden=false">Pick a date</button><div id="dates" hidden>${Array.from({length:28},(_,i)=>`<button>Day ${i+1}</button>`).join('')}</div></dialog>`);
   if(req.url==='/leave') return res.end('<!doctype html><title>Leave</title><button style="width:180px;height:90px" onclick="window.onbeforeunload=()=>true;this.textContent=123">Arm</button>');
   if(req.url==='/modal') return res.end('<!doctype html><title>Dialog</title><dialog style="position:fixed;inset:20px auto auto 20px;margin:0;border:0;padding:0"><button style="width:80px;height:48px" onclick="this.parentNode.close()">×</button></dialog><script>document.querySelector("dialog").showModal()</script>');
   res.end(`<!doctype html><title>${req.url === '/second' ? 'Second' : 'Projection'}</title><style>html,body{margin:0}div{width:2400px;height:1800px;background:repeating-linear-gradient(135deg,#175673 0 9px,#afbd78 9px 17px)}</style><div></div>`);
@@ -118,6 +119,27 @@ try {
     assert(JSON.stringify(content).includes(accept?'Arm':'123'));
   }
   console.log('beforeunload: cancelled and confirmed; stale decision refused');
+  await tool('browser_navigate',{url:url+'/dates'});
+  const pick=await snapshot();
+  await rpc({method:'desktop/click',scopeKey,expected:target(pick),x:150,y:120});
+  await pause(100);
+  const dates=await snapshot();
+  const position=async()=>JSON.stringify(await tool('browser_evaluate',{function:'()=>"page/list="+[window.scrollY,document.querySelector("#dates").scrollTop].join("/")'}));
+  await rpc({method:'desktop/wheel',scopeKey,expected:target(dates),x:200,y:220,dx:0,dy:120});
+  await pause(140);assert.match(await position(),/page\/list=0\/120/,'manual wheel must move the list, not the page');
+  const wheel={x:200,y:220,deltaX:0,deltaY:120};
+  await tool('browser_take_screenshot',{scale:'css',type:'png'});
+  await tool('browser_mouse_move_xy',{x:40,y:40});
+  await tool('browser_take_screenshot',{scale:'css',type:'png'});
+  await tool('browser_mouse_wheel',wheel);
+  await pause(140);assert.match(await position(),/page\/list=0\/240/,'agent wheel must move the list, not the page');
+  const inventory=await rpc({method:'tools/list',workspace,session});
+  const schema=inventory.tools.find(t=>t.name==='browser_mouse_wheel').inputSchema;
+  assert.equal(schema.properties.x.type,'number');assert.equal(schema.properties.y.type,'number');
+  await tool('browser_take_screenshot',{scale:'css',type:'png'});
+  await tool('browser_action',{step:{tool:'browser_mouse_wheel',arguments:{...wheel,deltaY:-80}}});
+  await pause(140);assert.match(await position(),/page\/list=0\/160/);
+  console.log('nested list: manual, agent and composed wheel; background unchanged');
   samples.sort((a,b)=>a-b);
   console.log(JSON.stringify({samples:samples.length,fullBytes:totalFull,compactBytes:totalCompact,savedPercent:Math.round((1-totalCompact/totalFull)*1000)/10,medianCompactMs:Math.round(samples[6]*10)/10,wheelToFrameMs:wheelMs,tabSwitch:true}));
 } finally {

@@ -133,7 +133,8 @@ const castEpochs = new WeakMap();
     const args = params.arguments || {}, viewport = active.viewportSize() || size;
     const points = params.name === 'browser_mouse_drag_xy' ? [[args.startX, args.startY], [args.endX, args.endY]] : ('x' in args || 'y' in args) ? [[args.x, args.y]] : [];
     const outside = points.some(([x, y]) => !Number.isFinite(x) || !Number.isFinite(y) || x < 0 || y < 0 || x >= viewport.width || y >= viewport.height);
-    if (pointer(params.name) && (outside || (owner === 'agent' && observed.get(client) !== geometry(active))))
+    const targetedWheel = params.name === 'browser_mouse_wheel' && points.length > 0;
+    if ((pointer(params.name) || targetedWheel) && (outside || (owner === 'agent' && observed.get(client) !== geometry(active))))
       throw Object.assign(new Error('Viewport or page changed. No input was sent. Use the fresh screenshot and its CSS pixel coordinates.'), { recovery: 'geometry' });
   }
   async function resize(width, height) {
@@ -332,6 +333,7 @@ const castEpochs = new WeakMap();
         if (params.name === 'browser_mouse_wheel') { geometryChanged(); cursor = undefined; }
       }
     }
+    const wheelGeometry = params.name === 'browser_mouse_wheel' ? geometry(current) : undefined;
     if (selected.get(client) !== current) {
       // The official backend's tab list is initially empty until its first
       // context-using call. A read-only snapshot attaches it to our context.
@@ -357,6 +359,18 @@ const castEpochs = new WeakMap();
       if (box) point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
     }
     if (point) cursor = { ...point, owner, action: params.name, at: Date.now() };
+    if (point && wheelGeometry) {
+      const {deltaX=0,deltaY=0}=args;
+      if (![deltaX,deltaY].every(n=>Number.isFinite(n) && Math.abs(n)<=2000)) throw new Error('Invalid wheel');
+      const check = () => {
+        signal?.throwIfAborted();
+        if (current !== active || current.isClosed() || geometry(current) !== wheelGeometry)
+          throw Object.assign(new Error('Page changed before scroll'), { recovery:'geometry' });
+      };
+      check();
+      await current.mouse.move(point.x,point.y);
+      check();
+    }
   }
   async function after(client, params, result) {
     busy = false;
@@ -655,6 +669,12 @@ const castEpochs = new WeakMap();
     } else if (method === 'desktop/wheel') {
       const dx = args.dx === undefined ? 0 : args.dx;
       if (![dx, args.dy].every(n => Number.isFinite(n) && Math.abs(n) <= 2000)) throw new Error('Invalid wheel');
+      if (args.x !== undefined || args.y !== undefined) {
+        point(args.x, args.y);
+        assertCurrent(args.expected, method);
+        await current.mouse.move(args.x, args.y);
+        assertCurrent(args.expected, method);
+      }
       observationEpoch++; scrolled();
       await current.mouse.wheel(dx, args.dy);
       return { applied: true, revision, scrollRevision };

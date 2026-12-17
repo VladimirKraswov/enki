@@ -778,7 +778,12 @@ fn panel_tool(action: &str, args: &Value) -> Result<Value, String> {
                     .filter(|n| n.is_finite() && n.abs() <= 2000.0)
                     .ok_or("Некорректная прокрутка.")?,
             };
-            ("desktop/wheel", json!({"dx":dx,"dy":dy}))
+            let mut wheel = json!({"dx":dx,"dy":dy});
+            if args.get("x").is_some() || args.get("y").is_some() {
+                wheel["x"] = json!(coord("x", 1920.0)?);
+                wheel["y"] = json!(coord("y", 1200.0)?);
+            }
+            ("desktop/wheel", wheel)
         }
         "copy" => ("desktop/copy", json!({})),
         // A page waiting on a JavaScript dialog paints nothing new and ignores
@@ -981,6 +986,8 @@ mod tests {
             ("click", json!({"x":-1,"y":20})),
             ("click", json!({"x":1921,"y":20})),
             ("wheel", json!({"dy":2001})),
+            ("wheel", json!({"dy":20,"x":44})),
+            ("wheel", json!({"dy":20,"x":44,"y":-1})),
             ("wheel", json!({"dx":-2001,"dy":0})),
             ("key", json!({"key":"Alt+F4"})),
             (
@@ -1159,6 +1166,11 @@ mod tests {
         for mode in ["unsafe", "", "Human"] {
             assert!(panel_tool("mode", &json!({"mode":mode})).is_err());
         }
+        let wheel = panel_tool("wheel", &json!({"x":130.5,"y":240.0,"dy":40.0})).unwrap();
+        assert_eq!(
+            wheel["arguments"],
+            json!({"x":130.5,"y":240.0,"dx":0.0,"dy":40.0})
+        );
         assert!(panel_tool("resize", &json!({"width":640,"height":480})).is_ok());
         for args in [
             json!({"width":319,"height":480}),

@@ -167,6 +167,12 @@ async function connection(candidate = workspace, access = 'project') {
 
 // One execution boundary for ordinary and composed tools: identical geometry,
 // mode, cancellation, tab ownership and keyboard limits on every path.
+function withWheelTarget(tool) {
+  if (tool.name !== 'browser_mouse_wheel') return tool;
+  const point = {type:'number',minimum:0};
+  return {...tool, description:'Scroll at x and y inside a dropdown, date picker or nested list. Supply both coordinates from a fresh CSS screenshot or omit both to use the last pointer position.',
+    inputSchema:{...tool.inputSchema,properties:{...tool.inputSchema.properties,x:point,y:point}}};
+}
 async function invokeTool(client, params, signal, owner = 'agent') {
   try {
     if (signal?.aborted) throw new Error('Cancelled before browser input');
@@ -180,7 +186,12 @@ async function invokeTool(client, params, signal, owner = 'agent') {
     }
     if (signal?.aborted) throw new Error('Cancelled before browser input');
     let result;
-    if (params.name === 'browser_keyboard_type') {
+    if (params.name === 'browser_mouse_wheel' && (params.arguments?.x !== undefined || params.arguments?.y !== undefined)) {
+      // view.before has positioned the pointer on the synchronized page.
+      // Send only Playwright's original arguments over its MCP connection.
+      const {deltaX=0,deltaY=0}=params.arguments;
+      result = await client.callTool({...params,arguments:{deltaX,deltaY}}, undefined, {timeout:65000});
+    } else if (params.name === 'browser_keyboard_type') {
       const args = params.arguments || {};
       if (typeof args.text !== 'string' || Buffer.byteLength(args.text) > 16384 || (args.submit !== undefined && typeof args.submit !== 'boolean')) throw new Error('Invalid keyboard input');
       const page = await currentSession().view.page();
@@ -392,7 +403,7 @@ const server = http.createServer(async (req, res) => {
         request.method === 'tools/list' ? 'project' : request.access);
       if (request.method === 'tools/list') {
         const inventory = await client.listTools();
-        const base = [...inventory.tools, { name: 'browser_keyboard_type', description: 'Type or paste text with the keyboard into the currently focused field. Click the field with the mouse first. No DOM selectors or implicit focus changes.',
+        const base = [...inventory.tools.map(withWheelTarget), { name: 'browser_keyboard_type', description: 'Type or paste text with the keyboard into the currently focused field. Click the field with the mouse first. No DOM selectors or implicit focus changes.',
           inputSchema: { type: 'object', properties: { text: { type: 'string', maxLength: 16384 }, submit: { type: 'boolean' } }, required: ['text'], additionalProperties: false } }];
         const custom = actionTools(base);
         validators.set(client, new Map([...base, ...custom].map(tool => [tool.name, validator.getValidator(tool.inputSchema)])));
@@ -403,7 +414,7 @@ const server = http.createServer(async (req, res) => {
         if (!validators.has(client)) {
           const inventory = await client.listTools();
           const keyboard = { name: 'browser_keyboard_type', inputSchema: { type: 'object', properties: { text: { type: 'string', maxLength: 16384 }, submit: { type: 'boolean' } }, required: ['text'], additionalProperties: false } };
-          const base = [...inventory.tools, keyboard];
+          const base = [...inventory.tools.map(withWheelTarget), keyboard];
           validators.set(client, new Map([...base, ...actionTools(base)].map(tool => [tool.name, validator.getValidator(tool.inputSchema)])));
         }
         let actionMs = 0, observeMs = 0;

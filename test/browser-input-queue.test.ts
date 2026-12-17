@@ -30,6 +30,15 @@ it('keeps drag boundaries but replaces pending motion with the newest point', as
   expect(seen.map(x=>[x.args.phase,x.args.endX])).toEqual([['start',1],['move',150],['end',151]]);
 });
 
+it('does not combine wheel deltas across a dropdown boundary', async () => {
+  const gate=deferred(), seen:BrowserInput[]=[];
+  const queue=new InputQueue(async input=>{seen.push(input);if(seen.length===1)await gate.promise;});
+  queue.push({action:'key',args:{key:'Tab'}});
+  for(const y of [99,100,100,99])queue.push({action:'wheel',args:{x:35,y,dx:2,dy:10}});
+  gate.resolve();await flush();
+  expect(seen.slice(1).map(({args})=>[args.y,args.dx,args.dy])).toEqual([[99,2,10],[100,4,20],[99,2,10]]);
+});
+
 it('merges both wheel axes, but does not overflow the horizontal limit', async () => {
   const gate = deferred(), seen: BrowserInput[] = [];
   const queue = new InputQueue(async input => { seen.push(input); if (seen.length === 1) await gate.promise; });

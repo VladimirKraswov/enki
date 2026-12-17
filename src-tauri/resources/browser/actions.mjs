@@ -110,6 +110,11 @@ export function validateComposition(name, args, validators) {
   for (const step of args.steps || (args.step ? [args.step] : [])) {
     if (!step.arguments || typeof step.arguments !== 'object' || Array.isArray(step.arguments)) throw new BrowserArgumentError('step.arguments','must be an object, not a JSON string');
     if (!validators.get(step.tool)?.(step.arguments).valid) throw new BrowserArgumentError('step.arguments','must match the named official tool schema; use current snapshot references');
+    if (step.tool === 'browser_mouse_wheel') {
+      const {x,y,deltaX=0,deltaY=0}=step.arguments;
+      if ((x===undefined)!==(y===undefined) || (x!==undefined && Math.max(Math.abs(deltaX),Math.abs(deltaY))>2000))
+        throw new BrowserArgumentError('step.arguments','supply x and y together with wheel deltas up to 2000');
+    }
     if (step.tool === 'browser_keyboard_type' && Buffer.byteLength(step.arguments.text) > 16384) throw new BrowserArgumentError('step.arguments.text','must fit within 16384 bytes');
   }
 }

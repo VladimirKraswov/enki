@@ -12,6 +12,7 @@ type InputTarget = ReturnType<typeof browserInputTarget>;
 const target = (input: BrowserInput) => input.args.expected as InputTarget;
 function sameTarget(a: BrowserInput, b: BrowserInput) {
   if (a.args.scopeKey !== b.args.scopeKey) return false;
+  if (a.action === 'wheel' && (a.args.x !== b.args.x || a.args.y !== b.args.y)) return false;
   const first = target(a), next = target(b);
   if (a.action === "wheel" && first?.geometryRevision !== undefined && next?.geometryRevision !== undefined)
     return first.geometryRevision === next.geometryRevision && first.instanceId === next.instanceId
