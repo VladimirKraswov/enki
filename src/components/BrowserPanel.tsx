@@ -477,6 +477,7 @@ export function BrowserPanel() {
       </div>}
       <div ref={surface} className="browser-scroll">
       {frame?.busy && <p className="browser-error" role="status">Браузер выполняет действие агента.</p>}
+      {frame?.rateLimited && !error && !frameError && !frame.busy && <p className="browser-error" role="status">Сайт ограничил частоту запросов (429). Не повторяйте отправку сразу. Дождитесь разрешения сайта.</p>}
       {(error || frameError) && <p className="browser-error" role="alert">{error || frameError}</p>}
       <div ref={screen} className={`browser-screen${(frameError || resizing) ? " stale" : ""}`} tabIndex={0} role="application"
         aria-label="Страница браузера: клик, ввод и прокрутка. Shift+Tab — выйти из страницы."

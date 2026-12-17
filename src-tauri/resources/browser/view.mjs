@@ -92,9 +92,12 @@ const TITLE_TIMEOUT_MS = 400;
 const FRAME_BUDGET_MS = 1600;
 // Chromium pushes pixels only when the page actually paints. A screencast is
 // therefore cheaper and fresher than screenshot polling: no CDP screenshot per
-// poll, no cost at all while the page is static, and frames appear as soon as
+// poll, bounded probes while the page is static, and frames appear as soon as
 // something changes. A screenshot stays as the fallback path.
 const CAST_PAINT_GRACE_MS = 180;
+// A quiet static page and a stalled encoder look identical to CDP. Bound
+// reuse by actual paint/screenshot time, never by the observer's poll time.
+const PAINT_PROBE_MS = 2000;
 const casts = new WeakMap();
 const castIdle = new WeakMap();
 const castStarts = new WeakMap();
@@ -169,13 +172,24 @@ const castEpochs = new WeakMap();
     try { return await Promise.race([running, deadline]); }
     finally { clearTimeout(timer); }
   }
+  const rateLimits = new WeakMap();
   function watchPage(value) {
     if (watched.has(value)) return;
     watched.add(value);
     pageId(value);
+    // Report only the status, never request bodies, codes, headers or endpoints.
+    value.on('response', response => {
+      if (response.status() !== 429) return;
+      try {
+        const req = response.request();
+        if (req.frame() !== value.mainFrame() || !['xhr','fetch'].includes(req.resourceType()) ||
+            new URL(response.url()).origin !== new URL(value.url()).origin) return;
+        rateLimits.set(value, Date.now() + 30000);
+      } catch { /* detached frame or service worker */ }
+    });
     value.on('framenavigated', frame => {
       if (frame === value.mainFrame()) {
-        titles.delete(value); blocked.delete(value); pageChanged(value);
+        titles.delete(value); blocked.delete(value); rateLimits.delete(value); pageChanged(value);
         if (value === active) navigationEpoch++;
       }
     });
@@ -248,6 +262,7 @@ const castEpochs = new WeakMap();
             ((deviceWidth || event.data.startsWith('/9j/')) && !matchesBitmap(event.data, size.width, size.height))) {
           record.paint = undefined; // fall back to a CSS screenshot, never stretch a crop
         } else if (castEpochs.get(value) === epoch && version && (!record.paint || at >= record.paint.at)) {
+          record.sample = undefined;
           record.paint = { ...version, at, image: event.data, url: value.url() };
           painted();
         }
@@ -397,15 +412,17 @@ const castEpochs = new WeakMap();
     const warm = casts.get(current);
     const matchingCast = warm && warm.width === size.width && warm.height === size.height;
     const paint = matchingCast ? warm.paint : undefined;
-    const streaming = paint?.revision === capturedRevision && paint.url === capturedUrl ? paint : undefined;
+    const streaming = paint?.revision === capturedRevision && paint.url === capturedUrl &&
+      Date.now() - paint.at < PAINT_PROBE_MS ? paint : undefined;
     const waiting = !streaming && matchingCast && paint && lastFrame?.geometryRevision === capturedGeometry
       && lastFrame.url === capturedUrl && paint.scrollRevision !== capturedScroll && Date.now() - changedAt < CAST_PAINT_GRACE_MS;
     const intermediate = waiting && paint?.geometryRevision === capturedGeometry && paint.url === capturedUrl ? paint : undefined;
     const source = streaming || intermediate;
     // An attached CDP session is not evidence of a delivered paint. Without
     // one, keep sampling real viewport pixels, not our own last screenshot.
-    const verified = matchingCast && paint && lastFrame?.revision === capturedRevision && lastFrame.url === capturedUrl
-      && lastFrame.width === size.width && lastFrame.height === size.height ? lastFrame : undefined;
+    const sample = matchingCast && warm.sample;
+    const verified = paint && sample?.paint === paint && sample.revision === capturedRevision &&
+      sample.url === capturedUrl && Date.now() - sample.at < PAINT_PROBE_MS ? sample : undefined;
     const capture = (async () => {
       // A cached screencast frame from a browser that has died would look fresh
       // forever. A lost connection is a failed capture, so the panel shows the
@@ -440,8 +457,13 @@ const castEpochs = new WeakMap();
         width: size.width, height: size.height, image, imageKey: keyFor(current, image, size), busy,
         ...(paintedRevision === revision ? {} : { stale: true, staleReason: 'paint' }),
         blocked: blockState(current),
+        ...(rateLimits.get(current) > Date.now() ? { rateLimited: true } : {}),
         cursor: current === agentPage && cursor && Date.now() - cursor.at < 8000 ? cursor : null };
-      if (source || framePaints.has(verified)) framePaints.set(result, true);
+      if (source) framePaints.set(result, true);
+      // A successful probe supersedes only this exact silent paint. A new
+      // compositor frame wins immediately, also during a slow screenshot.
+      if (!source && !verified && paint && warm.paint === paint && capturedRevision === revision)
+        warm.sample = { paint, revision, url: capturedUrl, at: Date.now(), image };
       return result;
     })();
     try {

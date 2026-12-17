@@ -13,6 +13,7 @@ export interface BrowserFrame {
   /** A page that cannot paint or answer: a native dialog is open or its renderer crashed. */
   blocked?: { kind: "dialog" | "crash"; type?: string } | null;
   /** The daemon kept the last painted frame because the page did not answer in time. */
+  rateLimited?: boolean;
   stale?: boolean;
   staleReason?: string;
 }
@@ -54,6 +55,7 @@ export function parseFrame(value: unknown, validatedImage?: string, retained?: B
     throw new Error("Некорректный курсор.");
   if (f.blocked != null && (typeof f.blocked !== "object" || !["dialog", "crash"].includes(f.blocked.kind)
       || (f.blocked.type !== undefined && typeof f.blocked.type !== "string"))) throw new Error("Некорректное состояние страницы.");
+  if (f.rateLimited !== undefined && typeof f.rateLimited !== 'boolean') throw new Error('Некорректный статус страницы.');
   if (f.stale !== undefined && typeof f.stale !== "boolean") throw new Error("Некорректный признак устаревшего кадра.");
   return f;
 }

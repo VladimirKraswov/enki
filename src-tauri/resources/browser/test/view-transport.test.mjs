@@ -130,6 +130,50 @@ test('a cropped compositor frame never replaces full CSS pixels; cancelled drags
   p.emit('close');
 });
 
+test('only a first-party main frame 429 is reported, without its URL or data', async t => {
+  t.mock.timers.enable({apis:['Date'],now:10000});
+  const {context,page,view}=fixture(), p=page('https://login.test/');
+  const main={};p.mainFrame=()=>main;
+  await view.frame(context);
+  const response=(origin,frame,status=429)=>p.emit('response',{status:()=>status,url:()=>origin+'/private-request',
+    request:()=>({frame:()=>frame,resourceType:()=>'fetch'})});
+  response('https://third.test',main);response('https://login.test',{});response('https://login.test',main,200);
+  assert.equal((await view.frame(context)).rateLimited,undefined);
+  response('https://login.test',main);
+  const limited=await view.frame(context);
+  assert.equal(limited.rateLimited,true);assert(!JSON.stringify(limited).includes('private-request'));
+  t.mock.timers.tick(31000);assert.equal((await view.frame(context)).rateLimited,undefined);
+  response('https://login.test',main);p.emit('framenavigated',main);
+  assert.equal((await view.frame(context)).rateLimited,undefined);p.emit('close');
+});
+
+test('a silent cast cannot freeze a completed form or trigger another submit', async t => {
+  t.mock.timers.enable({apis:['Date'],now:10000});
+  const {context,page,view}=fixture(), p=page('https://login.test/');
+  const cdp=Object.assign(new EventEmitter(),{send:async()=>{},detach:async()=>{}});
+  context.newCDPSession=async()=>cdp;
+  await view.resize(320,240);await view.page();await view.frame(context);
+  let submits=0, captures=0;
+  p.keyboard={press:async()=>{submits++}};
+  await view.manual('desktop/key',{key:'Enter'});
+  const paint=s=>cdp.emit('Page.screencastFrame',{data:Buffer.from(s).toString('base64'),sessionId:1});
+  paint('spinner');
+  const spinner=await view.frame(context);
+  p.screenshot=async()=>{captures++;return Buffer.from('finished')};
+  t.mock.timers.tick(3000);
+  const done=await view.frame(context);
+  assert.equal(Buffer.from(done.image,'base64').toString(),'finished');
+  assert.notEqual(done.imageKey,spinner.imageKey);
+  assert.equal((await view.frame(context)).imageKey,done.imageKey);
+  assert.equal(captures,1);
+  t.mock.timers.tick(3000);
+  p.screenshot=async()=>{throw Error('no response')};
+  assert.equal((await view.frame(context)).stale,true);
+  paint('stream resumed');
+  assert.equal(Buffer.from((await view.frame(context)).image,'base64').toString(),'stream resumed');
+  assert.equal(submits,1);p.emit('close');
+});
+
 test('a stopped cast cannot keep pre-keyboard pixels after a confirmed Enter', async () => {
   const {context,page,view}=fixture();const p=page('https://keyboard.test/');
   const cdp=Object.assign(new EventEmitter(),{send:async()=>{},detach:async()=>{}});
