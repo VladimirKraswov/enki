@@ -241,7 +241,7 @@ export class PromptQueue {
   }
 
   /** Idempotent by item id: a retried enqueue returns the existing item. */
-  enqueue(sessionID: string, directory: string, input: EnqueueInput): QueueStateDTO {
+  enqueue(sessionID: string, directory: string, input: EnqueueInput, onInsert?: () => void): QueueStateDTO {
     const existing = this.item(input.id);
     if (existing) {
       if (existing.sessionID !== sessionID) throw new Error("Идентификатор элемента очереди уже занят.");
@@ -251,6 +251,8 @@ export class PromptQueue {
     const text = input.text.trim() || "Проанализируй приложенные файлы.";
     this.db.transaction(() => {
       const last = integer(this.db.get("SELECT MAX(position) AS position FROM queue WHERE session_id=?", sessionID), "position");
+      // Persist a local handoff receipt atomically with its visible item.
+      onInsert?.();
       const parts = this.storeParts(`queue:${input.id}`, input.parts);
       if (input.dictated && input.text.trim()) parts.push(dictatedPart);
       this.db.run("INSERT INTO queue(id,session_id,directory,position,text,attachments,model,state,queued_at) VALUES(?,?,?,?,?,?,?,?,?)",
