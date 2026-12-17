@@ -18,8 +18,6 @@ import {
 type Props = {
   mode: "startup" | "settings";
   onClose?: () => void;
-  /** Ask for missing screen/accessibility once per launch, visibly. */
-  autoRequest?: boolean;
 };
 
 function errText(error: unknown): string {
@@ -44,24 +42,28 @@ function stateLabel(row: PermissionRow): string {
  * grant: it shows the preflight result, asks only where an official API exists,
  * and sends the user to the exact Settings pane for the manual ones.
  */
-export function PermissionCenter({ mode, onClose, autoRequest = false }: Props) {
+export function PermissionCenter({ mode, onClose }: Props) {
   const [status, setStatus] = useState<SystemPermissionStatus | null>(null);
   const [microphone, setMicrophone] = useState<MicrophoneState>("unknown");
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [restartNeeded, setRestartNeeded] = useState(false);
-  const autoDone = useRef(false);
+  const check = useRef(0);
+  const [requested, setRequested] = useState<Partial<Record<'screen'|'accessibility', boolean>>>({});
   const native = isNative();
   const mac = platform() === "macos";
   const active = hasActiveSessions(store.getSnapshot()) || store.getSnapshot().ui.sending;
 
   const refresh = useCallback(async () => {
+    const id = ++check.current;
     try {
-      setStatus(await systemPermissionStatus());
-      setError("");
+      const next = await systemPermissionStatus();
+      if (id !== check.current) return;
+      setStatus(next);
+      setError('');
     } catch (problem) {
-      setError(errText(problem));
+      if (id === check.current) setError(errText(problem));
     }
   }, []);
 
@@ -86,18 +88,14 @@ export function PermissionCenter({ mode, onClose, autoRequest = false }: Props) 
     setNotice("");
     try {
       const result = await requestSystemPermission(service, rebind);
+      setRequested(previous => ({ ...previous, [service]: true }));
       if (result.granted) {
-        if (service === "screen") setRestartNeeded(result.needs_restart ?? true);
+        if (service === 'screen' && result.needs_restart !== false) setRestartNeeded(true);
         setNotice(
           service === "screen"
             ? "Доступ к записи экрана выдан. Для применения macOS может потребоваться перезапуск Enki."
             : "Разрешено управление устройством и доступ к данным.",
         );
-      } else if (result.needs_settings) {
-        await openPermissionSettings(service);
-        setNotice(
-          "Открыт нужный раздел настроек macOS. Включите Enki и вернитесь сюда.",
-        );
       }
       await refresh();
     } catch (problem) {
@@ -106,44 +104,6 @@ export function PermissionCenter({ mode, onClose, autoRequest = false }: Props) 
       setBusy(null);
     }
   };
-
-  const requestAvailable = async (rebind = false) => {
-    if (!status) return;
-    setError("");
-    setNotice("");
-    setBusy("all");
-    try {
-      if (status.screen_recording === false) {
-        const result = await requestSystemPermission("screen", rebind);
-        if (result.granted) setRestartNeeded(result.needs_restart ?? true);
-        if (!result.granted) {
-          await openPermissionSettings("screen");
-          setNotice("Открыт раздел «Запись экрана». Включите Enki и вернитесь сюда.");
-        }
-      }
-      if (status.accessibility === false) {
-        const result = await requestSystemPermission("accessibility", rebind);
-        if (!result.granted) {
-          await openPermissionSettings("accessibility");
-          setNotice("Открыт раздел «Управление устройством и доступ к данным» (на прежних macOS — «Универсальный доступ»). Включите Enki и вернитесь сюда.");
-        }
-      }
-      await refresh();
-    } catch (problem) {
-      setError(errText(problem));
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  // Ask once per launch when preflight reports a missing grant, including on
-  // the same app version. Do not reset TCC on launch or on a version change.
-  // Full Disk Access and microphone still need an explicit action.
-  useEffect(() => {
-    if (mode !== "startup" || !autoRequest || !status || autoDone.current) return;
-    autoDone.current = true;
-    void requestAvailable();
-  }, [autoRequest, mode, status, requestAvailable]);
 
   const checkMicrophone = async () => {
     setBusy("microphone");
@@ -153,8 +113,7 @@ export function PermissionCenter({ mode, onClose, autoRequest = false }: Props) 
       const next = await probeMicrophone();
       setMicrophone(next);
       if (next === "denied") {
-        await openPermissionSettings("microphone");
-        setNotice("Открыт раздел «Микрофон». Включите Enki и повторите проверку.");
+        setNotice('Микрофон недоступен. Откройте «Настройки» в строке микрофона.');
       } else if (next === "granted") {
         setNotice("Микрофон доступен.");
       } else {
@@ -168,21 +127,13 @@ export function PermissionCenter({ mode, onClose, autoRequest = false }: Props) 
   };
 
   const rows = status ? permissionRows(status, microphone) : [];
-  // The bulk button requests only the permissions with an official API. A
-  // denied microphone is checked separately because opening it is a stronger
-  // privacy action than asking for screen/accessibility.
-  const missing = rows.some(
-    (row) =>
-      row.state === "missing" &&
-      (row.key === "screen" || row.key === "accessibility"),
-  );
   const title =
     mode === "startup"
       ? "Проверьте разрешения Enki"
       : "Разрешения macOS";
   const intro =
     mode === "startup"
-      ? "Enki проверяет фактический доступ. Для управления приложениями разрешите «Управление устройством и доступ к данным» (на прежних macOS — «Универсальный доступ»). Включить доступ можете только вы в настройках macOS."
+      ? "Выберите только нужное разрешение. Если переключатель уже включён, нажмите «Проверить снова». Для общения с моделью эти разрешения не нужны."
       : "Здесь собраны только те доступы, которые Enki действительно использует. Выдача доступа всегда остаётся за вами.";
 
   const body = (
@@ -226,15 +177,9 @@ export function PermissionCenter({ mode, onClose, autoRequest = false }: Props) 
                     </span>
                   </div>
                   <small>{row.why}</small>
-                  {row.key === "microphone" && (
-                    <small>
-                      Состояние проверяется только при нажатии кнопки: тихого
-                      открытия микрофона нет.
-                    </small>
-                  )}
                 </div>
                 <div className="permission-actions">
-                  {row.canRequest && (
+                  {row.canRequest && (row.key === 'screen' || row.key === 'accessibility') && !requested[row.key] && (
                     <button
                       className="btn small"
                       disabled={busy !== null}
@@ -264,7 +209,7 @@ export function PermissionCenter({ mode, onClose, autoRequest = false }: Props) 
                     <button
                       className="btn small"
                       disabled={busy !== null}
-                      onClick={() => void openPermissionSettings(row.key)}
+                      onClick={() => void openPermissionSettings(row.key).catch(problem => setError(errText(problem)))}
                     >
                       Настройки
                     </button>
@@ -288,12 +233,10 @@ export function PermissionCenter({ mode, onClose, autoRequest = false }: Props) 
               </li>
             ))}
           </ul>
-          <p className="permission-note">
-            «Перепривязать» удаляет только старую TCC-запись Enki для выбранного
-            доступа и сразу запрашивает его заново. Это полезно после обновления
-            с adhoc-подписью, когда переключатель уже включён, но фактически не
-            действует.
-          </p>
+          {rows.some(row => row.canRebind) && <p className="permission-note">
+            Если после обновления переключатель включён, но доступ не работает, сначала нажмите «Проверить снова».
+            «Перепривязать» сбросит только выбранное разрешение Enki и запросит его заново.
+          </p>}
           {restartNeeded && (
             <div className="permission-restart" role="status">
               <span>
@@ -319,6 +262,9 @@ export function PermissionCenter({ mode, onClose, autoRequest = false }: Props) 
           {error}
         </p>
       )}
+      {status && ((requested.screen && status.screen_recording === false) || (requested.accessibility && status.accessibility === false)) && (
+        <p className="settings-notice" role="status">Если macOS не показала запрос, нажмите «Настройки» у нужного разрешения.</p>
+      )}
       {notice && (
         <p className="settings-notice" role="status">
           {notice}
@@ -328,13 +274,6 @@ export function PermissionCenter({ mode, onClose, autoRequest = false }: Props) 
       <footer className="permission-footer">
         {mode === "startup" ? (
           <>
-            <button
-              className="btn primary"
-              disabled={busy !== null || !status || !missing}
-              onClick={() => void requestAvailable()}
-            >
-              {busy === "all" ? "Запрашиваю…" : "Запросить доступные разрешения"}
-            </button>
             <button
               className="btn"
               disabled={busy !== null}
@@ -375,10 +314,10 @@ export function PermissionCenter({ mode, onClose, autoRequest = false }: Props) 
   );
 }
 
-/** Auto-open after an update or when a real screen/accessibility grant is absent. */
+/** Startup is read-only. Neither updates nor missing grants may interrupt chat. */
 export function PermissionRuntime() {
   const [open, setOpen] = useState(false);
-  const [autoRequested, setAutoRequested] = useState(false);
+  const [missing, setMissing] = useState('');
   useEffect(() => {
     if (!isNative() || platform() !== "macos") return;
     let cancelled = false;
@@ -386,12 +325,8 @@ export function PermissionRuntime() {
       void systemPermissionStatus()
         .then((status) => {
           if (cancelled) return;
-          const versionKey = "enki.permissions.checked-version";
-          const seen = localStorage.getItem(versionKey);
-          localStorage.setItem(versionKey, status.version);
-          if (shouldOpenPermissionCenter(status) || seen !== status.version) {
-            setAutoRequested(shouldOpenPermissionCenter(status));
-            setOpen(true);
+          if (shouldOpenPermissionCenter(status)) {
+            setMissing(permissionRows(status).filter(r => r.canRequest).map(r => r.title).join(', '));
           }
         })
         .catch(() => {});
@@ -401,11 +336,21 @@ export function PermissionRuntime() {
       window.clearTimeout(timer);
     };
   }, []);
-  return open ? (
-    <PermissionCenter
-      mode="startup"
-      autoRequest={autoRequested}
-      onClose={() => setOpen(false)}
-    />
-  ) : null;
+  useEffect(() => {
+    if (!missing) return;
+    let active = true;
+    const refresh = () => {
+      void systemPermissionStatus().then(status => {
+        if (active) setMissing(permissionRows(status).filter(r => r.canRequest).map(r => r.title).join(', '));
+      }).catch(() => {});
+    };
+    window.addEventListener('focus', refresh);
+    return () => { active = false; window.removeEventListener('focus', refresh); };
+  }, [missing]);
+  if (open) return <PermissionCenter mode="startup" onClose={() => setOpen(false)} />;
+  return missing ? <aside className="permission-reminder" role="status">
+    <span>macOS не подтвердила доступ: {missing}. Для чата он не нужен.</span>
+    <button className="btn small" onClick={() => { setMissing(''); setOpen(true); }}>Проверить</button>
+    <button className="btn small" onClick={() => setMissing('')}>Позже</button>
+  </aside> : null;
 }

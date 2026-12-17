@@ -38,6 +38,13 @@ export function describeMessageError(error: unknown): string {
   if (e.name === "MessageOutputLengthError") return "Достигнут лимит ответа модели. Можно сжать контекст и продолжить работу.";
   if (e.name === "MessageAbortedError") return "Ответ остановлен.";
   if (e.name === "ContextOverflowError") return "История превышает контекст модели. При переходе на меньшую модель сначала сожмите её предыдущей большой моделью через «Сжать сейчас». Полная история сохранена.";
+  const credential = /^Credential store read failed for ([\w.:-]{1,128}):\s*(CONFIG_AUTHORITY_BUSY|CREDENTIAL_CHANGED|CONFIG_VAULT_READ|CONFIG_VAULT_UNAVAILABLE)\b/i.exec(rawError(error).trim());
+  if (credential) {
+    const [,provider,code] = credential;
+    if (code === 'CONFIG_AUTHORITY_BUSY') return `Не удалось прочитать ключ для ${provider}: хранилище настроек Enki занято. Дождитесь завершения другой операции и повторите запрос. Менять разрешения экрана и управления не нужно.`;
+    if (code === 'CREDENTIAL_CHANGED') return `Ключ для ${provider} изменился во время чтения. Повторите запрос.`;
+    return `Не удалось получить ключ для ${provider}. Проверьте доступ Enki к системному хранилищу ключей и повторите запрос.`;
+  }
   if (isModelConnectionError(error)) {
     const detail = modelTransportDetail(error);
     if (detail === 'timeout') return 'API модели не ответило вовремя.';

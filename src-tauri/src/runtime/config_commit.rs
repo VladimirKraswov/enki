@@ -32,6 +32,7 @@ const MAX_OPEN_OPERATIONS: i64 = 4;
 const FILES: [&str; 3] = ["models.json", "settings.json", "keybindings.json"];
 const KINDS: [&str; 3] = ["api-key", "header", "credential"];
 
+const E_KEY_CHANGED: &str = "CREDENTIAL_CHANGED: ключ изменился во время чтения; повторите запрос";
 pub const E_REVISION: &str =
     "CONFIG_REVISION_CONFLICT: настройки изменились другим импортом; повторите перенос";
 pub const E_OPERATION: &str =
@@ -1287,12 +1288,28 @@ impl Authority {
             .map_err(db_err)?
             .flatten();
         let account = account.ok_or(E_SECRET_MISSING)?;
+        drop(open);
         let value = self
             .os
             .get(&account)
             .map_err(os_err)?
             .ok_or(E_SECRET_MISSING)?;
+        if head(&self.observe()?.db)? != (revision, generation) {
+            return Err(E_CHANGED.into());
+        }
         Ok(json!({ "value": value, "configRevision": revision }))
+    }
+
+    fn credential_binding(&self, provider: &str) -> Result<Option<(i64, Option<String>)>, String> {
+        self.observe()?
+            .db
+            .query_row(
+                "SELECT revision,account FROM credentials WHERE logical=?1",
+                [vault::provider_logical(provider)],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+            .map_err(db_err)
     }
 
     /// SDK CredentialStore read: versioned row first; with no row, the legacy
@@ -1303,30 +1320,28 @@ impl Authority {
             .as_str()
             .filter(|p| vault::valid_provider(p))
             .ok_or(E_SCHEMA)?;
-        let open = self.observe()?;
-        let row: Option<(i64, Option<String>)> = open
-            .db
-            .query_row(
-                "SELECT revision,account FROM credentials WHERE logical=?1",
-                [vault::provider_logical(provider)],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .optional()
-            .map_err(db_err)?;
-        Ok(match row {
+        // Keychain may wait for a human. Never keep the authority lease
+        // across this read. Revalidate the immutable ref and revision under
+        // a fresh lease (including revocation) before releasing any value.
+        let row = self.credential_binding(provider)?;
+        let result = match &row {
             Some((revision, None)) => {
                 json!({ "value": null, "revision": revision, "source": "deleted" })
             }
             Some((revision, Some(account))) => {
                 let value = self
                     .os
-                    .get(&account)
+                    .get(account)
                     .map_err(os_err)?
                     .ok_or(E_SECRET_MISSING)?;
                 json!({ "value": value, "revision": revision, "source": "versioned" })
             }
             None => self.legacy_credential(provider)?,
-        })
+        };
+        if self.credential_binding(provider)? != row {
+            return Err(E_KEY_CHANGED.into());
+        }
+        Ok(result)
     }
 
     fn legacy_credential(&self, provider: &str) -> Result<Value, String> {
@@ -1383,6 +1398,7 @@ impl Authority {
     /// Provider ids with a stored credential. Never reads a credential value:
     /// versioned rows plus the legacy index of providers without a row.
     pub fn credential_list(&self) -> Result<Value, String> {
+        let legacy = self.legacy_providers(&Default::default())?;
         let open = self.observe()?;
         let mut providers = std::collections::BTreeSet::new();
         let mut shadowed = std::collections::BTreeSet::new();
@@ -1403,7 +1419,7 @@ impl Authority {
             }
             shadowed.insert(provider);
         }
-        providers.extend(self.legacy_providers(&shadowed)?);
+        providers.extend(legacy.into_iter().filter(|id| !shadowed.contains(id)));
         Ok(json!({ "providers": providers }))
     }
 
@@ -1631,6 +1647,14 @@ impl Authority {
         }
         if !self.initialized() {
             if let Some(result) = self.uninitialized(method, params) {
+                if self.revoked() {
+                    return Err(E_REVOKED.into());
+                }
+                if matches!(method, "vault.credentialRead" | "vault.credentialList")
+                    && self.initialized()
+                {
+                    return Err(E_KEY_CHANGED.into());
+                }
                 return result;
             }
         }

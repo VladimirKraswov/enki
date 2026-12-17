@@ -175,16 +175,18 @@ pub fn system_permission_request(
         }
         match service.as_str() {
             "screen" => {
-                let granted = macos::request_screen_access();
+                let already = !rebind && macos::screen_access();
+                let granted = already || macos::request_screen_access();
                 Ok(json!({
                     "service": "screen",
                     "granted": granted,
                     "needs_settings": !granted,
-                    "needs_restart": granted,
+                    "needs_restart": granted && !already,
                 }))
             }
             "accessibility" => {
-                let granted = macos::request_accessibility_access();
+                let granted = (!rebind && macos::accessibility_access())
+                    || macos::request_accessibility_access();
                 Ok(json!({
                     "service": "accessibility",
                     "granted": granted,

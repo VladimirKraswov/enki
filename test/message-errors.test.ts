@@ -8,6 +8,14 @@ const error = { name: "APIError", data: { message: raw, isRetryable: true,
 const failed: AssistantMessage = { id: "a", sessionID: "s", role: "assistant", time: { created: 1 }, error };
 const user: UserMessage = { id: "u", sessionID: "s", role: "user", time: { created: 2 } };
 
+it('explains a busy credential store without blaming permissions or leaking the underlying detail',()=>{
+  const text=describeMessageError({data:{message:'Credential store read failed for kz-codex: CONFIG_AUTHORITY_BUSY: private detail'}});
+  expect(text).toContain('kz-codex');expect(text).toContain('занято');expect(text).toContain('повторите запрос');
+  expect(text).not.toMatch(/private detail|CONFIG_AUTHORITY|Credential store/);
+  expect(describeMessageError('Credential store read failed for kz-codex: CONFIG_VAULT_READ')).toContain('системному хранилищу');
+  expect(describeMessageError('CONFIG_AUTHORITY_BUSY: write')).toBe('CONFIG_AUTHORITY_BUSY: write');
+});
+
 it("explains a loopback model transport failure without exposing private URL data", () => {
   expect(isModelConnectionError(error)).toBe(true);
   const text = describeMessageError(error);

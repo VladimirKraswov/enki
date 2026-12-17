@@ -21,10 +21,16 @@ const OAUTH: &str = "{\"type\":\"oauth\",\"access\":\"SENTINEL-access\",\"refres
 struct MemoryOs {
     values: Mutex<HashMap<String, String>>,
     fail_set: AtomicBool,
+    after_read: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 impl SecretOs for MemoryOs {
     fn get(&self, account: &str) -> Result<Option<String>, VaultError> {
-        Ok(self.values.lock().unwrap().get(account).cloned())
+        let result = self.values.lock().unwrap().get(account).cloned();
+        let callback = self.after_read.lock().unwrap().take();
+        if let Some(callback) = callback {
+            callback();
+        }
+        Ok(result)
     }
     fn set(&self, account: &str, value: &str) -> Result<(), VaultError> {
         if self.fail_set.load(Ordering::SeqCst) {
@@ -1094,6 +1100,24 @@ fn hold_authority_lock(f: &Fixture) -> (Holder, std::thread::JoinHandle<()>) {
     held.recv_timeout(Duration::from_secs(30))
         .expect("own fixture holds the authority lock");
     (holder, reader)
+}
+
+#[test]
+fn vault_prompt_does_not_hold_authority_or_return_rotated_keys() {
+    let f = fixture("prompt-lock");
+    let a = f.authority("gen-1");
+    cas_on(&a, "cas-0000000000000001", 0, json!("old")).unwrap();
+    let other = f
+        .authority("gen-1")
+        .with_lock_deadline(Duration::from_millis(250));
+    *f.os.after_read.lock().unwrap() = Some(Box::new(move || {
+        // Simulate unrelated settings access while the OS key dialog waits.
+        other.current().expect("OS read must not block settings");
+        cas_on(&other, "cas-0000000000000002", 1, json!("new")).unwrap();
+    }));
+    let params = json!({"providerId":"prov"});
+    assert_eq!(a.credential_read(&params).unwrap_err(), E_KEY_CHANGED);
+    assert_eq!(a.credential_read(&params).unwrap()["value"], "new");
 }
 
 #[test]

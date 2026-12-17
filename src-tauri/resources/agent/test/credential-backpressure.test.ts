@@ -20,6 +20,7 @@ function native(capacity = 2) {
         if (active > capacity) throw Error("native broker capacity exceeded");
         await Promise.resolve(); // an IPC reply cannot arrive in the dispatching stack
         if (id === "held") await held;
+        if (id === 'busy' || (id === 'temporary' && seen.length === 1)) throw Error('CONFIG_AUTHORITY_BUSY: fixture');
         if (id === "failure") throw Error("vault unavailable");
         return { value: id === "missing" ? null : JSON.stringify({ type: "api_key", key: `fixture-${id}` }), revision: 1 } as T;
       } finally { active--; }
@@ -49,6 +50,14 @@ test("cancelling a queued read prevents its dispatch without releasing the activ
   expect(f.seen).not.toContain("cancelled");
   f.release(); await first; await last;
   expect(f.seen).toEqual(["held", "last"]);
+});
+
+test('only a busy read is retried once, never an OS denial',async()=>{
+  const f=native(),store=new VaultCredentialStore(f.broker);
+  expect(await store.read('temporary')).toEqual({type:'api_key',key:'fixture-temporary'});
+  await expect(store.read('busy')).rejects.toThrow('CONFIG_AUTHORITY_BUSY');
+  await expect(store.read('failure')).rejects.toThrow('vault unavailable');
+  expect(f.seen).toEqual(['temporary','temporary','busy','busy','failure']);
 });
 
 test("a failed vault read stays an error and does not poison later reads", async () => {

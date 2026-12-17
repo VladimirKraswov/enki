@@ -50,8 +50,19 @@ const lanes = new WeakMap<Broker, ReadLane>();
 export function readCredential(broker: Broker, providerId: string, signal: AbortSignal | undefined, preflight: () => void): Promise<{ value: string | null; revision: number }> {
   let lane = lanes.get(broker);
   if (!lane) { lane = new ReadLane(); lanes.set(broker, lane); }
-  return lane.run(() => {
-    preflight();
-    return broker.call<{ value: string | null; revision: number }>("vault.credentialRead", { providerId }, signal, TIMEOUT_MS);
+  return lane.run(async () => {
+    const read = (timeout: number) => {
+      signal?.throwIfAborted();
+      preflight();
+      return broker.call<{ value: string | null; revision: number }>('vault.credentialRead', { providerId }, signal, timeout);
+    };
+    const until=Date.now()+TIMEOUT_MS;
+    try { return await read(TIMEOUT_MS); }
+    catch (error) {
+      // Only a refused read can be retried. Never retry OS denial, CAS or a model turn.
+      const remaining=until-Date.now();
+      if (!(error instanceof Error) || !/^CONFIG_AUTHORITY_BUSY:/.test(error.message) || remaining < 3500) throw error;
+      return read(remaining);
+    }
   }, signal);
 }
