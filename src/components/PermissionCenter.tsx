@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { isNative, platform } from "../native/platform";
 import { hasActiveSessions } from "../state/activity";
 import { store } from "../state/store";
+import { takeFolderRecovery } from '../permissions/projectAccess';
 import {
   openPermissionSettings,
   permissionRows,
@@ -18,6 +19,7 @@ import {
 type Props = {
   mode: "startup" | "settings";
   onClose?: () => void;
+  attempted?: ReadonlySet<string>;
 };
 
 function errText(error: unknown): string {
@@ -42,7 +44,7 @@ function stateLabel(row: PermissionRow): string {
  * grant: it shows the preflight result, asks only where an official API exists,
  * and sends the user to the exact Settings pane for the manual ones.
  */
-export function PermissionCenter({ mode, onClose }: Props) {
+export function PermissionCenter({ mode, onClose, attempted }: Props) {
   const [status, setStatus] = useState<SystemPermissionStatus | null>(null);
   const [microphone, setMicrophone] = useState<MicrophoneState>("unknown");
   const [busy, setBusy] = useState<string | null>(null);
@@ -50,7 +52,7 @@ export function PermissionCenter({ mode, onClose }: Props) {
   const [notice, setNotice] = useState("");
   const [restartNeeded, setRestartNeeded] = useState(false);
   const check = useRef(0);
-  const [requested, setRequested] = useState<Partial<Record<'screen'|'accessibility', boolean>>>({});
+  const [requested, setRequested] = useState<Partial<Record<'screen'|'accessibility', boolean>>>({screen:attempted?.has('screen'),accessibility:attempted?.has('accessibility')});
   const native = isNative();
   const mac = platform() === "macos";
   const active = hasActiveSessions(store.getSnapshot()) || store.getSnapshot().ui.sending;
@@ -314,43 +316,80 @@ export function PermissionCenter({ mode, onClose }: Props) {
   );
 }
 
-/** Startup is read-only. Neither updates nor missing grants may interrupt chat. */
+/** One foreground permission flow at a time. Never reset grants on startup. */
 export function PermissionRuntime() {
   const [open, setOpen] = useState(false);
   const [missing, setMissing] = useState('');
+  const [problem, setProblem] = useState('');
+  const attempted = useRef(new Set<string>());
+  const dismissed = useRef(false);
   useEffect(() => {
-    if (!isNative() || platform() !== "macos") return;
-    let cancelled = false;
-    const timer = window.setTimeout(() => {
-      void systemPermissionStatus()
-        .then((status) => {
-          if (cancelled) return;
-          if (shouldOpenPermissionCenter(status)) {
-            setMissing(permissionRows(status).filter(r => r.canRequest).map(r => r.title).join(', '));
-          }
-        })
-        .catch(() => {});
-    }, 1200);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
+    if (!isNative() || platform() !== 'macos') return;
+    let cancelled=false, running=false, started=false, finished=false;
+    let waitingForReturn=false, pendingFocus=false, pendingDenial=false;
+    let recovery: (()=>void) | undefined;
+    let timer: number;
+    const foreground=()=>!cancelled && document.visibilityState==='visible' && document.hasFocus();
+    const advance=async(returned:boolean)=>{
+      if (!foreground() || (waitingForReturn && !returned)) return;
+      if (running) { pendingFocus ||= returned; pendingDenial ||= !returned; return; }
+      waitingForReturn=false;
+      running=true;
+      try {
+        if (recovery) {
+          if (!returned) return;
+          const retry=recovery; recovery=undefined; retry();
+        }
+        const state=store.getSnapshot();
+        recovery=takeFolderRecovery(state.runtime?.host==='local'?state.directory:undefined);
+        if (recovery) {
+          waitingForReturn=true;
+          await openPermissionSettings('files');
+          return;
+        }
+        if (!started || finished || dismissed.current) return;
+        const status=await systemPermissionStatus();
+        if (!foreground()) return;
+        const rows=permissionRows(status).filter(row=>row.canRequest);
+        setMissing(rows.map(row=>row.title).join(', '));
+        if (!shouldOpenPermissionCenter(status)) { finished=true; return; }
+        const service=rows.find(row=>!attempted.current.has(row.key))?.key;
+        if (service!=='screen' && service!=='accessibility') return;
+        attempted.current.add(service);
+        const result=await requestSystemPermission(service,false);
+        if (!foreground()) return;
+        if (result.granted) timer=window.setTimeout(()=>void advance(false),250);
+        else if (result.needs_settings && !pendingFocus) {
+          waitingForReturn=true;
+          await openPermissionSettings(service);
+        }
+      } catch (error) {
+        if (!cancelled) setProblem(`Не удалось проверить доступ macOS: ${errText(error)}`);
+      } finally {
+        running=false;
+        if (pendingFocus || pendingDenial) {
+          const returnedDuringCall=pendingFocus;
+          pendingFocus=pendingDenial=false;
+          queueMicrotask(()=>void advance(returnedDuringCall));
+        }
+      }
+    };
+    const focus=()=>void advance(true);
+    const denied=()=>void advance(false);
+    window.addEventListener('focus',focus);
+    window.addEventListener('enki-folder-denied',denied);
+    timer=window.setTimeout(()=>{started=true;void advance(false);},1200);
+    return ()=>{
+      cancelled=true;window.clearTimeout(timer);
+      window.removeEventListener('focus',focus);
+      window.removeEventListener('enki-folder-denied',denied);
     };
   }, []);
-  useEffect(() => {
-    if (!missing) return;
-    let active = true;
-    const refresh = () => {
-      void systemPermissionStatus().then(status => {
-        if (active) setMissing(permissionRows(status).filter(r => r.canRequest).map(r => r.title).join(', '));
-      }).catch(() => {});
-    };
-    window.addEventListener('focus', refresh);
-    return () => { active = false; window.removeEventListener('focus', refresh); };
-  }, [missing]);
-  if (open) return <PermissionCenter mode="startup" onClose={() => setOpen(false)} />;
-  return missing ? <aside className="permission-reminder" role="status">
-    <span>macOS не подтвердила доступ: {missing}. Для чата он не нужен.</span>
-    <button className="btn small" onClick={() => { setMissing(''); setOpen(true); }}>Проверить</button>
-    <button className="btn small" onClick={() => setMissing('')}>Позже</button>
+  if (open) return <PermissionCenter mode="startup" attempted={attempted.current} onClose={() => setOpen(false)} />;
+  const dismiss=()=>{dismissed.current=true;setMissing('');setProblem('');};
+  return missing || problem ? <aside className="permission-reminder" role="status">
+    <span>{problem || `macOS не подтвердила доступ: ${missing}. Для чата он не нужен.`}</span>
+    <button className="btn small" onClick={() => { dismiss(); setOpen(true); }}>Проверить</button>
+    <button className="btn small" onClick={dismiss}>Позже</button>
   </aside> : null;
 }

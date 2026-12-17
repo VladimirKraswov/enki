@@ -9,6 +9,7 @@ import { PromptQueueController } from "./promptQueue";
 import { acknowledged, blobToDataUrl, installationId, pruneQueues, queueCutoverItems, unaddressableQueueItems } from "./cutover";
 import { errText } from "./errors";
 import { SubmissionLifecycle, type Submission } from "./submission";
+import { noteFolderDenial } from '../permissions/projectAccess';
 import { projectErrorText } from "../api/projectError";
 import type { MessagePart, Project } from '../api/types';
 import { initialState } from './initial';
@@ -1311,7 +1312,11 @@ class Store {
   }
 
   private noteProjectFailure(error: unknown): void {
-    // The runtime classifies project failures and pauses its own queue; this only reports.
+    const {directory,runtime}=this.state, gen=this.directoryGeneration, backend=this.backend;
+    if (directory) noteFolderDenial(error,runtime?.host==='local',directory,'snapshot',()=>{
+      if (gen===this.directoryGeneration && backend===this.backend && this.state.directory===directory && this.state.connection.statusError)
+        void this.retryProjectAccess().catch(e=>this.patchUi({toast:projectErrorText(e)}));
+    });
     this.mutate(s => ({ connection: { ...s.connection, statusError: projectErrorText(error) } }));
   }
 

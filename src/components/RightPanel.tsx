@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FileEntry, SessionDiffFile } from "../api/types";
 import { store, useAppSelector, errText } from "../state/store";
+import { noteFolderDenial } from '../permissions/projectAccess';
+import { ApiError } from '../api/http';
+import { projectErrorText } from '../api/projectError';
 import type { AppState } from "../state/types";
 import type { RuntimeClient } from "../agent/runtime/client";
 import { sessionPatchFiles } from "../state/chatReducer";
@@ -290,7 +293,14 @@ function FilesTab() {
         setEntries(sorted);
         setPath(dir);
       } catch (e) {
-        if (gen === reqGen.current) setError(errText(e));
+        if (gen !== reqGen.current) return;
+        setError(e instanceof ApiError && e.filesystemDenied ? projectErrorText(e) : errText(e));
+        const current=store.getSnapshot();
+        if (current.directory===s.directory && store.client===client) {
+          noteFolderDenial(e,current.runtime?.host==='local',s.directory,'files',()=>{
+            if (gen===reqGen.current && store.client===client && store.getSnapshot().directory===s.directory) void loadDir(dir);
+          });
+        }
       } finally {
         if (gen === reqGen.current) setLoading(false);
       }
@@ -300,6 +310,7 @@ function FilesTab() {
 
   useEffect(() => {
     void loadDir("");
+    return () => { reqGen.current++; };
   }, [loadDir]);
 
   const openFile = async (entry: FileEntry) => {
