@@ -11,6 +11,7 @@ import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "rea
 import { version as appVersion } from "../../package.json";
 import { store, useAppState } from "../state/store";
 import { ACCENTS, DEFAULT_APPEARANCE } from "../state/appearance";
+const LiveSettings = lazy(() => import('./LiveSettings'));
 import { defaultAsr, getAsrKey, setAsrKey, validateAsr } from "../voice/asr";
 import { ComputerSettings } from "./ComputerSettings";
 import { PermissionCenter } from "./PermissionCenter";
@@ -156,6 +157,7 @@ export function SettingsScreen() {
         {imagesVisited && <div hidden={section !== "images"}><Suspense fallback={<p>Загрузка настроек…</p>}><ImageGenerationSettings onDirtyChange={setImagesDirty}/></Suspense></div>}
         {section === "voice" && <>
           <p className="settings-intro">Диктовка распознаёт речь и добавляет текст в черновик сообщения.</p>
+          <Suspense fallback={null}><LiveSettings settings={asr}/></Suspense>
           <Group title="Распознавание речи"><Row title="URL распознавания" description="Полный адрес ASR API, совместимого с OpenAI."><input aria-label="URL распознавания" spellCheck={false} value={asr.endpoint} onChange={e => { setAsr({ ...asr, endpoint: e.target.value }); setKey(getAsrKey(e.target.value)); }}/></Row><Row title="Модель"><input aria-label="Модель ASR" value={asr.model} onChange={e => setAsr({ ...asr, model: e.target.value })}/></Row><Row title="Язык" description="Например, ru. Пустое значение — автоматический выбор."><input aria-label="Язык ASR" value={asr.language} onChange={e => setAsr({ ...asr, language: e.target.value })}/></Row><Row title="API-ключ" description="Только если сервис требует авторизацию. Хранится до закрытия приложения."><input aria-label="API-ключ ASR" type="password" autoComplete="off" placeholder="Необязательно" value={key} onChange={e => setKey(e.target.value)}/></Row></Group>
 
           <div className="settings-actions"><button className="btn" disabled={!voiceDirty} onClick={() => { setAsr(s.prefs.asr ?? defaultAsr); const original = getAsrKey(s.prefs.asr?.endpoint ?? ""); setKey(original); setSavedKey(original); setError(""); }}>Отменить изменения</button><button className="btn primary" disabled={!voiceDirty} onClick={() => { const problem = asr.endpoint.trim() ? validateAsr(asr) : null; if (problem) { setError(problem); return; } const next = { ...asr, endpoint: asr.endpoint.trim(), model: asr.model.trim() }; store.setAsr(next); setAsr(next); setAsrKey(next.endpoint, key); setSavedKey(key); setError(""); setNotice("Настройки диктовки сохранены."); }}>Сохранить диктовку</button></div>

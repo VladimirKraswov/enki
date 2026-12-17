@@ -11,7 +11,7 @@ export class VoiceTiming {
     private clipStarted: number;
     private noise = 0.002;
     private speechInClip = false;
-    constructor(now: number) { this.lastSample = now; this.clipStarted = now; this.speechInClip = false; }
+    constructor(now: number, private live = false) { this.lastSample = now; this.clipStarted = now; this.speechInClip = false; }
     sample(now: number, rms: number | null) {
         // Wall-clock gaps (sleep/background throttling) are not observed silence.
         const elapsed = Math.min(1000, Math.max(0, now - this.lastSample));
@@ -28,9 +28,10 @@ export class VoiceTiming {
             }
         }
         const age = now - this.clipStarted;
+        const pause=this.live ? 420 : PAUSE_MS;
         return { level: rms ?? 0, silence: this.silence, stop: this.silence >= SILENCE_STOP_MS,
-            rotate: age >= HARD_CLIP_MS || (this.speechInClip && age >= MIN_PHRASE_MS && this.silence >= PAUSE_MS),
-            overlap: this.silence < PAUSE_MS };
+            rotate: age >= (this.live ? 5500 : HARD_CLIP_MS) || (this.speechInClip && age >= (this.live ? 1500 : MIN_PHRASE_MS) && this.silence >= pause),
+            overlap: this.silence < pause };
     }
     rotated(now: number) { this.clipStarted = now; this.speechInClip = false; }
 }

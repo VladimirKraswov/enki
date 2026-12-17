@@ -1,3 +1,4 @@
+import { LivePreview, type Preview } from './live';
 import type { AsrSettings } from './asr';
 import { dictationJournal, dictationScope, type DictationSegment, type DictationStorage } from './journal';
 import { OVERLAP_MS, VoiceTiming } from './segmenter';
@@ -16,6 +17,7 @@ export const activeDictationSegments = () => new Set([...captures].flatMap(c => 
 /** Updates/normal quit await audio persistence, never an ASR network roundtrip. */
 export async function flushDictationCapture() { await Promise.all([...captures].map(c => c.finish())); await dictationJournal.flush(); }
 export interface CaptureCallbacks {
+    preview?(value:Preview):void;
     ready?(): void;
     interrupted?(): void;
     progress(seconds: number, level: number, vadAvailable: boolean): void;
@@ -51,6 +53,7 @@ export class SegmentedCapture {
     private finishing?: Promise<void>;
     private started = Date.now();
     private timing = new VoiceTiming(this.started);
+    private preview?:LivePreview;
     private sequence = 0;
     private group = crypto.randomUUID();
     constructor(private input: MediaStream, private audio: AudioContext | null, private storage: DictationStorage, private workspace: string, private draft: string, private settings: AsrSettings, private callbacks: CaptureCallbacks) { }
@@ -76,6 +79,14 @@ export class SegmentedCapture {
                 track.addEventListener?.('ended', this.invalidateInput);
             }
             this.current = this.create(false);
+            if (this.callbacks.preview && this.settings.livePreview && this.audio) {
+                try {
+                    this.preview=new LivePreview(this.callbacks.preview);
+                    this.preview.begin(this.current.segment.id);
+                    this.preview.attach(this.audio,this.input);
+                    this.timing=new VoiceTiming(this.started,true);
+                } catch { this.preview?.close(); this.preview=undefined; }
+            }
             this.timer = setInterval(() => this.tick(), 50);
         }
         catch (error) {
@@ -126,7 +137,7 @@ export class SegmentedCapture {
             });
         };
         try {
-            recorder.start(1000);
+            recorder.start(this.settings.livePreview ? 400 : 1000);
         }
         catch (error) {
             this.clips.delete(clip);
@@ -178,6 +189,7 @@ export class SegmentedCapture {
                 // Begin the next encoder BEFORE stopping the previous one. A short
                 // overlap at forced cuts protects phonemes; pause boundaries need none.
                 const next = this.current = this.create(state.overlap);
+                this.preview?.begin(next.segment.id);
                 this.timing.rotated(now);
                 const stop = () => {
                     this.overlapTimer = undefined;
@@ -205,6 +217,7 @@ export class SegmentedCapture {
     private release() {
         if (this.released) return;
         this.released = true;
+        this.preview?.close();
         if (this.timer)
             clearInterval(this.timer);
         if (this.overlapTimer)

@@ -1,3 +1,4 @@
+import { technicalSpeech } from './live';
 import { transcribeAudio } from './asr';
 import { isDigitalSilence } from './silence';
 import type { DictationSegment, DictationStorage } from './journal';
@@ -114,7 +115,7 @@ export class TranscriptionQueue {
                     const text = silent ? '' : await this.transcribe(audio, segment.settings, this.cancel.signal, { allowEmpty: true });
                     if (this.disposed)
                         return;
-                    segment.text = withoutOverlap(this.delivery.tail(segment), text, segment.overlap);
+                    segment.text = withoutOverlap(this.delivery.tail(segment), segment.settings.livePreview ? technicalSpeech(text) : text, segment.overlap);
                     await this.storage.put(segment);
                 }
                 if (this.disposed)

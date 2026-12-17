@@ -208,6 +208,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             asr::transcribe_audio,
+            asr::giga_preview_available,
             images::image_settings,
             images::image_asset,
             images::image_export,

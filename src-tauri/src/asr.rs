@@ -58,6 +58,7 @@ async fn transcribe(
         .file_name(filename)
         .mime_str(&mime)
         .map_err(|_| "Некорректный формат".to_string())?;
+    let preview = model == "gigaam-v4-preview";
     let mut form = multipart::Form::new()
         .part("file", part)
         .text("model", model)
@@ -66,7 +67,7 @@ async fn transcribe(
         form = form.text("language", language);
     }
     let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(120))
+        .timeout(Duration::from_secs(if preview { 3 } else { 120 }))
         .connect_timeout(Duration::from_secs(10))
         .redirect(reqwest::redirect::Policy::none())
         .build()
@@ -112,6 +113,18 @@ fn http_error(status: u16) -> String {
         _ => "Не удалось распознать аудиофрагмент.",
     };
     format!("ASR HTTP {status}. {hint}")
+}
+
+/// Device-local opt-in marker, never copied with preferences or updates.
+#[tauri::command]
+pub fn giga_preview_available(window: tauri::WebviewWindow) -> bool {
+    cfg!(target_os = "macos")
+        && window.label() == "main"
+        && crate::paths::app_data_dir().is_ok_and(|root| {
+            root.join("giga-preview.enabled")
+                .symlink_metadata()
+                .is_ok_and(|m| m.is_file())
+        })
 }
 
 // Keep the released Tauri IPC argument names compatible with existing callers.

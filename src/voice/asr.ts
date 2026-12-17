@@ -3,6 +3,7 @@ export interface AsrSettings {
   endpoint: string;
   model: string;
   language: string;
+  livePreview?: boolean;
 }
 export const defaultAsr: AsrSettings = {
   endpoint: "http://192.168.31.59:8080/api/asr/v1/audio/transcriptions",

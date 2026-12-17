@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { store } from '../state/store';
 import { draftKey } from '../state/prefs';
+import { useLiveCapture, type Preview } from '../voice/live';
 import { defaultAsr, validateAsr } from '../voice/asr';
 import { captureErrorMessage, micUnavailableMessage } from '../voice/captureError';
 import { activeDictationSegments, SegmentedCapture } from '../voice/capture';
@@ -21,6 +22,7 @@ export function VoiceInput({ disabled, onActiveChange, draftTarget, holdForRecov
     const [phase, setPhase] = useState<Phase>('idle');
     const [error, setError] = useState('');
     const [recognitionError, setRecognitionError] = useState('');
+    const [preview,setPreview]=useState<Preview|null>(null);
     const [seconds, setSeconds] = useState(0);
     const [pending, setPending] = useState<DictationSegment[]>([]);
     const [noVad, setNoVad] = useState(false);
@@ -53,7 +55,10 @@ export function VoiceInput({ disabled, onActiveChange, draftTarget, holdForRecov
         if (queue.current)
             return queue.current;
         queue.current = new TranscriptionQueue(dictationJournal, scope, {
-            append: (segment, text) => store.appendDictation(segment.workspace, segment.draft, text, segment.id),
+            append: async (segment, text) => {
+                await store.appendDictation(segment.workspace, segment.draft, text, segment.id);
+                if (alive.current && currentScope.current===scope) setPreview(old=>old?.id===segment.id?null:old);
+            },
             refine: draftTarget === undefined ? (segment, expected, replacement) => {
                 if (alive.current && currentScope.current === scope)
                     store.refineDictation(segment.workspace, segment.draft, expected, replacement);
@@ -98,7 +103,7 @@ export function VoiceInput({ disabled, onActiveChange, draftTarget, holdForRecov
         // Captured audio belongs to the original draft; navigating never moves it.
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [scope]);
-    useEffect(() => { setPhase('idle'); setPending([]); setError(''); setRecognitionError(''); }, [scope]);
+    useEffect(() => { setPhase('idle'); setPreview(null); setPending([]); setError(''); setRecognitionError(''); }, [scope]);
     const finish = () => {
         if (capture.current) {
             setPhase('transcribing');
@@ -131,6 +136,8 @@ export function VoiceInput({ disabled, onActiveChange, draftTarget, holdForRecov
             setError(micUnavailableMessage());
             return;
         }
+        delete settings.livePreview;
+        setPreview(null);
         const operation = ++epoch.current, active = () => alive.current && epoch.current === operation && currentScope.current === scope;
         setError(''); setRecognitionError('');
         setSeconds(0); level.current = 0;
@@ -156,6 +163,7 @@ export function VoiceInput({ disabled, onActiveChange, draftTarget, holdForRecov
         try {
             // Journal and recovery check first: a pending dictation must not be
             // followed by an open microphone. Then the microphone opens at once.
+            if (draftTarget===undefined && await useLiveCapture(settings)) settings.livePreview=true;
             await dictationJournal.ready();
             storageReady = true;
             const saved = await dictationJournal.list(scope);
@@ -189,6 +197,7 @@ export function VoiceInput({ disabled, onActiveChange, draftTarget, holdForRecov
             setPhase('preparing');
             const work = processor();
             const recording = new SegmentedCapture(stream, context, dictationJournal, workspace, key, settings, {
+                preview: value=>{if(active())setPreview(value);},
                 ready: () => { if (active()) setPhase('recording'); },
                 interrupted: () => { if (active()) setPhase(previous => previous === 'recording' ? 'preparing' : previous); },
                 progress: (time, amplitude, vad) => { if (active()) {
@@ -267,6 +276,7 @@ export function VoiceInput({ disabled, onActiveChange, draftTarget, holdForRecov
         {phase === 'idle' && <button type="button" className="icon-btn" aria-label="Удалить сохранённую диктовку" onClick={() => void discard()}><Icon name="close"/></button>}
       </div>}
     </div>}
+    {preview && key===selectedKey && phase!=='idle' && <div className="voice-preview" aria-label="Предварительное распознавание" dir="auto">{preview.text}</div>}
     {phase === 'idle' ? <button className="icon-btn" title="Надиктовать" aria-label="Надиктовать" disabled={disabled || pending.length > 0} onClick={() => void start()}><Icon name="mic"/></button> :
             <div className="voice-recording" role="status" aria-label="Надиктовка">
         {phase === 'recording' ? <>

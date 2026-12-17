@@ -1,5 +1,13 @@
 # CPU GigaAM service
 
+## Optional preview pilot
+
+`live_preview.py` is a separate service, not a replacement for `server.py`. Uses the same transcribe.cpp library, Python bindings, `developer_terms.py` and `GIGAAM_MODEL` v4 file, with two independent CPU model instances (6 threads each). `PREVIEW_HOST` defaults to loopback on port 18089. Set `PREVIEW_CLIENT` to the participating workstation IP. Only for a trusted LAN: source filtering is not authentication, HTTP audio is not encrypted. No audio or text logs. For rollback disable `enki-live-pilot` and turn the option off locally. The main service never depends on the pilot.
+
+The main-window switch in Settings → Dictation is shown only on a Mac opted in with an empty regular `giga-preview.enabled` file in the Enki data directory. Off by default, localStorage only, standard Russian endpoint only. Every ~500 ms a bounded PCM snapshot (at most six seconds, one outstanding request per capture) is recognised independently; this is incremental re-decoding, not streaming decoder state. After three errors the preview stops for this recording. The normal journal retains the authoritative audio, and only final text enters the editable draft. Live mode uses earlier pause detection and conservative developer-term normalization.
+
+## Primary service
+
 CT201 currently runs **GigaAM v4 E2E RNN-T Q8_0** with transcribe.cpp v0.6.0
 on CPU (8 threads); the previous v3 runtime and weights remain available for
 rollback. The service drop-in `60-enki-gigaam-v4.conf` selects an isolated native
