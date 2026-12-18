@@ -34,6 +34,11 @@ export class SegmentedCapture {
     private overlapTimer?: ReturnType<typeof setTimeout>;
     private analyser?: AnalyserNode;
     private values?: Uint8Array<ArrayBuffer>;
+    private samples?: Float32Array<ArrayBuffer>;
+    private signalFrames = 0;
+    private needsSignal() {
+        return !!this.samples && this.audio?.state === 'running' && this.signalFrames < 3;
+    }
     private ended = false;
     private released = false;
     private checkpointReady = false;
@@ -42,6 +47,7 @@ export class SegmentedCapture {
     private tracks: MediaStreamTrack[] = [];
     private invalidateInput = () => {
         this.inputEpoch++;
+        this.signalFrames = 0;
         this.checkpointReady = false;
         if (this.ready && !this.ended) {
             this.ready = false;
@@ -67,6 +73,8 @@ export class SegmentedCapture {
                 this.analyser.fftSize = 1024;
                 this.audio.createMediaStreamSource(this.input).connect(this.analyser);
                 this.values = new Uint8Array(this.analyser.fftSize);
+                if (typeof this.analyser.getFloatTimeDomainData === 'function')
+                    this.samples = new Float32Array(this.analyser.fftSize);
             }
         }
         catch {
@@ -115,7 +123,9 @@ export class SegmentedCapture {
             // A checkpoint produced while the microphone was muted must not
             // make "ready" light up just because the track subsequently unmutes.
             const epoch = this.inputEpoch;
-            if (this.inputLive()) void clip.writes.then(() => {
+            // Container bytes alone may be a header or encoded startup silence.
+            // Require a new checkpoint *after* the input has begun moving.
+            if (this.inputLive() && !this.needsSignal()) void clip.writes.then(() => {
                 if (!this.ended && !this.failing && clip === this.current && clip.recorder.state === 'recording'
                     && this.inputEpoch === epoch && this.inputLive()) {
                     this.checkpointReady = true;
@@ -152,7 +162,7 @@ export class SegmentedCapture {
     }
     private notifyReady() {
         if (this.ready || this.ended || this.failing || !this.checkpointReady) return;
-        if (!this.inputLive()) return;
+        if (!this.inputLive() || this.needsSignal()) return;
         this.ready = true;
         this.callbacks.ready?.();
     }
@@ -167,15 +177,26 @@ export class SegmentedCapture {
         this.notifyReady();
         if (this.ready) this.inputUnavailableSince = undefined;
         if (!this.ready && now - (this.inputUnavailableSince ?? this.started) >= 8000) {
-            this.fail(Error('Микрофон не начал передавать звук. Проверьте устройство и попробуйте снова.'));
+            this.fail(Error('Микрофон не начал передавать звук. Выберите другой вход в «Настройки → Диктовка» и попробуйте снова.'));
             return;
         }
         let rms: number | null = null;
         if (this.analyser && this.values && this.audio?.state !== 'suspended' && this.audio?.state !== 'closed') {
-            this.analyser.getByteTimeDomainData(this.values);
             let sum = 0;
-            for (const value of this.values)
-                sum += ((value - 128) / 128) ** 2;
+            if (this.samples) {
+                this.analyser.getFloatTimeDomainData(this.samples);
+                let low=Infinity, high=-Infinity;
+                for (const value of this.samples) {
+                    sum+=value*value;
+                    low=Math.min(low,value); high=Math.max(high,value);
+                }
+                // Ambient noise is enough; do not wait for speech or trim audio.
+                if (!this.ready && this.signalFrames < 3)
+                    this.signalFrames = this.inputLive() && high-low >= 1/65536 ? this.signalFrames+1 : 0;
+            } else {
+                this.analyser.getByteTimeDomainData(this.values);
+                for (const value of this.values) sum += ((value - 128) / 128) ** 2;
+            }
             rms = Math.sqrt(sum / this.values.length);
         }
         const state = this.timing.sample(now, rms);

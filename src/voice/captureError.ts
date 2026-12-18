@@ -53,6 +53,8 @@ export function captureErrorMessage(
     case "PermissionDeniedError":
     case "SecurityError":
       return `${permissionHint(host)} Если доступ уже включён, перезапустите приложение; если ошибка повторится — установите последнюю версию Enki.`;
+    case 'OverconstrainedError':
+      return 'Выбранный микрофон недоступен. В «Настройки → Диктовка» выберите другой микрофон или системный вход.';
     case "NotFoundError":
     case "DevicesNotFoundError":
       return `Микрофон не найден. Подключите его или выберите устройство ввода в ${soundSettingsHint(host)}.`;

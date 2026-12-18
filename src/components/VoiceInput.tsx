@@ -8,6 +8,7 @@ import { activeDictationSegments, SegmentedCapture } from '../voice/capture';
 import { dictationJournal, dictationScope, type DictationSegment } from '../voice/journal';
 import { TranscriptionQueue } from '../voice/transcriptionQueue';
 import { asrRetryFailure, failureText } from '../ui/failure';
+import { microphoneConstraints } from '../voice/microphone';
 import { VoiceWaveform } from './VoiceWaveform';
 import { Icon } from './Icon';
 type Phase = 'idle' | 'requesting' | 'preparing' | 'recording' | 'transcribing';
@@ -174,7 +175,7 @@ export function VoiceInput({ disabled, onActiveChange, draftTarget, holdForRecov
             }
             if (!active()) { void context?.close().catch(() => { }); return; }
             // Start the real recorder as soon as microphone access is granted.
-            streamPromise = navigator.mediaDevices.getUserMedia({ audio: { channelCount: {ideal:1}, echoCancellation: true, noiseSuppression: true }, video: false });
+            streamPromise = navigator.mediaDevices.getUserMedia(microphoneConstraints());
             streamPromise.catch(() => undefined);
             try {
                 stream = await streamPromise;
@@ -278,7 +279,7 @@ export function VoiceInput({ disabled, onActiveChange, draftTarget, holdForRecov
         {phase === 'idle' && <button type="button" className="icon-btn" aria-label="Удалить сохранённую диктовку" onClick={() => void discard()}><Icon name="close"/></button>}
       </div>}
     </div>}
-    {preview && key===selectedKey && phase!=='idle' && <div className="voice-preview" aria-label="Предварительное распознавание" dir="auto">{preview.text}</div>}
+    {preview && key===selectedKey && phase==='recording' && <div className="voice-preview" aria-label="Предварительное распознавание" dir="auto">{preview.text}</div>}
     {phase === 'idle' ? <button className="icon-btn" title="Надиктовать" aria-label="Надиктовать" disabled={disabled || pending.length > 0} onClick={() => void start()}><Icon name="mic"/></button> :
             <div className="voice-recording" role="status" aria-label="Надиктовка">
         {phase === 'recording' ? <>
@@ -289,10 +290,10 @@ export function VoiceInput({ disabled, onActiveChange, draftTarget, holdForRecov
         </> : <>
           <button className="voice-cancel icon-btn" aria-label={phase === 'transcribing' ? 'Прекратить ожидание распознавания' : 'Отменить диктовку'} title={phase === 'transcribing' ? 'Остановить ожидание' : 'Отменить'} onClick={cancel}><Icon name="close"/></button>
           <div className="voice-preparing">
-            <span className="voice-preparing-bars" aria-hidden="true"><i/><i/><i/><i/><i/></span>
+            {phase === 'transcribing' && <span className="voice-preparing-bars" aria-hidden="true"><i/><i/><i/><i/><i/></span>}
             <span className="voice-preparing-text">
-              <b>{phase === 'requesting' ? 'Подключаю микрофон…' : phase === 'preparing' ? 'Готовлю запись…' : 'Распознаю…'}</b>
-              <small>{key !== selectedKey ? 'Диктовка в исходный чат' : phase === 'transcribing' ? 'Последние фрагменты' : 'Пока не говорите'}</small>
+              <b>{phase === 'requesting' ? 'Подключаю микрофон…' : phase === 'preparing' ? (seconds>=2 ? 'Жду звук микрофона…' : 'Готовлю запись…') : 'Распознаю…'}</b>
+              <small>{key !== selectedKey ? 'Диктовка в исходный чат' : phase === 'transcribing' ? 'Последние фрагменты' : seconds>=2 ? 'Пока не говорите. Если нет сигнала — выберите другой микрофон в настройках диктовки.' : 'Пока не говорите'}</small>
             </span>
           </div>
         </>}

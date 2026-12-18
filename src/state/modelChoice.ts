@@ -3,7 +3,7 @@ import type { Session } from '../api/types';
 export interface ModelChoice { providerID: string; modelID: string; variant?: string | null }
 /** Selection policy on already-normalized data. No network, probes, writes or silent fallback. */
 export function chooseModel(state: AppState, context: {
-  projectless: boolean; activeModel?: Session['model'];
+  projectless: boolean; activeModel?: Session['model']; draftChoice?: ModelChoice;
   defaultVariant: (providerID: string, modelID: string) => string | null;
 }): ModelChoice | null {
     const dir = context.projectless ? "@chats" : (state.directory ?? "");
@@ -33,6 +33,15 @@ export function chooseModel(state: AppState, context: {
         modelID: active.id,
         variant: active.variant ?? null,
       };
+    }
+    if (!sessionId) {
+      if (context.draftChoice && context.draftChoice === legacyModelChoice(state,dir || '*')) return context.draftChoice;
+      // A previous folder selection is not an explicit choice in this composer.
+      const modelID='qwen38-flash-next';
+      for (const providerID of ['local-qwen','local-qwen-next']) {
+        if (state.providers.some(p=>p.id===providerID && p.models[modelID]))
+          return {providerID,modelID,variant:context.defaultVariant(providerID,modelID)};
+      }
     }
     const stored = legacyModelChoice(state, dir || "*") ?? legacyModelChoice(state, "*");
     if (stored)

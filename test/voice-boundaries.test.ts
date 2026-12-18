@@ -6,7 +6,7 @@ import type { DictationSegment, DictationStorage } from '../src/voice/journal';
 
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 
-function fixture() {
+function fixture(context:AudioContext|null=null) {
   vi.useFakeTimers();
   class Track extends EventTarget {
     readyState = 'live'; muted = false; enabled = true;
@@ -36,11 +36,27 @@ function fixture() {
   const put = vi.fn(async (_: DictationSegment) => {});
   const ready = vi.fn(), interrupted = vi.fn(), stopped = vi.fn();
   const storage = { put } as unknown as DictationStorage;
-  const capture = new SegmentedCapture({ getTracks: () => [track] } as unknown as MediaStream, null, storage, 'test', 'draft', defaultAsr,
+  const capture = new SegmentedCapture({ getTracks: () => [track] } as unknown as MediaStream, context, storage, 'test', 'draft', defaultAsr,
     { ready, interrupted, stopped, progress() {}, segmentReady() {}, error: message => { throw Error(message); } });
   capture.start();
   return { capture, put, track, recorder, ready, interrupted, stopped };
 }
+
+it('does not invite speech from a container header or three seconds of silent Bluetooth startup',async()=>{
+  let signal=false;
+  const f=fixture({state:'running',close:async()=>{},createMediaStreamSource:()=>({connect(){}}),createAnalyser:()=>({
+    getByteTimeDomainData:(v:Uint8Array)=>v.fill(128),
+    getFloatTimeDomainData:(v:Float32Array)=>{for(let i=0;i<v.length;i++)v[i]=signal?(i%2?0.0001:-0.0001):0;},
+  })} as unknown as AudioContext);
+  f.recorder.data(new Blob(['header']));
+  await vi.advanceTimersByTimeAsync(3000);expect(f.ready).not.toHaveBeenCalled();
+  signal=true;await vi.advanceTimersByTimeAsync(200);expect(f.ready).not.toHaveBeenCalled();
+  f.recorder.data(new Blob(['input']));await vi.advanceTimersByTimeAsync(1);
+  expect(f.ready).toHaveBeenCalledOnce();
+  f.track.mute(true);f.track.mute(false);signal=false;f.recorder.data(new Blob(['silence']));
+  await vi.advanceTimersByTimeAsync(500);expect(f.ready).toHaveBeenCalledOnce();
+  const end=f.capture.finish();await vi.advanceTimersByTimeAsync(100);await end;
+});
 
 it('does not turn ready on from a pre-mute checkpoint that commits after unmute', async () => {
   const f = fixture();

@@ -9,6 +9,14 @@ function state(choices: Record<string, unknown> = {}) {
 const selected = { providerID: 'local-qwen', modelID: 'qwen', variant: 'medium' };
 const context = { projectless: false, defaultVariant: () => null };
 
+it.each([true,false])('starts a fresh composer with Flash instead of inherited folder or global defaults (projectless=%s)',projectless=>{
+  const old={providerID:'other',modelID:'old'};
+  const s=state({'*':old,'/p':old,'@chats':old});s.activeSessionId=null;
+  s.providers=[{id:'local-qwen',models:{'qwen38-flash-next':{id:'qwen38-flash-next'}}}] as AppState['providers'];
+  s.connectedProviderIds=['other','local-qwen'];
+  expect(chooseModel(s,{...context,projectless,defaultVariant:()=> 'medium'})).toEqual({...selected,modelID:'qwen38-flash-next'});
+  s.activeSessionId='a';expect(chooseModel(s,{...context,projectless})).toEqual(old);
+});
 it('keeps the explicit session identity through empty discovery, then recovers without switching', () => {
   const s = state({ 'session:a': selected });
   expect(chooseModel(s, context)).toEqual(selected);

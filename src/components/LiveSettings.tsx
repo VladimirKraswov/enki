@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import {inputKey,selectedInput} from '../voice/microphone';
 import type { AsrSettings } from '../voice/asr';
 import { liveAvailable, liveKey, supportsLive } from '../voice/live';
 
@@ -13,7 +14,35 @@ export default function LiveSettings({settings}:{settings:AsrSettings}) {
     return ()=>{active=false;};
   },[]);
   if(error)return <p role="alert">Не удалось сохранить режим диктовки на устройстве.</p>;
-  if(enabled===null)return null;
+  return <><InputSelection/>{enabled!==null && <PreviewSetting settings={settings} enabled={enabled} setEnabled={setEnabled} setError={setError}/>}</>;
+}
+
+function InputSelection(){
+  const [inputs,setInputs]=useState<MediaDeviceInfo[]>([]);
+  const [id,setId]=useState(selectedInput);
+  const [error,setError]=useState('');
+  useEffect(()=>{
+    const media=navigator.mediaDevices;
+    if(!media?.enumerateDevices)return;
+    let active=true;
+    const load=()=>void media.enumerateDevices().then(devices=>{
+      if(active)setInputs(devices.filter(d=>d.kind==='audioinput' && d.deviceId && d.deviceId!=='default' && d.deviceId!=='communications'));
+    }).catch(()=>{if(active)setError('Не удалось получить список микрофонов.');});
+    load();media.addEventListener?.('devicechange',load);
+    return ()=>{active=false;media.removeEventListener?.('devicechange',load);};
+  },[]);
+  return <section className="setting-group" aria-label="Вход диктовки"><h2>Микрофон</h2>
+    <div className="setting-card"><label className="setting-row"><span className="setting-label">
+      <b>Источник звука</b><br/><small>{inputs.length?'Если гарнитура пропускает начало фраз, выберите встроенный микрофон. Звук останется в наушниках.':'После разрешения записи здесь появятся доступные устройства.'}</small></span>
+      <span className="setting-control"><select aria-label="Микрофон диктовки" value={id} onChange={e=>{
+        try {localStorage.setItem(inputKey,e.target.value);setId(e.target.value);setError('');} catch {setError('Не удалось сохранить выбор микрофона.');}
+      }}><option value="">Системный вход</option>
+      {id && !inputs.some(d=>d.deviceId===id) && <option value={id}>Выбранный вход недоступен</option>}
+      {inputs.map((d,i)=><option key={d.deviceId} value={d.deviceId}>{d.label||`Микрофон ${i+1}`}</option>)}
+      </select></span></label></div>{error && <p role="alert">{error}</p>}</section>;
+}
+
+function PreviewSetting({settings,enabled,setEnabled,setError}:{settings:AsrSettings;enabled:boolean;setEnabled:(on:boolean)=>void;setError:(on:boolean)=>void}){
   const available=supportsLive(settings);
   return <section className="setting-group" aria-label="Режим диктовки">
     <h2>Режим диктовки</h2>

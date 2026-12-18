@@ -46,6 +46,17 @@ const choose = (sessionId: string | null, variant = "medium") => {
 };
 const stream = (directory = "/test/A") => fx.directoryStreams.filter(s => s.directory === directory && !s.subscription.signal.aborted).at(-1)!.subscription;
 
+it('selects Flash in a new project and new chat but respects a manual change for this draft',async()=>{
+  fixture.withProvider(fx,'local-qwen',['other','qwen38-flash-next']);
+  const flash={providerID:'local-qwen',modelID:'qwen38-flash-next',variant:'medium'};
+  const other={providerID:'local-qwen',modelID:'other',variant:'low'};
+  store.state.prefs.modelChoice={'*':other,'@chats':other,'/test/B':other};
+  await store.addProjectDirectory('/test/B');expect(store.getModelChoice()).toEqual(flash);
+  store.setModelChoice('local-qwen','other','low');expect(store.getModelChoice()).toEqual(other);
+  await store.setDirectory('/test/B');expect(store.getModelChoice()).toEqual(flash);
+  await store.newSession();expect(store.getModelChoice()).toEqual(flash);
+});
+
 it("sends a mixed draft unchanged with a speech flag, then clears provenance for the next typed draft", async () => {
   choose("speech-a");
   const workspace = store.state.prefs.workspaceKey ?? store.state.prefs.endpoint;

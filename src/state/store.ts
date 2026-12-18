@@ -766,7 +766,9 @@ class Store {
     return true;
   }
 
+  private newDraftModel?: ModelChoice;
   private invalidateSelection(): void {
+    this.newDraftModel = undefined;
     this.selectionGeneration++;
     this.historyGeneration++;
     this.historyAbort?.abort();
@@ -2382,6 +2384,7 @@ class Store {
     return chooseModel(state, {
       projectless: !state.directory || this.isProjectlessDirectory(state.directory),
       activeModel: this.activeSession()?.model,
+      draftChoice: state.directory===this.state.directory ? this.newDraftModel : undefined,
       defaultVariant: (p, m) => this.defaultVariant(p, m),
     });
   }
@@ -2616,6 +2619,8 @@ class Store {
   }
 
   private commitModelChoice(providerID: string, modelID: string, variant?: string | null, automaticBrowser = false): void {
+    const choice={providerID,modelID,variant:variant??null};
+    if (!this.state.activeSessionId) this.newDraftModel=choice;
     const engine = this.engineIdFor();
     const dir = this.isProjectless() ? "@chats" : (this.state.directory ?? "");
     const key = modelScope(
@@ -2633,7 +2638,7 @@ class Store {
           : s.prefs.browserTasks,
         modelChoice: {
           ...s.prefs.modelChoice,
-          [key]: { providerID, modelID, variant: variant ?? null },
+          [key]: choice,
         },
       },
     }));

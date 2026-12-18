@@ -1,5 +1,9 @@
 # Context, access, queue and dictation
 
+Fresh chat composers, including the first in a project, prefer the local `qwen38-flash-next` when listed, ahead of inherited defaults. An explicit choice for the current composer wins. Existing chat identities and model access checks remain unchanged.
+
+The dictation input selector is device-local and does not open the microphone. While the floating-point Web Audio analyser is running, readiness requires three consecutive varying signal windows and a subsequent durable checkpoint. A muted track invalidates both. Silence during device startup is not a ready signal. Without analyser support the unmuted recorder checkpoint remains the fallback. Capture asks for mono input without automatic voice processing; devices may ignore ideal constraints.
+
 Every chat runs in the bundled **Enki Runtime** with the [pinned Pi SDK](RUNTIME.md). Context, compaction, model transitions, the queue and timers are owned by
 that runtime; the window only displays state and forwards explicit user intent.
 
