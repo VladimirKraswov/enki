@@ -32,6 +32,20 @@ export function technicalSpeech(text:string) {
 
 const endpoint='http://192.168.31.59:18089/v1/audio/transcriptions';
 const rate=16000;
+// The six-second window eventually moves past the first word. Keep its
+// prefix only with an unambiguous multi-word match; never commit a hypothesis.
+export function rollingPreview(previous:string, next:string) {
+    const tokens=(s:string)=>[...s.matchAll(/[\p{L}\p{N}]+/gu)];
+    const a=tokens(previous), b=tokens(next);
+    const anchors=new Set<number>();
+    for(let j=0;j<=2;j++) for(let i=0;i<=Math.min(10,a.length-3);i++) {
+        if(b.length-j<3)continue;
+        if([0,1,2].every(k=>a[i+k][0].toLowerCase()===b[j+k][0].toLowerCase())) anchors.add(i-j);
+    }
+    if(anchors.size!==1)return next;
+    const [at]=anchors;
+    return at>0 ? previous.slice(0,a[at].index)+next : next;
+}
 export type Preview = {id:string; text:string};
 export class LivePreview {
     private controller=new AbortController();
@@ -46,6 +60,7 @@ export class LivePreview {
     private busy=false;
     private id='';
     private failures=0;
+    private previous='';
     constructor(private show:(value:Preview)=>void,private transcribe=transcribeAudio) {}
     attach(context:AudioContext,stream:MediaStream) {
         // A muted parallel tap: the journal's MediaRecorder stays authoritative.
@@ -55,7 +70,7 @@ export class LivePreview {
         this.source.connect(this.node);
         this.node.connect(context.destination);
     }
-    begin(id:string) { this.id=id; this.offset=this.sum=this.size=this.count=0; this.next=rate/2; }
+    begin(id:string) { this.previous=''; this.id=id; this.offset=this.sum=this.size=this.count=0; this.next=rate/2; }
     feed(samples:Float32Array, hz:number) {
         if (!this.id || this.controller.signal.aborted || this.failures>=3 || hz<rate || !Number.isFinite(hz)) return;
         for (const value of samples) {
@@ -73,11 +88,15 @@ export class LivePreview {
         const half=Math.floor(audio.length/2);
         const wav=seamWave(audio.subarray(0,half),audio.subarray(half),0);
         if(!wav)return;
-        const id=this.id;
+        const id=this.id, rolling=this.count>this.buffer.length;
         this.busy=true;
         void this.transcribe(wav,{endpoint,model:'gigaam-v4-preview',language:'ru'},this.controller.signal,{allowEmpty:true}).then(text=>{
             this.failures=0;
-            if(text && this.id===id && !this.controller.signal.aborted)this.show({id,text:technicalSpeech(text)});
+            if(text && this.id===id && !this.controller.signal.aborted){
+                const next=technicalSpeech(text);
+                this.previous=rolling?rollingPreview(this.previous,next):next;
+                this.show({id,text:this.previous});
+            }
         }).catch(()=>{this.failures++;}).finally(()=>{this.busy=false;});
     }
     close() {

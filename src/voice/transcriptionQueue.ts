@@ -80,14 +80,19 @@ export class TranscriptionQueue {
         }
         if (this.blocked || this.disposed)
             return Promise.resolve();
-        const work = this.run();
-        this.running = work;
-        void work.finally(() => { if (this.running === work)
-            this.running = undefined; if (this.requested) {
-            this.requested = false;
-            void this.drain();
-        } });
-        return work;
+        this.running = this.drainAll();
+        return this.running;
+    }
+    private async drainAll() {
+        // A stop arriving while list() is pending must await the re-read too.
+        try {
+            do {
+                this.requested = false;
+                await this.run();
+            } while (this.requested && !this.blocked && !this.disposed);
+        } finally {
+            this.running = undefined;
+        }
     }
     private async run() {
         try {

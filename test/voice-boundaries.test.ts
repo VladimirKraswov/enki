@@ -65,6 +65,15 @@ it('does not turn ready on from a pre-mute checkpoint that commits after unmute'
   await vi.advanceTimersByTimeAsync(500); await done;
 });
 
+it('protects a very short utterance stopped before the first checkpoint',async()=>{
+  const f=fixture();await vi.advanceTimersByTimeAsync(350);
+  const done=f.capture.finish({preserveTail:true});
+  await vi.advanceTimersByTimeAsync(499);expect(f.recorder.state).toBe('recording');
+  f.recorder.data(new Blob(['услышал']));
+  await vi.advanceTimersByTimeAsync(81);await done;
+  expect(f.put.mock.lastCall?.[0].parts).toHaveLength(2);
+  expect(f.track.stop).toHaveBeenCalledOnce();
+});
 it('keeps recording briefly on manual stop and keeps the track live until the last container data arrives', async () => {
   const f = fixture();
   await vi.advanceTimersByTimeAsync(1000);

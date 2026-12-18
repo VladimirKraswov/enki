@@ -137,7 +137,8 @@ export class SegmentedCapture {
             });
         };
         try {
-            recorder.start(this.settings.livePreview ? 400 : 1000);
+            // Obtain a durable first block quickly, without replacing the encoder.
+            recorder.start(250);
         }
         catch (error) {
             this.clips.delete(clip);
@@ -183,7 +184,7 @@ export class SegmentedCapture {
             void this.finish();
             return;
         }
-        if (state.rotate && this.current && !this.overlapTimer) {
+        if (state.rotate && !state.deferCut && this.current && !this.overlapTimer) {
             const old = this.current;
             try {
                 // Begin the next encoder BEFORE stopping the previous one. A short
@@ -261,7 +262,7 @@ export class SegmentedCapture {
         // A click just after rotation otherwise produces a header-only/tiny final
         // container. Keep the encoder alive briefly, preserving its actual samples.
         const recording = clips.filter(c => c.recorder.state === 'recording');
-        const wait = this.failing || !recording.length ? 0 : Math.max(preserveTail && this.ready ? MANUAL_TAIL_MS : 0,
+        const wait = this.failing || !recording.length ? 0 : Math.max(preserveTail ? MANUAL_TAIL_MS : 0,
             ...recording.map(c => MIN_FINAL_CLIP_MS - (Date.now() - c.started)));
         // Assign the shared finish promise before a stop callback can re-enter.
         const padding = wait > 0 ? setTimeout(stop, wait) : undefined;

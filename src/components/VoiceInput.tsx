@@ -163,7 +163,7 @@ export function VoiceInput({ disabled, onActiveChange, draftTarget, holdForRecov
         try {
             // Journal and recovery check first: a pending dictation must not be
             // followed by an open microphone. Then the microphone opens at once.
-            if (draftTarget===undefined && await useLiveCapture(settings)) settings.livePreview=true;
+            const live = draftTarget===undefined ? useLiveCapture(settings) : Promise.resolve(false);
             await dictationJournal.ready();
             storageReady = true;
             const saved = await dictationJournal.list(scope);
@@ -174,10 +174,12 @@ export function VoiceInput({ disabled, onActiveChange, draftTarget, holdForRecov
             }
             if (!active()) { void context?.close().catch(() => { }); return; }
             // Start the real recorder as soon as microphone access is granted.
-            streamPromise = navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true }, video: false });
+            streamPromise = navigator.mediaDevices.getUserMedia({ audio: { channelCount: {ideal:1}, echoCancellation: true, noiseSuppression: true }, video: false });
             streamPromise.catch(() => undefined);
             try {
                 stream = await streamPromise;
+                // Optional preview discovery must never delay the first sample.
+                if (await Promise.race([live, Promise.resolve(false)])) settings.livePreview=true;
             }
             catch (microphone) {
                 void context?.close().catch(() => { });

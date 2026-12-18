@@ -1,9 +1,15 @@
 import unittest
 
-from services.asr.speech_tail import RATE, tail_cut
+from services.asr.speech_tail import RATE, tail_cut, noise_only
 
 
 class SpeechTailTests(unittest.TestCase):
+    def test_noise_needs_unanimous_confidence_and_valid_padded_grid(self):
+        self.assertTrue(noise_only(RATE, [0.002]*50, 0.04))
+        for probs in ([], [0.0], [0.002]*49+[0.01], [0.0]*49+[float('nan')]):
+            self.assertFalse(noise_only(RATE, probs, 0.04))
+        self.assertFalse(noise_only(RATE//5, [0.0]*30, 0.04))
+
     def test_only_removes_the_final_gap_after_last_possible_speech(self):
         probs = [0.9] * 15 + [0.01] * 20 + [0.36] + [0.01] * 39
         edge = tail_cut(RATE * 3, probs, 0.04)

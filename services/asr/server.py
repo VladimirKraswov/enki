@@ -326,7 +326,12 @@ class ASREngine:
         # Quality refinement uses its own explicit window; only the primary
         # recognizer path should see VAD endpointing, not the archived input.
         if VAD is not None:
-            pcm = VAD.trim(pcm)
+            # Short Enki dictation: preserve every speech sample, including
+            # trailing low-confidence syllables. Skip only confident non-speech.
+            if filename in ('dictation.webm', 'dictation.m4a', 'dictation.ogg', 'dictation.wav') and audio_seconds <= 3:
+                pcm = VAD.short_dictation(pcm)
+            else:
+                pcm = VAD.trim(pcm)
         raw_chunks = [
             pcm[offset : offset + content_bytes]
             for offset in range(0, len(pcm), content_bytes)
@@ -347,7 +352,7 @@ class ASREngine:
                     )
         infer_seconds = time.perf_counter() - infer_started
         baseline = " ".join(result.text.strip() for result in results if result.text.strip())
-        improved = QUALITY.transcribe(decoded.stdout, audio_seconds, baseline)
+        improved = QUALITY.transcribe(decoded.stdout, audio_seconds, baseline) if pcm else None
         total_seconds = time.perf_counter() - started
         return {
             "text": normalize_developer_dictation(improved or baseline),

@@ -6,6 +6,10 @@
 
 The main-window switch in Settings → Dictation is shown only on a Mac opted in with an empty regular `giga-preview.enabled` file in the Enki data directory. Off by default, localStorage only, standard Russian endpoint only. Every ~500 ms a bounded PCM snapshot (at most six seconds, one outstanding request per capture) is recognised independently; this is incremental re-decoding, not streaming decoder state. After three errors the preview stops for this recording. The normal journal retains the authoritative audio, and only final text enters the editable draft. Live mode uses earlier pause detection and conservative developer-term normalization.
 
+## Short dictation boundaries (2.0.297)
+
+CT201 runs the same GigaAM v4 model via `97-enki-edges.conf` and `/opt/enki-edges-297/server.py`. To roll back move only that override outside the drop-in directory, reload systemd, restart `gigaam-asr` when idle and check the endpoint. For Enki dictation containers up to three seconds the server keeps the entire waveform instead of trimming the last syllable. Only a valid padded VAD grid with all probabilities below 0.01 can reject a 250–3000 ms clip as non-speech; uncertain input passes through. No text blacklist. The client asks for 250 ms recorder checkpoints, retains 500 ms on manual stop even before ready, and waits for queued final journal reads. In preview mode an uninterrupted phrase can extend to 11 seconds before forced rotation. Preliminary hypotheses are never committed as final text.
+
 ## Primary service
 
 CT201 currently runs **GigaAM v4 E2E RNN-T Q8_0** with transcribe.cpp v0.6.0

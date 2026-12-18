@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import {it,expect,vi,afterEach} from 'vitest';
-import {LivePreview, technicalSpeech,liveKey,useLiveCapture} from '../src/voice/live';
+import {LivePreview, rollingPreview, technicalSpeech,liveKey,useLiveCapture} from '../src/voice/live';
 import {defaultAsr} from '../src/voice/asr';
 import {VoiceTiming} from '../src/voice/segmenter';
 const invoke=vi.hoisted(()=>vi.fn());
@@ -23,6 +23,11 @@ it('formats technical terms, not paths, literals or ambiguous words',()=>{
   const literal='Экспресс. «эмсипи» `cicd` /tmp/cicd cicd.json https://a/cicd _cicd';
   expect(technicalSpeech(literal)).toBe(literal);
 });
+it('keeps an earlier phrase visible as the audio window moves, without guessing on repeated anchors',()=>{
+  expect(rollingPreview('Сначала проверь подключение к серверу','подключение к серверу и порт')).toBe('Сначала проверь подключение к серверу и порт');
+  expect(rollingPreview('раз два три раз два три','раз два три четыре')).toBe('раз два три четыре');
+  expect(rollingPreview('Слышал','Услышал.')).toBe('Услышал.');
+});
 it('two independent taps, bounded in-flight count, no stale replies on rotation or stop',async()=>{
   const replies:Array<(s:string)=>void>=[];
   const send=vi.fn(async (_audio:Blob)=>new Promise<string>(resolve=>replies.push(resolve)));
@@ -41,5 +46,10 @@ it('confirms short phrases earlier only in live mode',()=>{
     const timing=new VoiceTiming(0,live);timing.sample(1100,.05);
     expect(timing.sample(1600,0).rotate).toBe(live);
     expect(timing.sample(5500,.05).rotate).toBe(live);
+    if(live){
+      expect(timing.sample(5600,.05).deferCut).toBe(true);
+      expect(timing.sample(6150,0)).toMatchObject({rotate:true,deferCut:false,overlap:false});
+      expect(timing.sample(11000,.05)).toMatchObject({rotate:true,deferCut:false,overlap:true});
+    }
   }
 });

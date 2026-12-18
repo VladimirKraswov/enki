@@ -62,6 +62,20 @@ it('persists audio across journal instances and preserves scope isolation', asyn
     await journal.remove(record.id);
     expect(await journal.list(record.scope)).toEqual([]);
 });
+it('stop waits for the final segment arriving during an earlier empty journal read',async()=>{
+    const storage=memory(), last=segment();
+    let release!:()=>void;
+    const waiting=new Promise<void>(resolve=>{release=resolve;});
+    vi.spyOn(storage,'list').mockImplementationOnce(async()=>{await waiting;return [];});
+    const append=vi.fn();
+    const queue=new TranscriptionQueue(storage,last.scope,{append,tail:()=>''},()=>{},async()=> 'Услышал.');
+    queue.beginCapture();
+    const initial=queue.drain();
+    await storage.put(last);
+    const stopped=queue.drain();release();await stopped;
+    expect(append).toHaveBeenCalledWith(expect.objectContaining({id:last.id}),'Услышал.');
+    expect(storage.records.size).toBe(0);await initial;
+});
 it('processes serially in order, retains failed audio, then retries without duplicating delivered text', async () => {
     const storage = memory(), a = segment(), b = segment(1);
     await storage.put(a);

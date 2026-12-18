@@ -38,6 +38,19 @@ class ShortAudioTests(unittest.TestCase):
             start = int(server.LEADING_PAD_SECONDS*16000)*4
             self.assertEqual(padded[start:start+len(raw)],raw)
             self.assertGreater(len(padded),len(raw))
+    def test_short_dictation_keeps_quiet_ending_and_skips_only_classified_noise(self):
+        raw = struct.pack('<f', 0.0003) * 16000
+        vad = types.SimpleNamespace(short_dictation=lambda pcm: pcm, trim=lambda pcm: pcm[:-400])
+        server.ENGINE.model.samples.clear()
+        with patch.object(server, 'VAD', vad), patch.object(server.subprocess, 'run', return_value=subprocess.CompletedProcess([],0,raw,b'')):
+            result = server.ENGINE.transcribe(b'fixture', 'dictation.m4a')
+            self.assertEqual(result['text'], 'слово')
+            self.assertIn(raw, server.ENGINE.model.samples[0])
+            vad.short_dictation = lambda pcm: b''
+            self.assertEqual(server.ENGINE.transcribe(b'fixture', 'dictation.webm')['text'], '')
+            self.assertEqual(len(server.ENGINE.model.samples), 1)
+            self.assertEqual(server.ENGINE.transcribe(b'fixture', 'other.wav')['text'], 'слово')
+
     def test_zero_decoded_samples_are_empty_without_model_inference(self):
         server.ENGINE.model.samples.clear()
         with patch.object(server.subprocess, 'run', return_value=subprocess.CompletedProcess([],0,b'',b'')):

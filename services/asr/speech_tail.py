@@ -22,6 +22,14 @@ def tail_cut(audio_samples, probs, step, *, pad=0.30, min_removed=0.30):
     return edge if audio_samples - edge >= min_removed * RATE else audio_samples
 
 
+def noise_only(samples, probs, step):
+    # The VAD gets 500 ms of context on each side, never the recognizer.
+    return (RATE // 4 <= samples <= RATE * 3 and bool(probs) and
+            math.isfinite(step) and 0 < step <= 0.1 and
+            abs(len(probs) * step * RATE - samples - RATE) <= 3 * step * RATE and
+            all(math.isfinite(p) and 0 <= p < 0.01 for p in probs))
+
+
 class SpeechTail:
     def __init__(self, directory: str):
         import torch
@@ -39,6 +47,21 @@ class SpeechTail:
             probe = self.model.speech_probs(torch.zeros(RATE))
         if not probe.numel() or not torch.isfinite(probe).all():
             raise RuntimeError('GigaAM VAD self-check failed')
+
+    def short_dictation(self, pcm: bytes) -> bytes:
+        samples = len(pcm) // FRAME_BYTES
+        if not RATE // 4 <= samples <= RATE * 3 or not self.lock.acquire(blocking=False):
+            return pcm
+        try:
+            with self.torch.inference_mode():
+                signal = self.torch.frombuffer(bytearray(pcm), dtype=self.torch.float32)
+                pad = self.torch.zeros(RATE // 2)
+                probs = self.model.speech_probs(self.torch.cat([pad, signal, pad])).tolist()
+            return b'' if noise_only(samples, probs, self.model.step_sec) else pcm
+        except Exception:
+            return pcm
+        finally:
+            self.lock.release()
 
     def trim(self, pcm: bytes) -> bytes:
         samples = len(pcm) // FRAME_BYTES
