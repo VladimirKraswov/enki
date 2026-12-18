@@ -130,6 +130,8 @@ sandbox**. A newly created chat uses the selected mode.
 
 ## Queue and correction
 
+**Отменить уточнение** withdraws only an undelivered steer. Its command receipt and queue update do not settle the active turn. Enter still queues a new message while that turn runs. Only stopping the session interrupts the underlying work. Restoring a refused text does not send it or duplicate an identical draft.
+
 Enter during generation adds a prompt to the chat's **runtime-owned durable
 queue** (maximum 20 items) with its model, variant, attachments, chat and
 project. The runtime stores prepared parts and attachments itself; the window

@@ -858,9 +858,8 @@ export class SessionWorker {
       this.steeringCommands.delete(commandId);
       const index = this.correlations.findIndex(item => item.command === commandId);
       if (index >= 0) this.correlations.splice(index, 1);
-      this.deps.journal.append(this.directory, this.id, { type: "session.outcome", properties: {
-        sessionID: this.id, commandID: commandId, state: "cancelled", reason: "correction-cancelled",
-        error: "Уточнение отменено до передачи агенту." } });
+      // Only the correction settled. Its command.updated also refreshes the
+      // queue; session.outcome belongs exclusively to the underlying run.
       return this.deps.ledger.update(commandId, "cancelled", { error: "Уточнение отменено до передачи агенту." })!;
     });
   }

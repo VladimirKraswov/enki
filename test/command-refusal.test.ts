@@ -124,6 +124,20 @@ describe("pre-dispatch refusal in the delivery surfaces", () => {
     expect(store.state.prefs.dismissedOperations?.filter(x => x === "msg_3")).toHaveLength(1);
   });
 
+  it('returning the last busy refusal does not resurface an identical older attempt or duplicate the current draft',async()=>{
+    const reason='В этом чате уже выполняется или готовится операция. Дождитесь её завершения либо остановите её.';
+    setup(['one','two'].map((id,i)=>acceptedRecord(id,'s1',{state:'refused',updatedAt:Date.now()-1000+i})));
+    Object.defineProperty(store,'backend',{configurable:true,get:()=>({client:{receipt:async(id:string)=>({id,state:'rejected',error:reason})}})});
+    const key=draftKeyFor('s1','/p');
+    store.state.activeSessionId='s1';store.state.directory='/p';
+    store.state.prefs.drafts[key]='Исходный запрос';store.state.ui.sendError=reason;
+    await store.refreshNotSent('s1');
+    await store.returnNotSent('s1',store.notSent.get('s1')![0].record);
+    expect(store.state.prefs.drafts[key]).toBe('Исходный запрос');
+    expect(store.notSent.get('s1')).toBeUndefined();
+    expect(store.state.ui.sendError).toBeNull();
+  });
+
   it("returnNotSent restores the exact text into the draft of the original chat and records recovery", async () => {
     setup([acceptedRecord("msg_4", "s1", { state: "refused", updatedAt: Date.now() })]);
     Object.defineProperty(store, "backend", { configurable: true, get: () => ({ client: { receipt: vi.fn(async () => ({ id: "msg_4", state: "rejected", error: "нет связи с Hub" })) } }) });

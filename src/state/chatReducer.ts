@@ -306,7 +306,8 @@ export function reduceEvent(root: ChatRootState, event: ServerEvent): boolean {
       break;
     }
     case "session.outcome": {
-      if (!sessionID) break;
+      // Older runtimes and journal replay may report a withdrawn steer here.
+      if (!sessionID || props.reason === 'correction-cancelled') break;
       const state = props.state;
       if (state !== "completed" && state !== "failed" && state !== "cancelled") break;
       if (seen(root, event.id)) break;

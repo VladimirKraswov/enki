@@ -3,7 +3,7 @@
 // turn, stopped and resumed; fatal errors pause, recoverable ones continue.
 import { afterEach, expect, it } from "vitest";
 import { fauxAssistantMessage } from "../../src/sdk/testing.ts";
-import { gate, harness, newSession, promptCommand, type Harness } from "../helpers.ts";
+import { gate, harness, newSession, promptCommand, stream, type Harness } from "../helpers.ts";
 import { scriptedRuntime } from "../../src/sdk/testing.ts";
 import path from "node:path";
 
@@ -99,6 +99,29 @@ it('manual steering returns SDK acceptance before the busy turn ends and never q
   await h.waitReceipt('direct-base',['completed']);
   expect((await send('late')).body.state).toBe('rejected');
   expect(h.runtime.queue.state(sid).items).toHaveLength(0);
+});
+it('cancels only the correction, keeps the base running and executes the next queued prompt once',async()=>{
+  h=await harness();const dir=h.project('cancel-correction'),sid=await newSession(h,dir),hold=gate();
+  const client=stream(h,`directory=${encodeURIComponent(dir)}`);await client.hello;
+  h.scripted.setResponses([async()=>{await hold.wait;return fauxAssistantMessage('original');},fauxAssistantMessage('next')]);
+  await h.command(promptCommand(h,'base',sid,dir,'start'));await h.waitReceipt('base',['running']);
+  const add=(id:string)=>h.request('POST',`/sessions/${sid}/queue`,{id,text:id,model:h.model()});
+  try {
+    await add('fix');
+    const steer=await h.request<{id:string}>('POST',`/sessions/${sid}/queue/fix/steer`,{});
+    await h.waitReceipt(steer.body.id,['running']);
+    const cancel=await h.request('POST',`/sessions/${sid}/corrections/${steer.body.id}/cancel`,{});
+    expect(cancel.status).toBe(200);
+    await h.waitReceipt(steer.body.id,['cancelled']);
+    expect(h.runtime.ledger.get('base')?.state).toBe('running');
+    await add('next');
+    expect(h.runtime.queue.state(sid).items.map(i=>i.text)).toEqual(['next']);
+    expect(h.runtime.queue.state(sid).corrections).toEqual([]);
+  }finally{hold.open();}
+  await h.waitReceipt('base',['completed']);await h.waitReceipt('queue-next-1',['completed']);
+  await client.waitFor(e=>e.event.type==='session.outcome'&&e.event.properties.commandID==='queue-next-1');
+  expect(client.events.filter(e=>e.event.type==='session.outcome').map(e=>e.event.properties.commandID)).toEqual(['base','queue-next-1']);
+  expect(h.scripted.calls()).toBe(2);client.close();
 });
 it("a queued correction is steered into the running turn and marked as steering", async () => {
   h = await harness();

@@ -130,6 +130,15 @@ it("retains an explicit mute after preferences are saved and loaded", async () =
   expect(loadPrefs().sounds.complete).toBe("");
 });
 
+it('cancelling a pending correction is not an error or a stop of the main task',async()=>{
+  await store.setDirectory('/work/a');
+  const play=vi.spyOn(store,'playEventSound');
+  status('ses_a','/work/a','busy');
+  local.emitGlobal({type:'session.outcome',properties:{sessionID:'ses_a',commandID:'correction',state:'cancelled',reason:'correction-cancelled'}},'/work/a');
+  expect(store.activityStatus('ses_a').type).toBe('busy');
+  expect(play).not.toHaveBeenCalled();
+});
+
 it.each(["failed", "cancelled"])("uses the error sound for a %s command outcome without a separate session error", async state => {
   await store.setDirectory("/work/a");
   await store.setDirectory("/work/b");

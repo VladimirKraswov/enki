@@ -58,6 +58,17 @@ it('offers Stop when the chat is busy even if the activity snapshot still says i
  await mount();const stop=document.querySelector<HTMLButtonElement>('[aria-label="Остановить сессию"]');expect(stop).not.toBeNull();
  await act(async()=>{stop!.click();await vi.waitFor(()=>expect(fx.made('POST','/sessions/:id/stop')).toHaveLength(1));});
 });
+it('a legacy correction cancellation leaves the active task alone and Enter queues the next text once',async()=>{
+ const {store,fx,mount,sid,directory}=await composer();
+ store.setDraft('Следующий вопрос');await mount();
+ await act(async()=>fx.emit({type:'session.outcome',properties:{sessionID:sid,commandID:'correction',state:'cancelled',reason:'correction-cancelled'}} as never,directory));
+ expect(store.state.chat.sessions[sid].lastOutcome??null).toBeNull();
+ expect(document.querySelector('[aria-label="Остановить сессию"]')).not.toBeNull();
+ expect(document.querySelector('[aria-label="Добавить в очередь"]')).not.toBeNull();
+ await act(async()=>{document.querySelector<HTMLTextAreaElement>('textarea')!.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));await vi.waitFor(()=>expect(store.getQueue()).toHaveLength(1));});
+ expect(store.getQueue()[0].text).toBe('Следующий вопрос');
+ expect(fx.made('POST','/commands')).toHaveLength(0);expect(fx.made('POST','/sessions/:id/stop')).toHaveLength(0);
+});
 it('steers the draft straight into a busy chat without enqueueing or stopping',async()=>{
  const {store,fx,mount,sid}=await composer();
  fx.on('POST','/commands',c=>({id:(c.body as {id:string}).id,kind:'steer',sessionID:sid,state:'running',createdAt:1,updatedAt:1}));

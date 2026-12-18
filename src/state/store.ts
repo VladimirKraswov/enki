@@ -1834,14 +1834,23 @@ class Store {
     let out: { id: string; text: string; state: 'refused' | 'cancelled'; reason: string; record: Operation }[] = [];
     try {
       const records = await operationJournal.list(workspace);
+      const handled=new Set([...(this.state.prefs.recoveredOperations??[]),...(this.state.prefs.dismissedOperations??[])]);
+      const laterRefusals=new Map<string,number>();
+      const identity=(r:Operation)=>JSON.stringify([r.directory,r.authority,r.source,r.sourceId,r.model,r.text]);
+      for(const r of records) if(r.sessionId===sessionId && r.state==='refused' && !r.attachments?.files.length && handled.has(r.id)) {
+        const key=identity(r);
+        laterRefusals.set(key,Math.max(laterRefusals.get(key)??0,r.updatedAt));
+      }
       for (const record of records) {
         if (record.sessionId !== sessionId || (record.state !== 'refused' && record.state !== 'cancelled')) continue;
         if (Date.now() - record.updatedAt > NOT_SENT_WINDOW_MS) continue;
         // A restart replays the durable journal; without events yet, "the chat
         // moved on" cannot be proven, so age decides instead of showing it again.
         if (Date.now() - record.updatedAt > NOT_SENT_STALE_MS) continue;
-        if ((this.state.prefs.recoveredOperations ?? []).includes(record.id)) continue;
-        if ((this.state.prefs.dismissedOperations ?? []).includes(record.id)) continue;
+        if (handled.has(record.id)) continue;
+        // An earlier identical refusal is not another draft. Distinct text,
+        // attachments and other ledger authorities remain recoverable.
+        if (record.state==='refused' && !record.attachments?.files.length && (laterRefusals.get(identity(record))??-1)>=record.updatedAt) continue;
         // Positive proof in the transcript outranks everything: the message is there.
         if (chat?.messageOrder.includes(record.id)) continue;
         const fallback = record.state === 'cancelled' ? 'запрос остановлен' : 'отклонено до выполнения';
@@ -1865,7 +1874,10 @@ class Store {
     // "the send just failed" — which is exactly how a stale banner was believed.
     out.sort((a, b) => b.record.updatedAt - a.record.updatedAt);
     const newest = out[0];
-    if (newest && (chat?.lastEventAt ?? 0) > newest.record.updatedAt + 2_000) out.length = 0;
+    if (workspace !== (this.state.prefs.workspaceKey ?? this.state.prefs.endpoint)) return;
+    if (newest && (this.state.prefs.recoveredOperations?.includes(newest.id)
+      || this.state.prefs.dismissedOperations?.includes(newest.id)
+      || (chat?.lastEventAt ?? 0) > newest.record.updatedAt + 2_000)) out.length = 0;
     else if (newest) out = [newest];
     if (out.length) this.notSent.set(sessionId, out); else this.notSent.delete(sessionId);
     this.mutate({});
@@ -1879,8 +1891,9 @@ class Store {
   }
   async returnNotSent(sessionId: string, record: Operation): Promise<void> {
     try {
+      const reason=this.notSent.get(sessionId)?.find(item=>item.id===record.id)?.reason;
       const message = await this.restoreOperationDraft(record);
-      this.patchUi({ toast: message });
+      this.patchUi({ toast: message, ...(this.state.activeSessionId===sessionId && reason && this.state.ui.sendError===reason ? {sendError:null} : {}) });
       await this.refreshNotSent(sessionId);
     } catch (error) {
       this.patchUi({ toast: error instanceof Error ? error.message : String(error) });
@@ -3529,7 +3542,7 @@ class Store {
     if(record.attachments)await attachmentDrafts.copy(record.attachments.scope,scope,record.attachments.files.map(f=>f.id));
     if(record.workspace!==(this.state.prefs.workspaceKey??this.state.prefs.endpoint))throw Error("Компьютер изменился. Вложения сохранены в исходном чате.");
     const key=draftKey(record.sessionId,record.directory);
-    this.mutate(s=>({prefs:{...s.prefs,recoveredOperations:[...(s.prefs.recoveredOperations??[]),record.id],drafts:{...s.prefs.drafts,[key]:[s.prefs.drafts?.[key],record.text].filter(Boolean).join('\n\n')}}}));
+    this.mutate(s=>({prefs:{...s.prefs,recoveredOperations:[...(s.prefs.recoveredOperations??[]),record.id],drafts:{...s.prefs.drafts,[key]:s.prefs.drafts?.[key]===record.text ? record.text : [s.prefs.drafts?.[key],record.text].filter(Boolean).join('\n\n')}}}));
     savePrefs(this.state.prefs);if(!flushPrefs())throw Error('Не удалось сохранить черновик.');
     if(record.state==='prepared')await operationJournal.cancelPrepared(record);
     return 'Запрос возвращён в черновик исходного чата. Он не отправлен.';
@@ -3694,6 +3707,8 @@ class Store {
       await backend.correctionAction(id, directory, command, action);
       if (backend !== this.runtime || generation !== this.connectionGeneration || directory !== this.state.directory) return;
       ++this.interactionSnapshotVersion;
+      if (action === 'cancel' && this.state.activeSessionId === id)
+        this.patchUi({toast:'Уточнение отменено. Основная задача не остановлена.'});
       if (action === "retry") this.patchUi({ toast: "Уточнение отправлено заново." });
       await this.refreshPermissionSnapshot?.(backend, generation, directory).catch(() => {});
       this.mutate(() => ({}));
@@ -4136,6 +4151,7 @@ class Store {
   }
 
   private observeActivityFailure(event: ServerEvent, id: string, directory?: string): boolean {
+    if (event.type === 'session.outcome' && event.properties?.reason === 'correction-cancelled') return true;
     if (event.type !== "session.error" && (event.type !== "session.outcome"
         || (event.properties?.state !== "failed" && event.properties?.state !== "cancelled"))) return false;
     const now = Date.now(), previous = this.errorSoundAt.get(id);

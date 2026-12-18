@@ -32,7 +32,7 @@ export const PendingCorrections = memo(function PendingCorrections({ items, conn
         {item.state === "uncertain"
           ? <><button className="btn small" onClick={() => onAction(item.id, "retry")}>Отправить заново</button>
             <button className="btn small" onClick={() => onAction(item.id, "close")}>Закрыть</button></>
-          : <button className="btn small" title="Пока агент не взял уточнение в работу" onClick={() => onAction(item.id, "cancel")}>Отменить</button>}
+          : <button className="btn small" title="Отозвать только это уточнение, не останавливая основную задачу" onClick={() => onAction(item.id, "cancel")}>Отменить уточнение</button>}
       </div>}
     </details>)}
   </section>;
