@@ -167,7 +167,15 @@ it('continues using the tool report rather than the prose, on the same goal and 
       });
     },
     async () => fauxAssistantMessage('Проверка прошла.'),
-    async ({ tools }) => { expect(tools.some(tool => tool.name === 'get_goal' || tool.name === 'update_goal')).toBe(false); return fauxAssistantMessage('Обычный ход.'); },
+    async ({ tools,messages }) => {
+      expect(tools.some(tool => tool.name === 'get_goal' || tool.name === 'update_goal')).toBe(false);
+      expect(JSON.stringify(messages)).not.toContain('Продолжение цели (1/6)');
+      const last=JSON.stringify(messages.findLast(m=>m.role==='user'));
+      expect(last).toContain('Что теперь?');
+      expect(last).toContain('Обычный запрос без активной цели');
+      expect(last).toContain('не вызывай get_goal и update_goal');
+      return fauxAssistantMessage('Обычный ход.');
+    },
   ]);
   await owner.command(promptCommand(owner, 'structured-goal', id, dir, '/finish Сделай и проверь'));
   const receipt = await owner.waitReceipt('structured-goal', ['completed', 'failed']);
@@ -175,6 +183,7 @@ it('continues using the tool report rather than the prose, on the same goal and 
   expect(owner.scripted.calls()).toBe(8);
   await owner.command(promptCommand(owner, 'after-goal', id, dir, 'Что теперь?'));
   expect((await owner.waitReceipt('after-goal', ['completed', 'failed'])).state).toBe('completed');
+  expect(JSON.stringify(owner.runtime.registry.historyPage(owner.runtime.catalog.get(id)!,20))).not.toContain('Обычный запрос без активной цели');
 });
 
 it('accepts canonical first-plan IDs without allowing substitution, and never arms a terminal wait', () => {

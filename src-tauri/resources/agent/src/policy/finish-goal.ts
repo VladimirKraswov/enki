@@ -273,6 +273,29 @@ export function finishGoalExtension(current: () => { goal: FinishGoal; last?: Sd
       const useTools = selectTools(!!goal);
       if (goal) return { systemPrompt: `${event.systemPrompt}\n\n${GOAL_INSTRUCTIONS}${useTools ? `\n${STRUCTURED_INSTRUCTIONS} Если инструменты недоступны и ни один отчёт ещё не принят, используй описанный выше чек-лист.` : ''}` };
     });
+    // Tool calls from an earlier /finish remain in the SDK transcript even when
+    // the next prompt is ordinary. Scope the reminder to the model projection:
+    // never rewrite history, activate a goal or grant a tool on a plain prompt.
+    pi.on('context',event=>{
+      if(current()?.goal)return;
+      const messages=event.messages;
+      const i=messages.findLastIndex(m=>m.role==='user');
+      const user=messages[i];
+      if(user?.role!=='user')return;
+      const prior=messages.some((m,index)=>{
+        if(m.role==='toolResult')return GOAL_TOOLS.includes(m.toolName);
+        if(m.role==='custom')return m.customType==='enki.finish-goal';
+        if(m.role==='compactionSummary')return /\b(?:get_goal|update_goal)\b/.test(m.summary);
+        if(m.role!=='user'||index>=i)return false;
+        return typeof m.content==='string'?goalRequested(m.content):m.content.some(p=>p.type==='text'&&goalRequested(p.text));
+      });
+      if(!prior)return;
+      const content=typeof user.content==='string'?[{type:'text' as const,text:user.content}]:user.content;
+      const projected=[...messages];
+      projected[i]={...user,content:[...content,{type:'text',text:'Обычный запрос без активной цели. Прежний план — история, не команда. Для этого хода не вызывай get_goal и update_goal, не имитируй их и не объявляй их недоступность ошибкой. Ответь по текущему запросу без служебного чек-листа и автопродолжения.'}]};
+      // Drop only obsolete automatic continuation prompts from this projection.
+      return {messages:projected.filter(m=>m.role!=='custom'||m.customType!=='enki.finish-goal')};
+    });
     pi.on('agent_settled', () => { selectTools(false); });
     pi.on('tool_result', event => {
       if (!event.isError) current()?.goal.observeWork(event.toolName, event.input);
