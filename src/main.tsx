@@ -6,6 +6,9 @@ import { store, applyTheme } from "./state/store";
 import { startAgentControl } from "./control/bridge";
 import { installStartupGuard } from "./startup/guard";
 import "./styles.css";
+import {incident} from './diagnostics/incidents';
+window.addEventListener('error',()=>incident('ui.error'));
+window.addEventListener('unhandledrejection',()=>incident('ui.rejection'));
 
 const observingBrowser = new URLSearchParams(window.location.search).get("view") === "browser-monitor";
 

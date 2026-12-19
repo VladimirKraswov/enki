@@ -10,7 +10,7 @@ import type {SdkAssistantMessage,SdkExtension} from '../sdk/adapter.ts';
 export type TaskScope = {db: Database; host:string; directory:string; session:string};
 type Snapshot = ReturnType<FinishGoal['checkpoint']>;
 type Kind = 'write'|'test'|'build'|'publication'|'installation'|'unknown';
-type Proof = {operation:string; command:string; at:number; kind:Kind; result:'ok'|'failed'|'unknown'; version:number; revision:number; target?:string; digest?:string};
+type Proof = {operation:string; command:string; at:number; kind:Kind; result:'ok'|'failed'|'unknown'; version:number; revision:number; target?:string; digest?:string; snapshot?:string};
 type State = {schema:1; host:string; session:string; directory:string; id:string; revision:number; command:string; objective:string;
   constraints:string[]; changes:string[]; requirements:string[]; hypotheses:string[]; goal?:Snapshot; status:string;
   version:number; proofs:Proof[]; files:Record<string,string>; incomplete:boolean; pending:string[]};
@@ -50,6 +50,16 @@ function fingerprint(root:string,file:string):string|undefined {
     } finally {fs.closeSync(fd);}
   }catch {return;}
 }
+// Bind each check independently to the files it actually started with. Never
+// replace the original write evidence with a later, possibly external edit.
+function snapshot(files:[string,string|undefined][]) {
+  return files.every(([,digest])=>digest) ? hash(JSON.stringify(files)) : undefined;
+}
+function captureSnapshot(s:State){
+  return snapshot(Object.keys(s.files).map(file=>[file,fingerprint(s.directory,file)]));
+}
+const sourceFile=/\.(?:[cm]?[jt]sx?|go|py|rs|java|kt|swift|rb|php|c|cpp|cc|h|hpp|css|scss|vue|svelte)$/i;
+const label=(file:string)=>clip(path.basename(file).replace(/[\p{C}]/gu,'?'),64);
 export function forgetTask(db:Database,session:string){db.run('DELETE FROM meta WHERE key IN (?,?)',key(session),`proofs-v1:${session}`);}
 export class TaskState {
   contract:Contract={};
@@ -110,7 +120,7 @@ export class TaskState {
     const fresh=(kind:Kind)=>{const p=s.proofs.findLast(row=>row.kind===kind);return p?.result==='ok'&&p.version===s.version;};
     return reviewGap(book,{changed:s.version>0,tested:fresh('test'),built:fresh('build'),published:fresh('publication'),visual:this.visual,risk:this.risk,pending:s.pending.length>0,contradiction:this.verify().warnings.length>0});
   }
-  private readonly started=new Map<string,{version:number;stale:boolean}>();
+  private readonly started=new Map<string,{version:number;snapshot?:string}>();
   private constructor(private scope:TaskScope,readonly data:State,readonly restored:boolean){}
   static open(scope:TaskScope,command:string,objective:string,goal?:FinishGoal){
     const {host,directory,session,db}=scope;
@@ -148,8 +158,8 @@ export class TaskState {
   start(operation:string,name:string,input:Record<string,unknown>){
     const kind=classify(name,input);if(!kind)return;
     const s=this.data;
-    const stale=['test','build'].includes(kind)&&Object.entries(s.files).some(([file,digest])=>fingerprint(s.directory,file)!==digest);
-    this.started.set(operation,{version:s.version,stale});
+    const before=['test','build'].includes(kind)?captureSnapshot(s):undefined;
+    this.started.set(operation,{version:s.version,snapshot:before});
     s.pending.push(operation);this.save();
   }
   observe(operation:string,name:string,input:Record<string,unknown>,error:boolean){
@@ -163,7 +173,8 @@ export class TaskState {
     const s=this.data;
     s.pending=s.pending.filter(id=>id!==operation);
     const start=this.started.get(operation);this.started.delete(operation);
-    const proof:Proof={operation,command:s.command,at:Date.now(),kind,result:error?'failed':start&&!start.stale?'ok':'unknown',version:start?.version??s.version,revision:s.revision};
+    const stable=!['test','build'].includes(kind)||!!start?.snapshot&&start.snapshot===captureSnapshot(s);
+    const proof:Proof={operation,command:s.command,at:Date.now(),kind,snapshot:start?.snapshot,result:error?'failed':start&&stable?'ok':'unknown',version:start?.version??s.version,revision:s.revision};
     if(kind==='write'){
       this.visual=false;
       proof.version=++s.version;
@@ -210,8 +221,18 @@ export class TaskState {
     const warnings:string[]=[];
     if(s.pending.length)warnings.push('Исход операции неизвестен. Не повторяйте её без сверки.');
     const files=Object.entries(s.files);
-    const changed=files.some(([file,digest])=>fingerprint(s.directory,file)!==digest);
-    if(changed)warnings.push('Артефакт удалён или изменён после записи.');
+    const current=files.map(([file]):[string,string|undefined]=>[file,fingerprint(s.directory,file)]);
+    const now=snapshot(current);
+    const changed=current.filter(([file,digest])=>digest!==s.files[file]);
+    const notes:string[]=[];
+    for(const [file,digest] of changed){
+      if(!digest)warnings.push(`Файл «${label(file)}» удалён или недоступен для проверки.`);
+      else {
+        const named=targets.includes(file)||targets.includes(path.basename(file));
+        const strict=named||digest===hash('')||!sourceFile.test(file);
+        (strict?warnings:notes).push(`Файл «${label(file)}» изменён после записи.`);
+      }
+    }
     const readOnly=analysisOnly(request);
     if(this.contract.target&&!readOnly&&!this.changedTarget()){
       enforce=true;warnings.push('Нет подтверждения изменения указанного файла. Чтение не считается правкой.');
@@ -221,7 +242,7 @@ export class TaskState {
       const required=!readOnly&&(kind==='test'?/(?:прогони|запусти|выполни|запустить|прогнать) (?:все )?тесты|(?:^|\n)npm test(?:\s|$)/iu:/собери проект|(?:^|\n)npm run build(?:\s|$)/iu).test(targets);
       if(required)enforce=true;
       if(proof?.result==='failed')warnings.push(`${label}: последняя проверка не прошла.`);
-      else if(proof&&(proof.result!=='ok'||proof.version!==s.version||changed))warnings.push(`${label}: после проверки были изменения.`);
+      else if(proof&&(proof.result!=='ok'||proof.version!==s.version||(proof.snapshot?proof.snapshot!==now:changed.length>0)))warnings.push(`${label}: после проверки были изменения.`);
       else if(required&&!proof)warnings.push(`${label}: нет подтверждения.`);
     }
     const requested=targets.matchAll(/(?:создай|запиши|сохрани|создать) файл(?:\s+[`«"]?([\p{L}\d_./-]+\.[\p{L}\d_-]+))?(?:[\s`»",.!]|$)/giu);
@@ -235,7 +256,7 @@ export class TaskState {
     if(last('publication')?.result==='failed')warnings.push('Команда публикации завершилась ошибкой.');
     if(last('installation')?.result==='failed')warnings.push('Запрос установки завершился ошибкой.');
     const delivery=last('installation')?'Запрос установки не подтверждает установленную версию или приёмку.':last('publication')?.result==='ok'?'Команда публикации успешна. Установка и приёмка не проверены.':'';
-    const summary=warnings.length?warnings.join(' ').slice(0,420):[files.length?`Сверено файлов: ${files.length}`:'',s.incomplete?'Часть файлов вне проверки':'',last('test')?'Тесты: команда успешна':'',last('build')?'Сборка: команда успешна':'',delivery].filter(Boolean).join(' · ');
+    const summary=warnings.length?warnings.join(' ').slice(0,420):[files.length?`Сверено файлов: ${files.length}`:'',s.incomplete?'Часть файлов вне проверки':'',last('test')?'Тесты: команда успешна':'',last('build')?'Сборка: команда успешна':'',delivery,...notes].filter(Boolean).join(' · ').slice(0,420);
     const details=s.proofs.slice(-6).map(p=>({kind:p.kind,result:p.result,version:p.version,operation:clip(p.operation,80),digest:p.digest?.slice(0,12)}));
     return {warnings,readOnly,summary,enforce,details};
   }

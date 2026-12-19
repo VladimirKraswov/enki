@@ -15,6 +15,7 @@ pub mod hub;
 pub mod hub_updates;
 mod image_context;
 mod images;
+mod incidents;
 mod instance_guard;
 mod journal;
 mod lifecycle;
@@ -207,6 +208,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            incidents::record_incidents,
             asr::transcribe_audio,
             asr::giga_preview_available,
             images::image_settings,

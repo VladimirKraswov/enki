@@ -1,3 +1,4 @@
+import {incident} from '../diagnostics/incidents';
 import { technicalSpeech } from './live';
 import { transcribeAudio } from './asr';
 import { isDigitalSilence } from './silence';
@@ -32,11 +33,13 @@ export class TranscriptionQueue {
     private retrying?: Promise<void>;
     private cancel = new AbortController();
     private previous?: Delivered;
+    private lastAppend?: {group:string;sequence:number;text:string;after:string};
     private proposed?: { left: Delivered; right: Delivered };
     private refining?: AbortController;
     private live = false;
     constructor(private storage: DictationStorage, private scope: string, private delivery: DictationDelivery, private changed: (error?: string) => void, private transcribe = transcribeAudio, private seam = transcribeSeam) { }
     beginCapture() {
+        this.lastAppend = undefined;
         this.previous = this.proposed = undefined;
         this.refining?.abort();
         this.live = true;
@@ -71,7 +74,7 @@ export class TranscriptionQueue {
                 // The right-hand text now belongs to a revised pair; do not use its stale offsets again.
                 if (this.previous === right) this.previous = undefined;
             }
-        }).catch(() => {}).finally(() => { this.refining = undefined; });
+        }).catch(() => { if(!controller.signal.aborted) incident('voice.seam'); }).finally(() => { this.refining = undefined; });
     }
     drain(): Promise<void> {
         if (this.running) {
@@ -117,10 +120,20 @@ export class TranscriptionQueue {
                     const audio = new Blob(segment.parts, { type: segment.mime });
                     const silent = this.live && !this.retrying && await isDigitalSilence(audio);
                     if (this.disposed) return;
-                    const text = silent ? '' : await this.transcribe(audio, segment.settings, this.cancel.signal, { allowEmpty: true });
+                    const text = silent ? '' : await this.transcribe(audio, segment.settings, this.cancel.signal, { allowEmpty: true }).catch(error=>{
+                        if(!this.cancel.signal.aborted) incident('voice.asr');
+                        throw error;
+                    });
                     if (this.disposed)
                         return;
-                    segment.text = withoutOverlap(this.delivery.tail(segment), segment.settings.livePreview ? technicalSpeech(text) : text, segment.overlap);
+                    if(!text.trim() && segment.voiced && !silent){
+                        incident('voice.empty');
+                        throw Error('В записи есть звук, но распознавание вернуло пустой текст. Фрагмент сохранён. Повторите распознавание.');
+                    }
+                    const prior=this.lastAppend;
+                    const adjacent=prior && prior.group===segment.group && prior.sequence+1===segment.sequence
+                        && prior.after===this.delivery.tail(segment) && segment.overlap && (segment.overlapMs??0)>0;
+                    segment.text = withoutOverlap(prior?.text??'', segment.settings.livePreview ? technicalSpeech(text) : text, !!adjacent);
                     await this.storage.put(segment);
                 }
                 if (this.disposed)
@@ -129,6 +142,7 @@ export class TranscriptionQueue {
                 const before = this.delivery.tail(segment);
                 await this.delivery.append(segment, segment.text);
                 const after = [before, segment.text].filter(Boolean).join(' ');
+                this.lastAppend=this.delivery.tail(segment)===after ? {group:segment.group,sequence:segment.sequence,text:segment.text,after} : undefined;
                 if (this.live && fresh && this.delivery.refine && this.delivery.tail(segment) === after)
                     this.record({ segment, before, after, text: segment.text });
                 else this.previous = undefined;
@@ -138,6 +152,7 @@ export class TranscriptionQueue {
         }
         catch (error) {
             if (!this.disposed) {
+                incident('voice.queue');
                 this.blocked = true;
                 this.changed(error instanceof Error ? error.message : String(error));
             }

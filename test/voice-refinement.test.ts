@@ -10,6 +10,9 @@ const joined = 'проверим работу системы и запишем �
 const original = `${left} ${right}`;
 const corrected = 'Давайте вместе проверим работу системы и запишем результат';
 
+it('does not lose a negation when a shorter second pass misses a word',()=>{
+    expect(refineSeam('Мы договорились не удалять','важные файлы проекта','Мы договорились удалять важные файлы проекта')).toBeUndefined();
+});
 it('corrects an acoustic seam, but never adds the unanchored trailing okay', () => {
     expect(refineSeam(left, right, joined)).toBe(corrected);
     expect(refineSeam(left, '', joined)).toBeUndefined();

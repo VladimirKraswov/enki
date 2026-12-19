@@ -5,6 +5,7 @@ import { signature, validateServer } from "../capabilities/registry";
 import { store } from "../state/store";
 import { version } from "../../package.json";
 import type { HubRecord } from "./records";
+import {incident} from '../diagnostics/incidents';
 import { hubOrigin } from './identity';
 export interface HubConfig {endpoint:string;certificate:string;enabled:boolean;shareText:boolean;label:string;installed:Record<string,string>}
 export interface HubItem {id:string;kind:"skill"|"prompt"|"tool"|"template"|"runbook";title:string;description:string;revision:string;enabled:boolean}
@@ -22,7 +23,7 @@ export async function request<T>(path:string,body?:unknown,expected?:string):Pro
  const origin = expected ?? await hubOrigin(await config());
  return retryHub(() => capabilityNative<T>("hub_request",{path,body:body??null,expected:origin}), {
   safe: body === undefined || path === 'memory/retrieve',
- });
+ }).catch(error=>{incident('hub.failure');throw error;});
 }
 export const spool=(action:string,records?:HubSpoolRecord[],hashes?:string[],expected?:string)=>capabilityNative<Spool>("hub_spool",{action,records:records??null,hashes:hashes??null,expected:expected??null});
 export async function drain(){

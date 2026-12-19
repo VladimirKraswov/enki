@@ -1,3 +1,4 @@
+import {incident} from '../diagnostics/incidents';
 import type { WorkshopDiagnostic } from './client';
 
 const pending = new Map<string,{origin:string;log:WorkshopDiagnostic}>();
@@ -17,6 +18,7 @@ export function transportDiagnostic(session: string | null, detail: string, oper
 /** Wake the Hub collector to enqueue into the durable native outbox. No raw error,
  * URL, token, directory, shell output or message text enters this diagnostic. */
 export function reportTransportFailure(session: string | null, detail: string, operation: string): void {
+ incident('stream.failure');
  if(!currentOrigin)return;
  const event=transportDiagnostic(session,detail,operation);
  if(pending.size>=1000)pending.delete(pending.keys().next().value!);

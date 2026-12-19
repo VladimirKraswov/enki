@@ -200,6 +200,7 @@ export class SegmentedCapture {
             rms = Math.sqrt(sum / this.values.length);
         }
         const state = this.timing.sample(now, rms);
+        if (state.voiced && this.current && !this.overlapTimer) this.current.segment.voiced=true;
         this.callbacks.progress(Math.floor((now - this.started) / 1000), state.level, rms !== null);
         if (state.stop) {
             void this.finish();

@@ -977,7 +977,13 @@ impl RuntimeSupervisor {
         let result = self.launch_locked(app, until, _start);
         match &result {
             Ok(_) => self.startup.progress("ready", 0, None),
-            Err(error) => self.startup.failed(error, self.halted()),
+            Err(error) => {
+                let cancelled = self.halted();
+                self.startup.failed(error, cancelled);
+                if !cancelled {
+                    crate::incidents::startup_failure();
+                }
+            }
         }
         result
     }

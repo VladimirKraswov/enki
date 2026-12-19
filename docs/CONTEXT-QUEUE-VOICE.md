@@ -1,5 +1,13 @@
 # Context, access, queue and dictation
 
+## Недавние сбои (2.0.300)
+
+В каталоге данных текущего профиля, рядом с `workshop`, находится `incidents.sqlite` (создаётся при первом событии). В Мастерской для разбора последних суток: `sqlite3 -readonly ../incidents.sqlite "SELECT datetime(minute*60,'unixepoch','localtime'),code,count FROM incidents WHERE minute>=unixepoch()/60-1440 ORDER BY minute DESC LIMIT 80"`. Время округлено до минуты. На записи удаляются корзины старше 7 суток, максимум 4096 пар минута/код, 512 страниц SQLite (2 МиБ при 4 КиБ). При потоке сбоев окно короче. Пакеты интерфейса каждые две секунды только при событиях. Это best effort: при аварии, блокировке базы или сбое диска возможны пропуски. Числа — сигналы, не уникальные задачи.
+
+`runtime.start` — отказ старта ядра; `ui.error/rejection` — необработанные ошибки; `hub.failure`, `stream.failure` — запросы Hub и поток событий; `task.failure/verification`, `tool.failure`, `model.retry` — наблюдаемые ошибки задач, проверок, инструментов и повторы. `voice.capture/asr/empty/queue/seam` — захват, запрос, пустой ответ на активный звук, остановка очереди, уточнение. Только фиксированные коды и счётчики; журнал не содержит записи голоса и не отправляется на Hub. Это наблюдения клиента, не журналы удалённых машин. Старые механизмы Hub не меняются.
+
+Очередь диктовки сохраняет фрагмент с признаками речи при пустом ответе до явного повтора или удаления. Громкий шум тоже может вызвать предупреждение. Удаление совпадающих слов допускается только у соседних фрагментов одной записи при неизменённом хвосте черновика.
+
 Fresh chat composers, including the first in a project, prefer the local `qwen38-flash-next` when listed, ahead of inherited defaults. An explicit choice for the current composer wins. Existing chat identities and model access checks remain unchanged.
 
 The dictation input selector is device-local and does not open the microphone. While the floating-point Web Audio analyser is running, readiness requires three consecutive varying signal windows and a subsequent durable checkpoint. A muted track invalidates both. Silence during device startup is not a ready signal. Without analyser support the unmuted recorder checkpoint remains the fallback. Capture asks for mono input without automatic voice processing; devices may ignore ideal constraints.

@@ -46,6 +46,31 @@ it('binds checks to the version at start, invalidates later edits and never trea
   fs.unlinkSync(file);expect(t.verify().summary).toContain('удалён');
   expect(t.data.proofs.at(-1)).toMatchObject({command:'check',operation:'final',version:1,result:'ok'});
 });
+it('keeps the completed response after a source formatter but rejects a changed named deliverable',async()=>{
+  h=await harness();const dir=h.project('format'),sid=await newSession(h,dir,{permission:[{permission:'edit',pattern:'*',action:'allow'}]});
+  for(const [id,text,state] of [['format','Исправь форматирование проекта','completed'],['named','Создай файл main.go','failed']]){
+    h.scripted.setResponses([answer([fauxToolCall('write',{path:'main.go',content:'package main'})],{stopReason:'toolUse'}),async()=>{
+      fs.writeFileSync(path.join(dir,'main.go'),'package main\n');return answer('Готово.');
+    }]);
+    await h.command(promptCommand(h,id,sid,dir,text));
+    expect((await h.waitReceipt(id,['completed','failed'])).state).toBe(state);
+  }
+});
+it('binds a later test to formatted files and detects changes during the test or missing output',async()=>{
+  h=await harness();const dir=h.project('snapshot'),sid=await newSession(h,dir);
+  const t=TaskState.open(scope(dir,sid),'check','Исправь и запусти тесты');
+  const file=path.join(dir,'main.go'),cmd={command:'npm test'};
+  fs.writeFileSync(file,'v1');t.observe('write','write',{path:file},false);
+  fs.writeFileSync(file,'v2');t.start('test','bash',cmd);t.observe('test','bash',cmd,false);
+  expect(t.verify().warnings).toEqual([]);expect(t.verify().summary).toContain('main.go');
+  t.start('race','bash',cmd);fs.writeFileSync(file,'v3');t.observe('race','bash',cmd,false);
+  expect(t.verify().warnings.join(' ')).toContain('после проверки');
+  fs.writeFileSync(file,'v2');expect(t.verify().warnings.join(' ')).toContain('после проверки');
+  t.start('retry','bash',cmd);t.observe('retry','bash',cmd,false);
+  expect(t.verify().warnings).toEqual([]);
+  fs.writeFileSync(file,'v4');expect(t.verify().warnings.join(' ')).toContain('после проверки');
+  fs.unlinkSync(file);expect(t.verify().warnings.join(' ')).toContain('удалён');
+});
 it('rejects false success, distinguishes missing files and does not turn analysis into execution',async()=>{
   h=await harness();const dir=h.project('gate'),sid=await newSession(h,dir);
   h.scripted.setResponses([answer('Готово.'),answer('Все тесты прошли.'),answer('Готово.')]);

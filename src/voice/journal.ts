@@ -12,6 +12,7 @@ export interface DictationSegment {
     sequence: number;
     overlap: boolean;
     overlapMs?: number;
+    voiced?: boolean;
     mime: string;
     parts: Blob[];
     complete: boolean;

@@ -76,6 +76,20 @@ it('stop waits for the final segment arriving during an earlier empty journal re
     expect(append).toHaveBeenCalledWith(expect.objectContaining({id:last.id}),'Услышал.');
     expect(storage.records.size).toBe(0);await initial;
 });
+it('never drops words just because the typed draft ends in the same phrase',async()=>{
+    const storage=memory(),a={...segment(1),overlap:true,overlapMs:700};await storage.put(a);
+    const append=vi.fn();const q=new TranscriptionQueue(storage,a.scope,{append,tail:()=> 'проверяем работу системы'},()=>{},async()=> 'работу системы исправить');
+    await q.drain();expect(append).toHaveBeenCalledWith({...a,text:'работу системы исправить'},'работу системы исправить');
+});
+it('keeps voiced audio and subsequent clips in order after a blank ASR response',async()=>{
+    const storage=memory(),a={...segment(),voiced:true},b=segment(1);
+    await storage.put(a);await storage.put(b);
+    const append=vi.fn(),changed=vi.fn(),asr=vi.fn().mockResolvedValueOnce('').mockResolvedValueOnce('не забудь').mockResolvedValueOnce('файл');
+    const q=new TranscriptionQueue(storage,a.scope,{append,tail:()=>''},changed,asr);
+    await q.drain();expect(storage.records.size).toBe(2);expect(append).not.toHaveBeenCalled();
+    expect(changed).toHaveBeenCalledWith(expect.stringContaining('сохранён'));
+    await q.retry();expect(append.mock.calls.map(c=>c[1])).toEqual(['не забудь','файл']);expect(storage.records.size).toBe(0);
+});
 it('processes serially in order, retains failed audio, then retries without duplicating delivered text', async () => {
     const storage = memory(), a = segment(), b = segment(1);
     await storage.put(a);

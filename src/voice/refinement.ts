@@ -26,6 +26,10 @@ export function refineSeam(left: string, right: string, joined: string): string 
             // Do not erase a spoken strip or rewrite mere punctuation/casing.
             const before = words(original).map(normalized), after = words(replacement).map(normalized);
             if (!after.length || Math.abs(before.length - after.length) > 2) continue;
+            // A second hypothesis must not delete unique words (especially negation).
+            // A shorter strip is allowed only for a repeated overlap with a shared word.
+            if (after.length < before.length && !before.some((word,i)=>before.indexOf(word)!==i && after.includes(word))) continue;
+            if (['не','ни','нет','без'].some(w=>before.filter(v=>v===w).length>after.filter(v=>v===w).length)) continue;
             const value = left.slice(0, leftEnd) + replacement + right.slice(rightStart);
             const key = wordKey(value);
             // Same lexical alignment can be bracketed at different words.

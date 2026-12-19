@@ -1,3 +1,4 @@
+import {incident} from './incidents';
 import type { AssistantMessage, Message, ServerEvent } from '../api/types';
 import type { SessionChatState } from '../state/chatReducer';
 
@@ -51,9 +52,10 @@ export function observeTask(chat: SessionChatState, event: ServerEvent, now: num
   // An explicit older parent must never contribute to a newer queued/steered turn.
   const attributed = m?.role === 'assistant' && !m.summary && (!m.parentID || m.parentID === user.id);
   if (attributed && (event.type === 'message.part.delta' && typeof props.delta === 'string' && props.delta.length > 0 || p && ['text','reasoning'].includes(p.type) && !!p.text && !p.synthetic && !p.ignored)) o.firstAt ??= now;
+  if (attributed && p?.type==='tool' && p.state?.status==='error' && !o.tools[p.callID??p.id]) incident('tool.failure');
   if (attributed && p?.type === 'tool' && p.state && ['completed','error'].includes(p.state.status) && finite(p.state.time?.start) && finite(p.state.time?.end) && p.state.time.end >= p.state.time.start && Object.keys(o.tools).length < 1000) o.tools[p.callID ?? p.id] = [p.state.time.start, p.state.time.end];
   if (event.type === 'session.status' && chat.status.type === 'retry') {
-    if (o.retryAttempt !== chat.status.attempt) { o.retries++; o.retryAttempt = chat.status.attempt; }
+    if (o.retryAttempt !== chat.status.attempt) { incident('model.retry'); o.retries++; o.retryAttempt = chat.status.attempt; }
   }
   if (event.type === 'session.error' || event.type === 'session.idle' || event.type === 'session.status' && chat.status.type === 'idle') {
     if (chat.messageOrder.slice(chat.messageOrder.indexOf(user.id)+1).some(id=>{const m=chat.messages[id];return m?.role==='assistant' && (!m.parentID || m.parentID===user.id);} )) o.endedAt ??= now;

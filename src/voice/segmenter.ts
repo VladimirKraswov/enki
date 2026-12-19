@@ -29,7 +29,7 @@ export class VoiceTiming {
         }
         const age = now - this.clipStarted;
         const pause=this.live ? 480 : PAUSE_MS;
-        return { level: rms ?? 0, silence: this.silence, stop: this.silence >= SILENCE_STOP_MS,
+        return { voiced, level: rms ?? 0, silence: this.silence, stop: this.silence >= SILENCE_STOP_MS,
             rotate: age >= (this.live ? 5500 : HARD_CLIP_MS) || (this.speechInClip && age >= (this.live ? 1500 : MIN_PHRASE_MS) && this.silence >= pause),
             // Preview refresh and final audio need not have the same boundary.
             // Wait for a real phrase break rather than cutting a voiced syllable.

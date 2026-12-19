@@ -8,6 +8,7 @@ import { activeDictationSegments, SegmentedCapture } from '../voice/capture';
 import { dictationJournal, dictationScope, type DictationSegment } from '../voice/journal';
 import { TranscriptionQueue } from '../voice/transcriptionQueue';
 import { asrRetryFailure, failureText } from '../ui/failure';
+import {incident} from '../diagnostics/incidents';
 import { microphoneConstraints } from '../voice/microphone';
 import { VoiceWaveform } from './VoiceWaveform';
 import { Icon } from './Icon';
@@ -210,7 +211,7 @@ export function VoiceInput({ disabled, onActiveChange, draftTarget, holdForRecov
                 } },
                 segmentReady: () => { void work.drain(); if (active())
                     void refresh().catch(e => setError(String(e))); },
-                error: message => { if (active())
+                error: message => { incident('voice.capture'); if (active())
                     setError(message); },
                 stopped: () => {
                     if (active()) {
@@ -232,6 +233,7 @@ export function VoiceInput({ disabled, onActiveChange, draftTarget, holdForRecov
             work.beginCapture();
         }
         catch (e) {
+            incident('voice.capture');
             if (stream) stream.getTracks().forEach(t => t.stop());
             else void streamPromise?.then(late => late.getTracks().forEach(t => t.stop())).catch(() => undefined);
             void context?.close().catch(() => { });

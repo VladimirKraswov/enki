@@ -15,6 +15,7 @@ import type { MessagePart, Project } from '../api/types';
 import { initialState } from './initial';
 import type { AppState, UiState } from './types';
 export type { AppState, UiState, ConnectionState, ConnectionPhase } from './types';
+import {incident} from '../diagnostics/incidents';
 import { chooseModel, legacyModelChoice, parseModelId, type ModelChoice } from './modelChoice';
 import {invalidateCapabilities} from "../capabilities/integration";
 import { modelServices, type ModelService } from "../models/services";
@@ -4159,6 +4160,7 @@ class Store {
     if (event.type === 'session.outcome' && event.properties?.reason === 'correction-cancelled') return true;
     if (event.type !== "session.error" && (event.type !== "session.outcome"
         || (event.properties?.state !== "failed" && event.properties?.state !== "cancelled"))) return false;
+    if(event.properties?.state!=='cancelled') incident(event.properties?.reason==='verification'?'task.verification':'task.failure');
     const now = Date.now(), previous = this.errorSoundAt.get(id);
     if (previous === undefined || now - previous >= 5_000) {
       const stamped = this.activitySessions.get(id)?.time?.updated ?? 0;
