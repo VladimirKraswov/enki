@@ -81,6 +81,24 @@ it('never drops words just because the typed draft ends in the same phrase',asyn
     const append=vi.fn();const q=new TranscriptionQueue(storage,a.scope,{append,tail:()=> 'проверяем работу системы'},()=>{},async()=> 'работу системы исправить');
     await q.drain();expect(append).toHaveBeenCalledWith({...a,text:'работу системы исправить'},'работу системы исправить');
 });
+it('restores 29 saved clips in order past a loud VAD-confirmed pause, without losing the next sentence',async()=>{
+    const storage=memory();
+    for(let i=0;i<29;i++)await storage.put({...segment(i),voiced:true});
+    let index=0;
+    const append=vi.fn(),changed=vi.fn();
+    vi.stubGlobal('window',{});
+    vi.stubGlobal('fetch',vi.fn(async()=>({ok:true,json:async()=>{
+        const i=index++;
+        return i===0?{text:'',model:'GigaAM-v4 e2e RNN-T Q8_0',chunks:0,duration_seconds:1.1,vad_tail_removed_seconds:1.1}:{text:`фраза ${i}`};
+    }})));
+    try {
+        const q=new TranscriptionQueue(storage,segment().scope,{append,tail:()=>''},changed);
+        await q.retry();expect(storage.records.size).toBe(0);
+        await q.retry();expect(storage.records.size).toBe(0);expect(index).toBe(29);
+        expect(append.mock.calls.map(c=>c[1]).filter(Boolean)).toEqual(Array.from({length:28},(_,i)=>`фраза ${i+1}`));
+        expect(changed.mock.calls.every(c=>!c[0])).toBe(true);
+    } finally {vi.unstubAllGlobals();}
+});
 it('keeps voiced audio and subsequent clips in order after a blank ASR response',async()=>{
     const storage=memory(),a={...segment(),voiced:true},b=segment(1);
     await storage.put(a);await storage.put(b);

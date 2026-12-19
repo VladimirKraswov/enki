@@ -78,6 +78,16 @@ it("rejects empty recordings, canceled requests and missing transcript", async (
   ).rejects.toThrow("не вернул");
 });
 
+it('only accepts a complete GigaAM VAD rejection for a nonempty decoded clip',async()=>{
+ vi.stubGlobal('window',{});
+ const base={text:'',model:'GigaAM-v4 e2e RNN-T Q8_0',chunks:0,duration_seconds:1,vad_tail_removed_seconds:1};
+ const onNonSpeech=vi.fn();
+ for(const override of [{chunks:1},{model:'unknown'},{duration_seconds:0},{vad_tail_removed_seconds:.9},{chunks:null},{text:'слово'},{}]){
+   vi.stubGlobal('fetch',vi.fn().mockResolvedValue({ok:true,json:async()=>({...base,...override})}));
+   await transcribeAudio(new Blob(['noise']),defaultAsr,new AbortController().signal,{allowEmpty:true,onNonSpeech});
+   expect(onNonSpeech).toHaveBeenCalledTimes(Object.keys(override).length?0:1);
+ }
+});
 it('accepts a real empty transcript only for silence in progressive dictation',async()=>{
  vi.stubGlobal('window',{});vi.stubGlobal('fetch',vi.fn().mockResolvedValue({ok:true,json:async()=>({text:''})}));
  const blob=new Blob(['silence'],{type:'audio/webm'}),signal=new AbortController().signal;

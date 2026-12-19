@@ -54,7 +54,7 @@ export async function transcribeAudio(
   blob: Blob,
   settings: AsrSettings,
   signal: AbortSignal,
-  options: {allowEmpty?:boolean; refinement?:boolean} = {},
+  options: {allowEmpty?:boolean; refinement?:boolean; onNonSpeech?:()=>void} = {},
 ): Promise<string> {
   const error = validateAsr(settings);
   if (error) throw new Error(error);
@@ -63,14 +63,15 @@ export async function transcribeAudio(
   if (signal.aborted) throw new DOMException("Отменено", "AbortError");
   const mime = blob.type.split(";")[0] || "audio/webm";
   const filename = options.refinement ? 'enki-refine.wav' : `dictation.${mime.includes("mp4") ? "m4a" : mime.includes("ogg") ? "ogg" : mime.includes("wav") ? "wav" : "webm"}`;
-  let text: unknown;
+  let reply: unknown;
   if ("__TAURI_INTERNALS__" in window) {
     const { invoke } = await import("@tauri-apps/api/core");
     const bytes = new Uint8Array(await blob.arrayBuffer());
     let binary = "";
     for (let i = 0; i < bytes.length; i += 32768)
       binary += String.fromCharCode(...bytes.subarray(i, i + 32768));
-    text = await invoke<string>("transcribe_audio", {
+    reply = await invoke<unknown>("transcribe_audio", {
+      includeVad: !!options.onNonSpeech,
       endpoint: settings.endpoint,
       model: settings.model,
       language: settings.language,
@@ -100,10 +101,18 @@ export async function transcribeAudio(
       throw new Error(
         asrHttpError(response.status),
       );
-    const result = await response.json();
-    text = result.text;
+    reply = await response.json();
+    if(typeof reply==='string')throw Error('ASR не вернул распознанный текст.');
   }
   if (signal.aborted) throw new DOMException("Отменено", "AbortError");
+  const result = reply && typeof reply==='object' ? reply as Record<string, unknown> : undefined;
+  const text = typeof reply==='string' ? reply : result?.text;
+  const duration=result?.duration_seconds;
+  // Only the local GigaAM contract positively identifies a whole rejected clip.
+  if(text==='' && options.allowEmpty && !options.refinement && settings.endpoint===defaultAsr.endpoint
+      && settings.model===defaultAsr.model && result?.model==='GigaAM-v4 e2e RNN-T Q8_0'
+      && result.chunks===0 && typeof duration==='number' && duration>=.25 && duration<=17
+      && duration===result.vad_tail_removed_seconds) options.onNonSpeech?.();
   if (typeof text !== "string" || (!text.trim() && !options.allowEmpty))
     throw new Error("ASR не вернул распознанный текст.");
   return text.trim();

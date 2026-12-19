@@ -32,7 +32,7 @@ async fn transcribe(
     audio: String,
     mime: String,
     filename: String,
-) -> Result<String, String> {
+) -> Result<serde_json::Value, String> {
     let url = endpoint_url(&endpoint)?;
     if model.trim().is_empty()
         || model.len() > 256
@@ -96,11 +96,24 @@ async fn transcribe(
     }
     let value: serde_json::Value = serde_json::from_slice(&body)
         .map_err(|_| "ASR должен вернуть JSON с полем text".to_string())?;
-    value["text"]
+    transcription_result(&value)
+}
+
+fn transcription_result(value: &serde_json::Value) -> Result<serde_json::Value, String> {
+    let text = value["text"]
         .as_str()
-        .map(str::trim)
-        .map(str::to_owned)
-        .ok_or_else(|| "ASR не вернул распознанный текст".into())
+        .ok_or("ASR не вернул распознанный текст")?
+        .trim();
+    if !text.is_empty() {
+        return Ok(text.into());
+    }
+    // Forward only the fields needed to tell a VAD rejection from a decoder miss.
+    Ok(
+        serde_json::json!({"text":"", "chunks":value["chunks"].as_u64(),
+        "model":value["model"].as_str().filter(|s|s.len()<=64),
+        "duration_seconds":value["duration_seconds"].as_f64(),
+        "vad_tail_removed_seconds":value["vad_tail_removed_seconds"].as_f64()}),
+    )
 }
 
 fn http_error(status: u16) -> String {
@@ -139,11 +152,16 @@ pub async fn transcribe_audio(
     audio: String,
     mime: String,
     filename: String,
-) -> Result<String, String> {
+    include_vad: Option<bool>,
+) -> Result<serde_json::Value, String> {
     if window.label() != "main" {
         return Err("Недоступно в этом окне".into());
     }
-    transcribe(endpoint, model, language, api_key, audio, mime, filename).await
+    let result = transcribe(endpoint, model, language, api_key, audio, mime, filename).await?;
+    if include_vad != Some(true) && result.is_object() {
+        return Ok("".into());
+    }
+    Ok(result)
 }
 
 #[cfg(test)]
@@ -175,6 +193,16 @@ mod tests {
         ] {
             assert!(endpoint_url(s).is_err());
         }
+    }
+    #[test]
+    fn empty_transcript_forwards_only_vad_fields() {
+        let v = serde_json::json!({"text":"","model":"GigaAM-v4 e2e RNN-T Q8_0","chunks":0,"duration_seconds":1.1,"vad_tail_removed_seconds":1.1,"other":"private"});
+        let out = transcription_result(&v).unwrap();
+        assert_eq!(out["chunks"], 0);
+        assert_eq!(out["duration_seconds"], 1.1);
+        assert_eq!(out["vad_tail_removed_seconds"], 1.1);
+        assert!(out.get("other").is_none());
+        assert!(transcription_result(&serde_json::json!({})).is_err());
     }
     #[tokio::test]
     async fn sends_multipart_and_parses_text_with_synthetic_audio() {
