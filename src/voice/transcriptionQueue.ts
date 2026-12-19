@@ -28,8 +28,6 @@ type Delivered = { segment: DictationSegment; before: string; after: string; tex
 export class TranscriptionQueue {
     private running?: Promise<void>;
     private blocked = false;
-    private emptyId?:string;
-    get unrecognized(){return this.emptyId;}
     private requested = false;
     private disposed = false;
     private retrying?: Promise<void>;
@@ -129,11 +127,9 @@ export class TranscriptionQueue {
                     });
                     if (this.disposed)
                         return;
-                    if(!text.trim() && segment.voiced && !silent && !nonSpeech){
-                        incident('voice.empty');
-                        this.emptyId=segment.id;
-                        throw Error('Не удалось разобрать один фрагмент. Звук сохранён.');
-                    }
+                    // A successful empty transcript is terminal, not a retryable error.
+                    // Keep the normal receipt path (also clears the provisional preview).
+                    if(!text.trim() && segment.voiced && !silent && !nonSpeech) incident('voice.empty');
                     const prior=this.lastAppend;
                     const adjacent=prior && prior.group===segment.group && prior.sequence+1===segment.sequence
                         && prior.after===this.delivery.tail(segment) && segment.overlap && (segment.overlapMs??0)>0;
@@ -162,15 +158,6 @@ export class TranscriptionQueue {
             }
         }
     }
-    async skipUnrecognized(id:string,active:ReadonlySet<string>){
-        if(this.disposed || this.retrying || this.running || this.live || !this.blocked || this.emptyId!==id)return;
-        const [first]=await this.storage.list(this.scope);
-        if(this.disposed || this.retrying || this.running || this.emptyId!==id || first?.id!==id || active.has(id)
-            || !first.complete || first.text!==undefined)return;
-        this.emptyId=undefined;
-        await this.storage.remove(id);
-        return this.retry(active);
-    }
     retry(active: ReadonlySet<string> = new Set()): Promise<void> {
         if (this.retrying)
             return this.retrying;
@@ -185,7 +172,6 @@ export class TranscriptionQueue {
         this.blocked = true;
         this.requested = false;
         await this.running;
-        this.emptyId=undefined;
         if (this.disposed)
             return;
         for (const segment of await this.storage.list(this.scope)) {

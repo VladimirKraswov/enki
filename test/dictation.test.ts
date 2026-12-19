@@ -99,14 +99,28 @@ it('restores 29 saved clips in order past a loud VAD-confirmed pause, without lo
         expect(changed.mock.calls.every(c=>!c[0])).toBe(true);
     } finally {vi.unstubAllGlobals();}
 });
-it('keeps voiced audio and subsequent clips in order after a blank ASR response',async()=>{
+it('drains nine saved fragments through empty results without blocking or replay on restart',async()=>{
+    const storage=memory();
+    for(let i=0;i<9;i++)await storage.put({...segment(i),voiced:true});
+    let draft='До',index=0;const calls=vi.fn(async()=>['','1','2','','4','5','6','7',''][index++]);
+    const delivery={tail:()=>draft,append:async(_:DictationSegment,text:string)=>{if(text)draft+=' '+text;}};
+    const changed=vi.fn(),q=new TranscriptionQueue(storage,segment().scope,delivery,changed,calls);
+    await q.retry();await q.drain();expect(draft).toBe('До 1 2 4 5 6 7');
+    expect(calls).toHaveBeenCalledTimes(9);expect(storage.records.size).toBe(0);
+    const restarted=new TranscriptionQueue(storage,segment().scope,delivery,changed,calls);
+    await restarted.retry();expect(calls).toHaveBeenCalledTimes(9);
+    expect(changed.mock.calls.every(c=>!c[0])).toBe(true);
+});
+it('continues live speech without a dialog on an empty successful ASR reply',async()=>{
     const storage=memory(),a={...segment(),voiced:true},b=segment(1);
     await storage.put(a);await storage.put(b);
     const append=vi.fn(),changed=vi.fn(),asr=vi.fn().mockResolvedValueOnce('').mockResolvedValueOnce('не забудь').mockResolvedValueOnce('файл');
     const q=new TranscriptionQueue(storage,a.scope,{append,tail:()=>''},changed,asr);
-    await q.drain();expect(storage.records.size).toBe(2);expect(append).not.toHaveBeenCalled();
-    expect(changed).toHaveBeenCalledWith(expect.stringContaining('сохранён'));
-    await q.retry();expect(append.mock.calls.map(c=>c[1])).toEqual(['не забудь','файл']);expect(storage.records.size).toBe(0);
+    q.beginCapture();await q.drain();expect(storage.records.size).toBe(0);
+    expect(changed.mock.calls.every(c=>!c[0])).toBe(true);
+    await storage.put(segment(2));await q.drain();q.endCapture();
+    expect(append.mock.calls.map(c=>c[1]).filter(Boolean)).toEqual(['не забудь','файл']);expect(storage.records.size).toBe(0);
+    expect(asr).toHaveBeenCalledTimes(3);
 });
 it('processes serially in order, retains failed audio, then retries without duplicating delivered text', async () => {
     const storage = memory(), a = segment(), b = segment(1);

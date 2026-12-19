@@ -246,12 +246,10 @@ export function VoiceInput({ disabled, onActiveChange, draftTarget, holdForRecov
             }
         }
     };
-    const retry = async (skip?:string) => {
-        if(skip && (phase!=='idle' || !window.confirm('Удалить только один нераспознанный фрагмент и продолжить? Его звук нельзя будет восстановить. Остальная запись сохранится.')))return;
+    const retry = async () => {
         setError(''); setRecognitionError('');setRecovering(scope);
         try {
-            if(skip)await queue.current?.skipUnrecognized(skip,activeDictationSegments());
-            else await processor().retry(activeDictationSegments());
+            await processor().retry(activeDictationSegments());
             if(alive.current && currentScope.current===scope)await refresh();
         }
         catch (e) {
@@ -276,17 +274,15 @@ export function VoiceInput({ disabled, onActiveChange, draftTarget, holdForRecov
         }
     };
     const shownError = error || recognitionError;
-    const emptyId = queue.current?.unrecognized;
     const recoverable = pending.length > 0 && (phase === 'idle' || !!shownError);
     return <div className="voice-control">
     {(shownError || recoverable) && <div className={`voice-error ${shownError ? '' : 'voice-saved'}`} role={shownError ? 'alert' : 'status'}>
-      {shownError && <><span>{shownError}</span>{!emptyId && <span className="voice-error-advice">{failureText(asrRetryFailure(pending.length))}</span>}<button onClick={() => {setError('');setRecognitionError('');}} aria-label="Закрыть ошибку микрофона">×</button></>}
+      {shownError && <><span>{shownError}</span><span className="voice-error-advice">{failureText(asrRetryFailure(pending.length))}</span><button onClick={() => {setError('');setRecognitionError('');}} aria-label="Закрыть ошибку микрофона">×</button></>}
       {recoverable && <div className="voice-recovery">
         {recovering===scope ? <span>Восстанавливаю диктовку. Осталось фрагментов: {pending.length}</span> : <>
         <span>Сохранённый звук: {pending.length}</span>
         <button type="button" className="btn" onClick={() => void retry()}>Восстановить диктовку</button>
-        {phase==='idle' && emptyId && pending[0]?.id===emptyId && <button type="button" className="btn" onClick={()=>void retry(emptyId)}>Пропустить один фрагмент</button>}
-        {phase === 'idle' && !emptyId && <button type="button" className="icon-btn" aria-label="Удалить сохранённую диктовку" onClick={() => void discard()}><Icon name="close"/></button>}
+        {phase === 'idle' && <button type="button" className="icon-btn" aria-label="Удалить сохранённую диктовку" onClick={() => void discard()}><Icon name="close"/></button>}
         </>}
       </div>}
     </div>}

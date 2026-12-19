@@ -191,18 +191,16 @@ it('does not invite speech until a real audio checkpoint arrives, and cleans up 
  await act(async()=>{await vi.waitFor(()=>expect(stop).toHaveBeenCalledOnce());});expect(stop).toHaveBeenCalledOnce();
 });
 
-it('offers to skip only the unresolved head with explicit confirmation, then delivers the remaining audio',async()=>{
+it('automatically continues after a blank segment without confirmation or recovery controls',async()=>{
  const {dictationScope}=await import('../src/voice/journal');const {draftKey}=await import('../src/state/prefs');
  const workspace=fake.state.prefs.workspaceKey??fake.state.prefs.endpoint,draft=draftKey('session','/tmp');
  for(const sequence of [0,1])fake.records.set(`saved${sequence}`,{id:`saved${sequence}`,group:'fixture',scope:dictationScope(workspace,draft),workspace,draft,settings:fake.state.prefs.asr,created:1,sequence,voiced:true,overlap:false,mime:'audio/webm',parts:[new Blob(['fixture'])],complete:true});
  fake.transcribe.mockResolvedValueOnce('').mockResolvedValueOnce('Вторая фраза.');
  await act(async()=>{root.unmount();const n=document.createElement('div');document.body.append(n);root=createRoot(n);root.render(createElement(VoiceInput,{disabled:false}));});
- const skip=[...document.querySelectorAll('button')].find(b=>b.textContent==='Пропустить один фрагмент')!;
- expect(skip).toBeTruthy();expect(document.querySelector('[aria-label="Удалить сохранённую диктовку"]')).toBeNull();
- vi.spyOn(window,'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
- await act(async()=>skip.click());expect(fake.records.size).toBe(2);
- await act(async()=>skip.click());expect(fake.records.size).toBe(0);
- expect(fake.appendDictation).toHaveBeenCalledExactlyOnceWith(workspace,draft,'Вторая фраза.','saved1');
+ expect(fake.records.size).toBe(0);expect(fake.transcribe).toHaveBeenCalledTimes(2);
+ expect(document.querySelector('[role="alert"],.voice-recovery')).toBeNull();
+ expect(document.querySelector('button[aria-label="Надиктовать"]')?.hasAttribute('disabled')).toBe(false);
+ expect(fake.appendDictation.mock.calls.filter(c=>c[2])).toEqual([[workspace,draft,'Вторая фраза.','saved1']]);
 });
 it('clears a failed recognition after successful recovery without discarding saved audio early',async()=>{
  const {dictationScope}=await import('../src/voice/journal');const {draftKey}=await import('../src/state/prefs');
