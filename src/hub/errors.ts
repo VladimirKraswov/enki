@@ -1,3 +1,16 @@
+export function hubIncident(error:unknown){
+  if(error==='Unsupported Hub API path')return 'hub.local_path';
+  if(error instanceof HubRequestError){
+    switch(error.code){
+      case 'network':return 'hub.network';
+      case 'timeout':return 'hub.timeout';
+      case 'tls':return 'hub.tls';
+      case 'interrupted':return 'hub.interrupted';
+      case 'http':if(error.status && error.status>=400)return error.status>=500?'hub.http5xx':'hub.http4xx';
+    }
+  }
+  return 'hub.failure';
+}
 export type HubFailureCode = 'lease_expired' | 'timeout' | 'network' | 'tls' | 'interrupted' | 'http' | 'transport';
 const codes: HubFailureCode[] = ['lease_expired','timeout','network','tls','interrupted','http','transport'];
 export class HubRequestError extends Error {

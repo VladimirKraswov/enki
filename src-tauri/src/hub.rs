@@ -459,7 +459,9 @@ fn remote_path(path: &str, write: bool) -> bool {
     } else {
         matches!(path, "remote/overview" | "remote/session")
             || remote_session_query(path)
-            || path.strip_prefix("remote/command?id=").is_some_and(id_ok)
+            || path
+                .strip_prefix("remote/command?id=")
+                .is_some_and(remote_id)
     }
 }
 
@@ -472,7 +474,17 @@ fn remote_session_query(path: &str) -> bool {
     let Some((device, rest)) = query.split_once("&session=") else {
         return false;
     };
-    id_ok(device) && id_ok(rest)
+    remote_id(device) && remote_id(rest)
+}
+
+// Unlike catalog slugs, device, session and command UUIDs may start with a digit.
+fn remote_id(id: &str) -> bool {
+    id_ok(id)
+        || (id.len() == 36
+            && id.bytes().enumerate().all(|(i, b)| match i {
+                8 | 13 | 18 | 23 => b == b'-',
+                _ => b.is_ascii_hexdigit(),
+            }))
 }
 
 fn memory_path(path: &str) -> bool {
@@ -973,6 +985,33 @@ mod tests {
         assert!(!workshop_path("workshop/devices/revoke", true));
         assert!(!workshop_path("devices", false));
         assert!(!workshop_path("https://other/status", false));
+    }
+    #[test]
+    fn remote_reads_accept_digit_leading_runtime_and_command_uuids_only_on_remote_routes() {
+        let id = "38a5a9de-2110-46cc-94c3-2acb3f516aa7";
+        let query = format!("remote/session?device=dev-1&session={id}");
+        assert!(remote_path(&query, false));
+        assert!(remote_path(
+            &format!("remote/session?device={id}&session={id}"),
+            false
+        ));
+        assert!(remote_path(&format!("remote/command?id={id}"), false));
+        assert!(!remote_path(&query, true));
+        assert!(!id_ok(id));
+        for invalid in [
+            "3",
+            "3bad",
+            "3%26x",
+            "3/other",
+            "3&admin=true",
+            "38a5a9de-2110-46cc-94c3-2acb3f516aag",
+        ] {
+            assert!(!remote_path(
+                &format!("remote/session?device=dev-1&session={invalid}"),
+                false
+            ));
+            assert!(!remote_path(&format!("remote/command?id={invalid}"), false));
+        }
     }
     #[test]
     fn remote_control_is_a_bounded_runtime_transport_not_an_arbitrary_api_proxy() {

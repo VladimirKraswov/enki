@@ -1,3 +1,4 @@
+import {hubIncident} from './errors';
 import {retryHub} from './retry';
 import { capabilityNative, invalidateCapabilities } from "../capabilities/integration";
 import type { Catalog, SharedServer } from "../capabilities/registry";
@@ -23,7 +24,7 @@ export async function request<T>(path:string,body?:unknown,expected?:string):Pro
  const origin = expected ?? await hubOrigin(await config());
  return retryHub(() => capabilityNative<T>("hub_request",{path,body:body??null,expected:origin}), {
   safe: body === undefined || path === 'memory/retrieve',
- }).catch(error=>{incident('hub.failure');throw error;});
+ }).catch(error=>{incident(hubIncident(error));throw error;});
 }
 export const spool=(action:string,records?:HubSpoolRecord[],hashes?:string[],expected?:string)=>capabilityNative<Spool>("hub_spool",{action,records:records??null,hashes:hashes??null,expected:expected??null});
 export async function drain(){

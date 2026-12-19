@@ -20,6 +20,16 @@ class RemoteAPI(unittest.TestCase):
 
     def tearDown(self): self.tmp.cleanup()
 
+    def test_digit_leading_uuid_receipts_and_session_reads(self):
+        sid = '38a5a9de-2110-46cc-94c3-2acb3f516aa7'
+        cmd = '72a5a9de-2110-46cc-94c3-2acb3f516aa7'
+        self.h.remote.sync(self.mac, {'overview':{'sessions':[]}})
+        self.h.remote.command({'id':cmd,'device':self.mac['id'],'session':sid,'kind':'stop','payload':{}})
+        get = self.h.remote.api
+        self.assertEqual(get('GET','command',{'id':[cmd]},self.mac,None)['id'],cmd)
+        response=get('GET','session',{'device':[self.mac['id']],'session':[sid]},self.mac,None)
+        self.assertEqual([c['id'] for c in response['commands']],[cmd])
+
     def test_snapshots_commands_watch_and_idempotent_receipts(self):
         overview = {'version':'2.0.66','sessions':[], 'providers':{'all':[]}, 'settings':{}}
         first = self.h.remote.sync(self.mac, {'overview':overview})
