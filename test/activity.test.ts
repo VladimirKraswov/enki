@@ -78,7 +78,22 @@ it("opening a finished chat replaces a stale busy slot with the authoritative id
   store.state.chat.sessions.ses_a.lastOutcome = { commandID: "c", state: "completed", reason: "answered", error: null };
   expect(store.sessionHasAttention("ses_a")).toBe(false);
   store.state.chat.sessions.ses_a.lastOutcome = { commandID: "c", state: "failed", reason: "error", error: "старая ошибка" };
-  expect(store.sessionHasAttention("ses_a")).toBe(true);
+  // Already viewed at the bottom: the history still contains the error but the
+  // sidebar is an unread notification, not a permanent error state.
+  expect(store.sessionHasAttention("ses_a")).toBe(false);
+});
+
+it('clears the failure mark only when the result is read, without deleting the error',async()=>{
+  await store.setDirectory('/work/a');await store.selectSession('ses_a');
+  status('ses_a','/work/a','busy');await store.setDirectory('/work/b');
+  local.emitGlobal({type:'session.outcome',properties:{sessionID:'ses_a',commandID:'failed-1',state:'failed',reason:'goal_incomplete',error:'Нужно решение'}} as never,'/work/a');
+  store.state.chat.sessions.ses_a.lastError='Нужно решение';
+  store.state.chat.sessions.ses_a.lastOutcome={commandID:'failed-1',state:'failed',reason:'goal_incomplete',error:'Нужно решение'};
+  expect(store.isUnread('ses_a')).toBe(true);expect(store.sessionHasAttention('ses_a')).toBe(true);
+  await store.setDirectory('/work/a');await store.selectSession('ses_a');
+  expect(store.sessionHasAttention('ses_a')).toBe(false);
+  expect(store.state.chat.sessions.ses_a.lastError).toBe('Нужно решение');
+  expect(store.state.chat.sessions.ses_a.lastOutcome?.commandID).toBe('failed-1');
 });
 
 it("marks completion from session.idle even when the busy status was missed", async () => {

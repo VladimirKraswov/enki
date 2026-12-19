@@ -43,7 +43,7 @@ function ActivityMark({ id, directory, pending = false }: { id: string; director
   if (mark === "working") return withTimer(<SessionSpinner/>);
   const unread = store.isUnread(id) && <span className="unread-dot" role="status" aria-label="Задача завершена, результат не прочитан" />;
   if (store.sessionHasAttention(id))
-    return withTimer(<>{unread}<span className="pending-dot" aria-label="В чате есть ошибка" title="Откройте чат: последний запуск завершился ошибкой"><Icon name="close" size={14}/></span></>);
+    return withTimer(<span className="pending-dot" role="status" aria-label="Непрочитанная ошибка в чате" title="Откройте чат: последний запуск завершился ошибкой"><Icon name="close" size={14}/></span>);
   return <>{unread}{timer}</>;
 }
 

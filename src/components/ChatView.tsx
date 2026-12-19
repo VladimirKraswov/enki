@@ -67,6 +67,7 @@ function Conversation({ cacheKey }: { cacheKey: string }) {
   const progressState = useRef<Record<string, boolean>>(positions.get(cacheKey)?.progress ?? {});
   const controller = useRef<ChatScrollController | null>(null);
   const [away, setAway] = useState(false), [finder,setFinder]=useState(false);
+  const [dismissedError,setDismissedError]=useState<string|null>(null);
   const findButton=useRef<HTMLButtonElement>(null), paging=useRef(false);
   const nearEdge=useRef<((dir:'up'|'down')=>void)|null>(null);
   const following = useRef(positions.get(cacheKey)?.position.following ?? true);
@@ -99,6 +100,8 @@ function Conversation({ cacheKey }: { cacheKey: string }) {
   const ongoing = status?.type === 'busy' || status?.type === 'retry' || status?.type === 'waiting';
   const bannerError = useMemo(() => ongoing ? null : sessionBannerError(lastError,
     order.slice(-60).flatMap(id => headers?.[id] ? [headers[id]] : [])), [ongoing, lastError, headers, order, metadata]);
+  const bannerKey=JSON.stringify([cacheKey,slot?.lastOutcome?.commandID,order[order.length-1],bannerError]);
+  const visibleBanner=bannerError && bannerKey!==dismissedError ? bannerError : null;
   const visibleRows = useMemo(() => groupConversation(messages), [messages]);
 
   useLayoutEffect(() => {
@@ -158,7 +161,7 @@ function Conversation({ cacheKey }: { cacheKey: string }) {
   // through ResizeObserver, independently of the rows' token subscriptions.
   const layoutInputs = useRef<readonly unknown[]>([]);
   const [manualPage,setManualPage]=useState(false);
-  const inputs: unknown[] = [start, end, permission, question, bannerError, more, historyLoading, historyError,manualPage];
+  const inputs: unknown[] = [start, end, permission, question, visibleBanner, more, historyLoading, historyError,manualPage];
   for (const message of messages) {
     inputs.push(message);
     for (const id of slot?.partsByMessage[message.id] ?? []) inputs.push(slot!.parts[id]);
@@ -287,7 +290,7 @@ function Conversation({ cacheKey }: { cacheKey: string }) {
             </div>
           </div>
         ))}
-        {bannerError && <div className="msg-error" role="alert">{bannerError}</div>}
+        {visibleBanner && <div className="msg-error" role="alert">{visibleBanner} <button type="button" className="btn" onClick={()=>setDismissedError(bannerKey)}>Понятно</button></div>}
         {phase && <ExecutionCard phase={phase} verification={outcome?.verification} work={slot && !unconfirmed ? workView(slot) : undefined} detail={unconfirmed && statusError ? `Не удалось проверить состояние чата: ${statusError}` : undefined}>
           {phase.kind === 'settled' && outcome?.checks && <ol aria-label="Подтверждения Runtime">{outcome.checks.map((check,i)=><li key={i}>{check}</li>)}</ol>}
           {phase.kind === 'settled' && outcome?.commandID && <p>Квитанция: <code>{outcome.commandID}</code></p>}

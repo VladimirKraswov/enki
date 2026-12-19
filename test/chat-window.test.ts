@@ -119,6 +119,12 @@ it('does not show a terminal banner while the same session is busy again',()=>{
  a.status={type:'idle'};
  act(()=>root.render(createElement(ChatView)));
  expect(el.querySelector('.msg-error')?.textContent).toContain('Ответ остановлен');
+ const button=[...el.querySelectorAll('button')].find(b=>b.textContent==='Понятно');
+ expect(button).toBeTruthy();act(()=>button!.click());
+ expect(el.querySelector('.msg-error')).toBeNull();expect(a.lastError).toBe('Ответ остановлен.');
+ // A new outcome with the same wording must not inherit this dismissal.
+ a.lastOutcome={commandID:'new-command',state:'failed',reason:'error',error:'Ответ остановлен.'};
+ act(()=>root.render(createElement(ChatView)));expect(el.querySelector('.msg-error')?.textContent).toContain('Ответ остановлен');
 });
 
 it('a broken stream marks a live chat unconfirmed, never a read-only legacy archive',()=>{

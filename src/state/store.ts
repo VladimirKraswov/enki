@@ -3971,10 +3971,10 @@ class Store {
       this.state.chat.sessions[id]?.status ?? this.state.statuses[id];
   }
 
-  /** A terminal error deserves the sidebar mark only for the latest run. */
+  /** The error remains in history; the sidebar only marks an unread result. */
   sessionHasAttention(id: string): boolean {
     const slot = this.state.chat.sessions[id];
-    return !!slot?.lastError && slot.lastOutcome?.state !== "completed";
+    return this.isUnread(id) && !!slot?.lastError && slot.lastOutcome?.state !== "completed";
   }
 
   isUnread(id: string): boolean {
