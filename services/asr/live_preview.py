@@ -32,7 +32,8 @@ def decode(body, content_type):
         raise ValueError()
     if max(map(abs, pcm)) < 120:
         return ''
-    samples = array.array('f', (x / 32768 for x in pcm)).tobytes()
+    # Keep initial phonemes away from the encoder boundary, also for full windows.
+    samples = bytes(4800 * 4) + array.array('f', (x / 32768 for x in pcm)).tobytes() + bytes(1600 * 4)
     model = POOL.get(timeout=0.4)
     try:
         with model.session(n_threads=6) as session:
@@ -90,4 +91,4 @@ class Server(ThreadingHTTPServer):
 if __name__ == '__main__':
     for _ in range(2):
         POOL.put(transcribe_cpp.Model(os.environ['GIGAAM_MODEL'], backend='cpu'))
-    Server((os.environ.get('PREVIEW_HOST', '127.0.0.1'), 18089), Handler).serve_forever()
+    Server((os.environ.get('PREVIEW_HOST', '127.0.0.1'), int(os.environ.get('PREVIEW_PORT', '18089'))), Handler).serve_forever()

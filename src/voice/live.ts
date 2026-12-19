@@ -58,6 +58,8 @@ export class LivePreview {
     private count=0;
     private next=rate/2;
     private busy=false;
+    private pending?:{wav:Blob;id:string;rolling:boolean};
+    private voiced=false;
     private id='';
     private failures=0;
     private previous='';
@@ -70,25 +72,34 @@ export class LivePreview {
         this.source.connect(this.node);
         this.node.connect(context.destination);
     }
-    begin(id:string) { this.previous=''; this.id=id; this.offset=this.sum=this.size=this.count=0; this.next=rate/2; }
+    begin(id:string) { this.pending=undefined;this.voiced=false;this.previous=''; this.id=id; this.offset=this.sum=this.size=this.count=0; this.next=rate/2; }
     feed(samples:Float32Array, hz:number) {
         if (!this.id || this.controller.signal.aborted || this.failures>=3 || hz<rate || !Number.isFinite(hz)) return;
         for (const value of samples) {
+            if(Math.abs(value)>.008)this.voiced=true;
             this.sum+=value; this.size++; this.offset+=rate;
             if (this.offset<hz) continue;
             this.buffer[this.count++%this.buffer.length]=this.sum/this.size;
             this.offset-=hz; this.sum=this.size=0;
         }
-        if(this.count<this.next || this.busy) return;
+        if(this.count<this.next) return;
         this.next=this.count+rate/2;
+        if(!this.voiced)return;
+        this.voiced=false;
         const length=Math.min(this.count,this.buffer.length);
         const audio=new Float32Array(Math.max(rate,length));
         for(let i=0;i<length;i++) audio[audio.length-length+i]=this.buffer[(this.count-length+i)%this.buffer.length];
-        if(!audio.subarray(-rate/2).some(v=>Math.abs(v)>0.008))return;
         const half=Math.floor(audio.length/2);
         const wav=seamWave(audio.subarray(0,half),audio.subarray(half),0);
         if(!wav)return;
-        const id=this.id, rolling=this.count>this.buffer.length;
+        // One in flight plus one replaceable snapshot. Silence must not evict speech.
+        this.pending={wav,id:this.id,rolling:this.count>this.buffer.length};
+        this.pump();
+    }
+    private pump(){
+        if(this.busy || !this.pending || this.controller.signal.aborted || this.failures>=3)return;
+        const {wav,id,rolling}=this.pending;
+        this.pending=undefined;
         this.busy=true;
         void this.transcribe(wav,{endpoint,model:'gigaam-v4-preview',language:'ru'},this.controller.signal,{allowEmpty:true}).then(text=>{
             this.failures=0;
@@ -97,9 +108,10 @@ export class LivePreview {
                 this.previous=rolling?rollingPreview(this.previous,next):next;
                 this.show({id,text:this.previous});
             }
-        }).catch(()=>{this.failures++;}).finally(()=>{this.busy=false;});
+        }).catch(()=>{if(this.id===id)this.failures++;}).finally(()=>{this.busy=false;this.pump();});
     }
     close() {
+        this.pending=undefined;
         this.controller.abort();
         if(this.node)this.node.onaudioprocess=null;
         try { this.source?.disconnect();this.node?.disconnect(); } catch { /* already detached */ }

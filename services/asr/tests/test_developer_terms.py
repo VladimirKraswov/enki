@@ -4,6 +4,11 @@ from services.asr.developer_terms import normalize_developer_dictation as normal
 
 
 class DeveloperTermsTests(unittest.TestCase):
+    def test_small_instrumental_numbers_only_in_prose(self):
+        self.assertEqual(normalize('Под 3 точками, между 2 окнами с 4 файлами.'), 'Под тремя точками, между двумя окнами с четырьмя файлами.')
+        for s in ['порт 8080, 3 рубля, версия 2.3', '«под 3 точками»', '`с 4 файлами`', 'с 3.5 файлами', 'с 3 API']:
+            self.assertEqual(normalize(s),s)
+
     def test_corrects_known_spellings_only_and_is_idempotent(self):
         source = 'Используй ТАЙПСКРИПТ, вебсокет и джесон. Запусти докер Компоуз.'
         expected = 'Используй TypeScript, WebSocket и JSON. Запусти Docker Compose.'

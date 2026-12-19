@@ -40,16 +40,56 @@ class ShortAudioTests(unittest.TestCase):
             self.assertGreater(len(padded),len(raw))
     def test_short_dictation_keeps_quiet_ending_and_skips_only_classified_noise(self):
         raw = struct.pack('<f', 0.0003) * 16000
-        vad = types.SimpleNamespace(short_dictation=lambda pcm: pcm, trim=lambda pcm: pcm[:-400])
+        vad = types.SimpleNamespace(short_dictation=lambda pcm, onset: pcm, trim=lambda pcm: pcm[:-400])
         server.ENGINE.model.samples.clear()
         with patch.object(server, 'VAD', vad), patch.object(server.subprocess, 'run', return_value=subprocess.CompletedProcess([],0,raw,b'')):
             result = server.ENGINE.transcribe(b'fixture', 'dictation.m4a')
             self.assertEqual(result['text'], 'слово')
             self.assertIn(raw, server.ENGINE.model.samples[0])
-            vad.short_dictation = lambda pcm: b''
+            vad.short_dictation = lambda pcm, onset: b''
             self.assertEqual(server.ENGINE.transcribe(b'fixture', 'dictation.webm')['text'], '')
             self.assertEqual(len(server.ENGINE.model.samples), 1)
             self.assertEqual(server.ENGINE.transcribe(b'fixture', 'other.wav')['text'], 'слово')
+
+    def test_missing_start_requires_early_activity_and_identical_extra_word(self):
+        base = 'Работу.'
+        for delay, answers, expected in [(200, [], base), (700, ['Продолжаем работу.']*2, 'Продолжаем работу.'),
+                (700, ['Продолжаем работу.', 'Начинаем работу.'], base), (700, ['Продолжаем работы.'], base)]:
+            model = Model()
+            def run(data, **kw):
+                result = model.run(data, **kw)
+                result.text = answers[len(model.samples)-1]
+                return result
+            at = server.LEADING_PAD_SECONDS*1000 + delay
+            self.assertEqual(server.ENGINE.verify_start(types.SimpleNamespace(run=run),base,b'pcm',at,[0]),expected)
+            self.assertEqual(len(model.samples),len(answers))
+
+    def test_terminal_insertions_need_two_exact_audio_rechecks(self):
+        raw = struct.pack('<f', 0.1) * 32000
+        def check(first, alternatives, expected, name='dictation.webm'):
+            responses = iter([first, *alternatives])
+            model = Model()
+            def run(data, **kw):
+                result = model.run(data, **kw)
+                result.text = next(responses)
+                return result
+            with patch.object(server.ENGINE.model, 'run', side_effect=run), patch.object(server.subprocess, 'run', return_value=subprocess.CompletedProcess([],0,raw,b'')):
+                result = server.ENGINE.transcribe(b'fixture', name)
+            self.assertEqual(result['text'], expected)
+            self.assertEqual(len(model.samples),1+len(alternatives))
+            self.assertEqual(len(set(model.samples)),len(model.samples))
+            for data in model.samples: self.assertIn(raw,data)
+        for word in ['Okay','Да','Сбер','Окей','Завтра']:
+            first = 'Продолжаем. '+word+'.'
+            check(first,['Продолжаем.','Продолжаем.'],'Продолжаем.')
+            check(first,[first],first)
+            check(first,['Продолжаем.',first],first)
+            check(first,['Продолжим.'],first)
+            check(first,[],first,'other.wav')
+            check(word+'.',[],word+'.')
+        check('Версия 2.3.',[],'Версия 2.3.')
+        check('Это Сбер.',[],'Это Сбер.')
+        check('Продолжаем. Не удалять.',[],'Продолжаем. Не удалять.')
 
     def test_zero_decoded_samples_are_empty_without_model_inference(self):
         server.ENGINE.model.samples.clear()

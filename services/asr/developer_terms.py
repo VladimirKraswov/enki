@@ -25,10 +25,19 @@ PORT = re.compile(
 )
 
 
+# Restrict inflection to explicit instrumental constructions. In particular,
+# never convert a version, port, amount, unit or an arbitrary numeric value.
+INSTRUMENTAL = re.compile(
+    r'(?<![\w./@:\\-])((?:под|между|над|перед|с) +)([234])(?= +(?:точками|окнами|файлами|словами|проектами|кнопками|строками|папками|предложениями|потоками|моделями|серверами|устройствами|вариантами|задачами|шагами)\b)',
+    re.IGNORECASE,
+)
+INSTRUMENTAL_WORDS = {'2': 'двумя', '3': 'тремя', '4': 'четырьмя'}
+
+
 def normalize_developer_dictation(text: str) -> str:
     chunks = LITERALS.split(text)
     for i in range(0, len(chunks), 2):
-        chunk = chunks[i]
+        chunk = INSTRUMENTAL.sub(lambda m: m[1] + INSTRUMENTAL_WORDS[m[2]], chunks[i])
 
         def port(match):
             if i + 1 < len(chunks) and not chunk[match.end():].strip():

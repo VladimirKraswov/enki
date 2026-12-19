@@ -8,6 +8,7 @@ import binascii
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -181,6 +182,11 @@ def read_chunked_body(stream, max_bytes: int) -> bytes:
             raise ValueError("Некорректное завершение HTTP chunk")
 
 
+DICTATION_FILES = ('dictation.webm', 'dictation.m4a', 'dictation.ogg', 'dictation.wav')
+# Only an isolated short sentence, never an in-sentence word, number or code.
+TERMINAL_WORD = re.compile(r'(.+[.!?…])\s+[А-Яа-яЁёA-Za-z]{1,12}[.!?…]?')
+
+
 class ASREngine:
     def __init__(self) -> None:
         started = time.perf_counter()
@@ -212,6 +218,47 @@ class ASREngine:
         finally:
             with self.admission:
                 self.foreground -= 1
+
+    def verify_start(self, session, text, pcm, first_ms, onset):
+        if (not onset or first_ms is None or not text or len(pcm) > SAMPLE_RATE * F32_BYTES * 17
+                or first_ms / 1000 - LEADING_PAD_SECONDS - onset[0] < .46):
+            return text
+        # VAD reports speech well before the first decoded token. Accept only
+        # an identical single extra leading word with the entire old suffix intact.
+        candidate = None
+        for lead in (.291, .927):
+            with self.admission:
+                if self.foreground > 1:
+                    return text
+            try:
+                probe = bytes(int(lead*SAMPLE_RATE)*F32_BYTES) + pcm + bytes(SAMPLE_RATE)
+                value = session.run(probe, language='ru', timestamps='none').text.strip()
+            except Exception:
+                return text
+            word, _, rest = value.partition(' ')
+            if not word.isalpha() or rest.casefold() != text.casefold() or (candidate and candidate != value):
+                return text
+            candidate = value
+        return candidate or text
+
+    def verify_ending(self, session, text: str, original: bytes) -> str:
+        match = TERMINAL_WORD.fullmatch(text)
+        if not match or len(original) > min(17, CHUNK_SECONDS - 1.5) * SAMPLE_RATE * F32_BYTES:
+            return text
+        prefix = match[1]
+        # Shift the encoder frame alignment without cutting ANY decoded samples.
+        # Do not hold the primary queue for a second opinion when another user waits.
+        for lead, tail in ((0.317, 0.41), (0.843, 0.52)):
+            with self.admission:
+                if self.foreground > 1:
+                    return text
+            probe = bytes(int(lead * SAMPLE_RATE) * F32_BYTES) + original + bytes(int(tail * SAMPLE_RATE) * F32_BYTES)
+            try:
+                if session.run(probe, language='ru', timestamps='none').text.strip() != prefix:
+                    return text
+            except Exception:
+                return text
+        return prefix
 
     def refine(self, encoded_audio: bytes) -> str:
         # This private mode only accepts Enki's small, already-normalized PCM.
@@ -323,13 +370,16 @@ class ASREngine:
         leading_silence = b"\x00" * int(LEADING_PAD_SECONDS * SAMPLE_RATE) * F32_BYTES
         trailing_silence = b"\x00" * int(TRAILING_PAD_SECONDS * SAMPLE_RATE) * F32_BYTES
         pcm = decoded.stdout
+        onset = []
         # Quality refinement uses its own explicit window; only the primary
         # recognizer path should see VAD endpointing, not the archived input.
         if VAD is not None:
             # Short Enki dictation: preserve every speech sample, including
             # trailing low-confidence syllables. Skip only confident non-speech.
-            if filename in ('dictation.webm', 'dictation.m4a', 'dictation.ogg', 'dictation.wav') and audio_seconds <= 3:
-                pcm = VAD.short_dictation(pcm)
+            if filename in DICTATION_FILES and audio_seconds <= 3:
+                pcm = VAD.short_dictation(pcm, onset)
+            elif filename in DICTATION_FILES:
+                pcm = VAD.trim(pcm, onset=onset)
             else:
                 pcm = VAD.trim(pcm)
         raw_chunks = [
@@ -347,11 +397,18 @@ class ASREngine:
                         session.run(
                             chunk,
                             language="ru",
-                            timestamps="none",
+                            timestamps="token" if onset else "none",
                         )
                     )
+                baseline = " ".join(result.text.strip() for result in results if result.text.strip())
+                if filename in DICTATION_FILES and len(results) == 1:
+                    tokens = getattr(results[0], 'tokens', ())
+                    first_ms = tokens[0].t0_ms if tokens else None
+                    if TERMINAL_WORD.fullmatch(baseline):
+                        baseline = self.verify_ending(session, baseline, decoded.stdout)
+                    else:
+                        baseline = self.verify_start(session, baseline, decoded.stdout, first_ms, onset)
         infer_seconds = time.perf_counter() - infer_started
-        baseline = " ".join(result.text.strip() for result in results if result.text.strip())
         improved = QUALITY.transcribe(decoded.stdout, audio_seconds, baseline) if pcm else None
         total_seconds = time.perf_counter() - started
         return {

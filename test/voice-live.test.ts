@@ -41,6 +41,17 @@ it('two independent taps, bounded in-flight count, no stale replies on rotation 
   b.feed(audio,44100);expect(send.mock.calls[2][0].size).toBe(192044);
   b.close();replies[2]('late');a.close();await new Promise(resolve=>setTimeout(resolve,5));expect(show).toHaveBeenCalledTimes(1);
 });
+it('flushes the latest voiced preview after a slow reply even when speech has stopped',async()=>{
+  const replies:Array<(s:string)=>void>=[];
+  const send=vi.fn(async (_audio:Blob)=>new Promise<string>(resolve=>replies.push(resolve)));
+  const show=vi.fn(),tap=new LivePreview(show,send);
+  tap.begin('clip');tap.feed(new Float32Array(8000).fill(.1),16000);
+  tap.feed(new Float32Array(8000).fill(.2),16000);tap.feed(new Float32Array(16000),16000);
+  expect(send).toHaveBeenCalledOnce();replies[0]('первое');
+  await vi.waitFor(()=>expect(send).toHaveBeenCalledTimes(2));replies[1]('первое второе');
+  await vi.waitFor(()=>expect(show).toHaveBeenLastCalledWith({id:'clip',text:'первое второе'}));
+  tap.feed(new Float32Array(16000),16000);expect(send).toHaveBeenCalledTimes(2);tap.close();
+});
 it('confirms short phrases earlier only in live mode',()=>{
   for(const live of [false,true]){
     const timing=new VoiceTiming(0,live);timing.sample(1100,.05);
