@@ -346,22 +346,26 @@ function renderInteractions() {
   for (const request of state.detail?.questions || []) {
     const card = el('section', 'alert-card'); card.append(el('h3', '', 'Нужен ваш ответ'));
     const form = el('form', 'question-form');
+    const fields = el('div', 'question-fields');
     request.questions.forEach((question, index) => {
-      if (question.context) form.append(el('p', 'context', question.context));
-      form.append(el('p', '', question.question));
+      if (question.context) fields.append(el('p', 'context', question.context));
+      fields.append(el('p', '', question.question));
       for (const option of question.options || []) {
         const label = el('label'), input = el('input'); input.type = question.multiple ? 'checkbox' : 'radio';
         input.name = `q-${request.id}-${index}`; input.value = option.label;
         const wrapper = el('span'); wrapper.append(document.createTextNode(option.label));
         if (option.description) wrapper.append(el('small', 'muted', ' ' + option.description));
-        label.append(input, wrapper); form.append(label);
+        label.append(input, wrapper); fields.append(label);
       }
       if (question.custom !== false) {
         const custom = el('textarea'); custom.name = `custom-${index}`; custom.rows = 2;
-        custom.placeholder = question.options?.length ? 'Свой вариант (необязательно)' : 'Ваш ответ'; form.append(custom);
+        custom.placeholder = question.options?.length ? 'Свой вариант (необязательно)' : 'Ваш ответ'; fields.append(custom);
       }
     });
     const submit = el('button', 'primary wide', 'Ответить'); submit.type = 'submit';
+    const actions = el('div', 'question-actions');
+    actions.append(submit, button('Отклонить', () => void command('question.reject', { id: request.id })));
+    form.append(fields, actions);
     form.addEventListener('submit', event => {
       event.preventDefault();
       const answers = request.questions.map((question, index) => {
@@ -370,7 +374,7 @@ function renderInteractions() {
       });
       void command('question.reply', { id: request.id, answers });
     });
-    card.append(form, button('Отклонить', () => void command('question.reject', { id: request.id }))); root.append(card);
+    card.append(form); root.append(card);
   }
   for (const request of state.detail?.permissions || []) {
     const card = el('section', 'alert-card');

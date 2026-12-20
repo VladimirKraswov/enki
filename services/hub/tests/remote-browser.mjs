@@ -16,7 +16,7 @@ const device = (id, name, sessions) => ({ id, name, online: true, updated: now, 
 const devices = [device('desktop-a', 'Ноутбук', [chat('shared', 'Чат А', '/workspace/Альфа'), chat('second', 'Чат Б', '/workspace/Бета')]),
   device('desktop-b', 'Компьютер', [chat('shared', 'Чат В', 'C:\\projects\\Гамма')])];
 const commands = [];
-let offline = false, preview = '', backlog = [];
+let offline = false, preview = '', backlog = [], questions = [];
 let answerDictation;
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
@@ -30,7 +30,7 @@ const server = createServer(async (req, res) => {
   if (url.pathname === '/api/remote/session') {
     const id = url.searchParams.get('session'), deviceId = url.searchParams.get('device');
     const fixture = devices.find(d => d.id === deviceId)?.overview.sessions.find(s => s.id === id);
-    return json({ detail: fixture && { session: id, preview:{turn:'active',canSteer:true,text:preview,tools:preview ? ['read'] : []}, messages: [...backlog,{ info: { role: 'assistant' }, parts: [{ type: 'text', text: 'История: ' + fixture.title }] }] }, updated: Date.now() });
+    return json({ detail: fixture && { session: id, questions, preview:{turn:'active',canSteer:true,text:preview,tools:preview ? ['read'] : []}, messages: [...backlog,{ info: { role: 'assistant' }, parts: [{ type: 'text', text: 'История: ' + fixture.title }] }] }, updated: Date.now() });
   }
   if (url.pathname === '/api/remote/asr') {
     for await (const _chunk of req) { /* discard fixture audio */ }
@@ -98,6 +98,29 @@ try {
   await page.getByRole('combobox', { name: 'Компьютер', exact: true }).selectOption('desktop-a');
   await dialog.getByRole('button', { name: /Чат А/ }).click();
   assert.equal(await prompt.inputValue(), 'Черновик ноутбука Распознанный текст');
+  // Isolated owner question: the submit must actually be in the form.
+  questions=[{id:'question-1',questions:[{question:'Выберите вариант',options:[{label:'Первый'},{label:'Второй'}],custom:true}]}];
+  await page.locator('#refresh-button').click();
+  await page.getByText('Выберите вариант').waitFor();
+  assert.equal(await page.getByRole('button',{name:'Ответить',exact:true}).count(),1);
+  const buttons=await page.locator('.question-actions').boundingBox();
+  const alerts=await page.locator('#alerts').boundingBox();
+  assert(buttons && alerts && buttons.y>=alerts.y && buttons.y+buttons.height<=alerts.y+alerts.height,'answer buttons must be visible without scrolling the question');
+  if (process.env.ENKI_QUESTION_SCREENSHOT) await page.screenshot({path:process.env.ENKI_QUESTION_SCREENSHOT});
+  await page.getByLabel('Второй').check();
+  await page.getByRole('button',{name:'Ответить',exact:true}).click();
+  await page.getByText('Компьютер принял команду',{exact:true}).waitFor();
+  assert.equal(commands.length,1);assert.equal(commands[0].kind,'question.reply');
+  assert.deepEqual(commands[0].payload,{id:'question-1',answers:[['Второй']]});
+  questions=[{id:'question-2',questions:[{question:'Дополните ответ',options:[],custom:true},{question:'Отметьте пункты',multiple:true,options:[{label:'Альфа'},{label:'Бета'}],custom:false}]}];
+  commands.length=0;await page.locator('#refresh-button').click();
+  await page.getByText('Дополните ответ').waitFor();
+  await page.getByPlaceholder('Ваш ответ').fill('Проверка');
+  await page.getByLabel('Альфа').check();await page.getByLabel('Бета').check();
+  await page.getByRole('button',{name:'Ответить',exact:true}).click();
+  await page.waitForFunction(()=>document.querySelector('#toast')?.textContent==='Компьютер принял команду');
+  assert.equal(commands.length,1);assert.deepEqual(commands[0].payload,{id:'question-2',answers:[['Проверка'],['Альфа','Бета']]});
+  questions=[];commands.length=0;await page.locator('#refresh-button').click();
   await nav.getByRole('button', { name: 'Новый чат' }).click();
   const create = page.getByRole('button', { name: 'Создать чат', exact: true });
   await create.click();

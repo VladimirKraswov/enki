@@ -96,6 +96,10 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 .alert-card .context { color: var(--muted); font-size: 13px; }
 .alert-card label { display: block; padding: 8px 0; }
 .alert-card textarea { margin-top: 8px; }
+.question-fields { max-height: min(20dvh, 240px); overflow-y: auto; overscroll-behavior: contain; }
+.question-fields textarea { width: 100%; }
+.question-actions { display: flex; gap: 8px; padding-top: 8px; }
+.question-actions .primary { flex: 1; width: auto; }
 .answers { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .queue { padding: 0 16px; }
 .queue-item { color: var(--warn); border-top: 1px solid var(--line); padding: 8px 2px; font-size: 13px; }
