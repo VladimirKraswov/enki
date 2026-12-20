@@ -264,20 +264,152 @@ function jumpState() {
 }
 $('messages').addEventListener('scroll',jumpState,{passive:true});
 $('jump').onclick = () => { $('messages').scrollTop = $('messages').scrollHeight; jumpState(); };
-// Safe text-only Markdown subset. No HTML, auto-loaded images or arbitrary URLs.
+// Safe text-only Markdown. Never assign HTML strings or fetch embedded resources.
+function safeHttpUrl(href) {
+  try { const url = new URL(href); return (url.protocol === 'https:' || url.protocol === 'http:') && url.hostname ? url.href : null; }
+  catch { return null; }
+}
+async function copyText(text) {
+  if (navigator.clipboard?.writeText) {
+    try { await navigator.clipboard.writeText(text); return; } catch { /* try the user-gesture fallback */ }
+  }
+  const area = el('textarea'); area.value = text; area.readOnly = true; area.style.cssText = 'position:fixed;opacity:0'; document.body.append(area); area.select();
+  try { if (!document.execCommand?.('copy')) throw Error('copy unavailable'); } finally { area.remove(); }
+}
+function inlineMarkdown(target, text) {
+  const pattern = /(`[^`\n]+`|\*\*[^*\n]+\*\*|~~[^~\n]+~~|\[[^\]\n]+\]\([^)\s]+\)|\*[^*\n]+\*|_[^_\n]+_)/g;
+  let last = 0;
+  for (const match of text.matchAll(pattern)) {
+    if (match.index > last) target.append(text.slice(last, match.index));
+    const token = match[0]; last = match.index + token.length;
+    if (token.startsWith('`')) target.append(el('code', '', token.slice(1, -1)));
+    else if (token.startsWith('**') && token.length > 4 && !/^\s|\s$/.test(token.slice(2, -2))) target.append(el('strong', '', token.slice(2, -2)));
+    else if (token.startsWith('~~') && token.length > 4) target.append(el('del', '', token.slice(2, -2)));
+    else if (token.startsWith('[')) {
+      const parts = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(token), url = parts && safeHttpUrl(parts[2]);
+      if (url) { const link = el('a', '', parts[1]); link.href = url; link.target = '_blank'; link.rel = 'noopener noreferrer'; target.append(link); }
+      else target.append(document.createTextNode(token));
+    }
+    else if ((token.startsWith('*') || token.startsWith('_')) && token.length > 2 && !/^\s|\s$/.test(token.slice(1, -1))) target.append(el('em', '', token.slice(1, -1)));
+    else target.append(document.createTextNode(token));
+  }
+  if (last < text.length) target.append(text.slice(last));
+}
+function renderCodeBlock(root, code, language) {
+  if (language === 'enki-details') {
+    const details = el('details', 'progress-details'); details.append(el('summary', '', 'Технические подробности'), el('pre', '', code)); root.append(details); return;
+  }
+  const card = el('div', 'code-card'), bar = el('div', 'code-toolbar');
+  bar.append(el('span', 'code-language', language || 'Код'));
+  const copy = button('Копировать', async () => {
+    try {
+      await copyText(code); copy.textContent = 'Скопировано';
+      clearTimeout(copy.timer); copy.timer = setTimeout(() => { if (copy.isConnected) copy.textContent = 'Копировать'; }, 1600);
+    } catch { toast('Не удалось скопировать код', true); }
+  });
+  copy.className = 'code-copy'; copy.setAttribute('aria-label', 'Копировать код');
+  bar.append(copy); card.append(bar, el('pre', '', code)); root.append(card);
+}
+function tableCells(line) {
+  const value = line.trim().replace(/^\|/, '').replace(/\|$/, ''); return value.split('|').map(cell => cell.trim());
+}
+const isTableSeparator = line => { const cells = tableCells(line); return cells.length > 0 && cells.every(cell => /^:?-{3,}:?$/.test(cell)); };
+const listItem = line => /^\s{0,3}([-*+]|\d+[.)])\s+(.*)$/.exec(line);
+function blockStart(line, next) {
+  return /^\s{0,3}(`{3,}|~{3,})/.test(line) || /^\s{0,3}(#{1,6})\s+/.test(line)
+    || /^\s{0,3}([-*_])(?:\s*\1){2,}\s*$/.test(line) || /^\s{0,3}>\s?/.test(line) || !!listItem(line)
+    || (line.includes('|') && next !== undefined && isTableSeparator(next));
+}
+function markdownBlocks(root, source) {
+  const lines = source.replace(/\r\n?/g, '\n').split('\n');
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (!line.trim()) { i++; continue; }
+    const fence = /^\s{0,3}(`{3,}|~{3,})\s*([\w.+#-]*)\s*$/.exec(line);
+    if (fence) {
+      const character = fence[1][0], minimum = fence[1].length; let end = i + 1;
+      while (end < lines.length) {
+        const marker = lines[end].trim();
+        if (marker.length >= minimum && marker && [...marker].every(ch => ch === character)) break;
+        end++;
+      }
+      renderCodeBlock(root, lines.slice(i + 1, end).join('\n'), fence[2]); i = end < lines.length ? end + 1 : end; continue;
+    }
+    if (/^\s{0,3}([-*_])(?:\s*\1){2,}\s*$/.test(line)) { root.append(el('hr')); i++; continue; }
+    const heading = /^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/.exec(line);
+    if (heading) {
+      const node = el('h' + Math.min(4, heading[1].length)); inlineMarkdown(node, heading[2]); root.append(node); i++; continue;
+    }
+    if (line.includes('|') && i + 1 < lines.length && isTableSeparator(lines[i + 1])) {
+      const header = tableCells(line), align = tableCells(lines[i + 1]), rows = []; let j = i + 2;
+      while (j < lines.length && lines[j].trim() && lines[j].includes('|')) { rows.push(tableCells(lines[j])); j++; }
+      const wrap = el('div', 'md-table-scroll'), table = el('table'), thead = el('thead'), headRow = el('tr');
+      header.forEach((cell, column) => { const th = el('th'); inlineMarkdown(th, cell); if (align[column]?.startsWith(':') && align[column]?.endsWith(':')) th.style.textAlign = 'center'; else if (align[column]?.endsWith(':')) th.style.textAlign = 'right'; headRow.append(th); });
+      thead.append(headRow); table.append(thead);
+      if (rows.length) {
+        const tbody = el('tbody');
+        for (const row of rows) { const tr = el('tr'); for (let column = 0; column < header.length; column++) { const td = el('td'); inlineMarkdown(td, row[column] || ''); if (align[column]?.endsWith(':')) td.style.textAlign = align[column].startsWith(':') ? 'center' : 'right'; tr.append(td); } tbody.append(tr); }
+        table.append(tbody);
+      }
+      wrap.append(table); root.append(wrap); i = j; continue;
+    }
+    if (/^\s{0,3}>\s?/.test(line)) {
+      const quote = el('blockquote'), inner = [];
+      while (i < lines.length && /^\s{0,3}>\s?/.test(lines[i])) { inner.push(lines[i].replace(/^\s{0,3}>\s?/, '')); i++; }
+      markdownBlocks(quote, inner.join('\n')); root.append(quote); continue;
+    }
+    const firstItem = listItem(line);
+    if (firstItem) {
+      const ordered = /\d/.test(firstItem[1]), list = el(ordered ? 'ol' : 'ul', 'md-list'); let j = i;
+      while (j < lines.length) {
+        const item = listItem(lines[j]); if (!item || /\d/.test(item[1]) !== ordered) break;
+        const li = el('li'); inlineMarkdown(li, item[2]); j++;
+        while (j < lines.length && /^\s{2,}\S/.test(lines[j]) && !listItem(lines[j])) { li.append(document.createElement('br')); inlineMarkdown(li, lines[j].trim()); j++; }
+        list.append(li);
+      }
+      root.append(list); i = j; continue;
+    }
+    const paragraph = el('p'), parts = []; let j = i;
+    while (j < lines.length && lines[j].trim() && !blockStart(lines[j], lines[j + 1])) { parts.push(lines[j]); j++; }
+    if (!parts.length) { parts.push(line); j = i + 1; }
+    parts.forEach((part, index) => { if (index) paragraph.append(document.createElement('br')); inlineMarkdown(paragraph, part); });
+    root.append(paragraph); i = j;
+  }
+}
 function bubble(text, format) {
   const node = el('div','bubble');
   if (!format || text.length > 64000) { node.textContent = text; return node; }
-  const blocks = text.split('```');
-  blocks.forEach((block,i) => {
-    if (i % 2) { node.append(el('pre','',block.replace(/^[\w+-]*\n/,''))); return; }
-    for (const piece of block.split(/(\*\*[^*\n]{1,300}\*\*|`[^`\n]{1,300}`)/g)) {
-      if (piece.startsWith('**') && piece.endsWith('**') && piece.length>4) node.append(el('strong','',piece.slice(2,-2)));
-      else if (piece.startsWith('`') && piece.endsWith('`') && piece.length>2) node.append(el('code','',piece.slice(1,-1)));
-      else node.append(document.createTextNode(piece));
-    }
-  });
-  return node;
+  node.classList.add('rich'); markdownBlocks(node, text); return node;
+}
+function boundedText(value, limit = 12000) {
+  const text = typeof value === 'string' ? value : value === undefined ? '' : JSON.stringify(value, null, 2) || String(value);
+  if (text.length <= limit) return text;
+  const half = Math.floor(limit / 2); return text.slice(0, half) + '\n…\n' + text.slice(-half);
+}
+function toolDetails(part) {
+  const st = part.state || { status: 'pending' }, status = st.status || 'pending', failed = status === 'error';
+  const id = part.callID || part.id, title = st.title || part.tool || 'Инструмент';
+  const label = ({ pending:'Ожидает', running:'В работе', completed:'Готово', error:'Ошибка' })[status] || status;
+  const elapsed = st.time?.start && st.time?.end ? Math.max(0, st.time.end - st.time.start) : null;
+  const duration = elapsed === null ? '' : elapsed < 100 ? ' · <0,1 с' : ` · ${(elapsed / 1000).toFixed(1).replace('.', ',')} с`;
+  const detail = el('details', 'work tool-work'); detail.open = state.openTools.has(id) || failed;
+  detail.addEventListener('toggle', () => detail.open ? state.openTools.add(id) : state.openTools.delete(id));
+  detail.append(el('summary', failed ? 'tool-error' : '', `${title} · ${label}${duration}`));
+  const body = el('div', 'work-body'), sections = [['Запрос', boundedText(st.input, 6000), ''], ['Результат', boundedText(st.output), ''], ['Ошибка', boundedText(st.error, 6000), 'tool-error']];
+  let any = false;
+  for (const [heading, value, tone] of sections) {
+    if (!value) continue; any = true;
+    body.append(el('div', 'work-label' + (tone ? ' ' + tone : ''), heading), el('pre', tone, value));
+  }
+  if (!any) body.append(el('pre', '', 'Нет текстового вывода'));
+  detail.append(body); return detail;
+}
+function messageError(error) {
+  if (!error) return '';
+  if (typeof error === 'string') return error;
+  if (typeof error === 'object') return String(error.message || error.error || error.data?.message || error.name || 'Ошибка выполнения');
+  return String(error);
 }
 function renderMessages(messages) {
   const root = $('messages');
@@ -304,23 +436,21 @@ function renderMessages(messages) {
     if (cached && cached.signature === signature) { rows.push(cached); continue; }
     const item = el('article', `message ${message.info.role}${message.info.error ? ' error' : ''}`);
     item.append(el('div', 'message-role', message.info.role === 'user' ? 'Вы' : message.info.modelID || 'Enki'));
-    const texts = (message.parts || []).filter(part => part.type === 'text' && part.text);
+    const texts = (message.parts || []).filter(part => part.type === 'text' && part.text && !part.synthetic && !part.ignored);
     if (texts.length) item.append(bubble(texts.map(part => part.text).join('\n\n'), message.info.role === 'assistant'));
     for (const part of message.parts || []) {
-      if (part.type === 'reasoning' && part.text) item.append(workDetails('Рассуждение', part.text, part.id));
-      if (part.type === 'tool') {
-        const status = part.state?.status || 'pending';
-        const title = part.state?.title || part.tool || 'Инструмент';
-        const output = [part.state?.error, part.state?.output].filter(Boolean).join('\n');
-        const label = ({pending:'Ожидает',running:'В работе',completed:'Готово',error:'Ошибка'})[status] || status;
-        item.append(workDetails(`${title} · ${label}`, output || 'Нет текстового вывода', part.callID || part.id, status === 'error'));
-      }
+      if (part.type === 'reasoning' && part.text && !part.synthetic) item.append(workDetails('Рассуждение', part.text, part.id));
+      if (part.type === 'tool') item.append(toolDetails(part));
     }
-    const steps = [...item.querySelectorAll('details.work')];
+    const steps = [...item.querySelectorAll('details.tool-work')];
     if (steps.length > 2) {
-      const group = el('details','work'); group.append(el('summary','',`Действия · ${steps.length}`), ...steps); item.append(group);
+      const failed = steps.filter(step => step.querySelector('summary.tool-error')).length;
+      const group = el('details','work tool-group'); group.open = failed > 0;
+      group.append(el('summary', failed ? 'tool-error' : '', `Действия · ${steps.length}${failed ? ` · ошибок ${failed}` : ''}`));
+      const body = el('div','work-group-body'); body.append(...steps); group.append(body); item.append(group);
     }
-    if (message.info.error) item.append(el('div', 'bubble', typeof message.info.error === 'string' ? message.info.error : JSON.stringify(message.info.error)));
+    const errorText = messageError(message.info.error);
+    if (errorText) item.append(el('div', 'bubble error-text', errorText));
     item.dataset.key = key; item.signature = signature; rows.push(item);
   }
   const retained = new Set(rows);
@@ -331,7 +461,7 @@ function renderMessages(messages) {
   jumpState();
 }
 function workDetails(title, text, id, failed = false) {
-  const detail = el('details', 'work'); detail.open = state.openTools.has(id);
+  const detail = el('details', 'work reasoning-work'); detail.open = state.openTools.has(id);
   detail.addEventListener('toggle', () => detail.open ? state.openTools.add(id) : state.openTools.delete(id));
   detail.append(el('summary', failed ? 'tool-error' : '', title), el('pre', '', text)); return detail;
 }

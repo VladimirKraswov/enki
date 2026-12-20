@@ -230,3 +230,37 @@ body .topbar { display:flex; gap:8px; padding:4px max(8px,calc((100vw - 900px)/2
 .composer { padding-bottom:calc(8px + env(safe-area-inset-bottom)); }
 .composer-tools #model { flex:0 1 210px; width:auto; max-width:45%; border:0; border-radius:10px; background:var(--raised); font-size:.875rem; padding:6px; }
 #toast { bottom:calc(12px + env(safe-area-inset-bottom)); }
+/* Remote chat: readable rich answers on a narrow screen without external assets. */
+.bubble.rich { white-space:normal; }
+.bubble.rich > :first-child { margin-top:0; }
+.bubble.rich > :last-child { margin-bottom:0; }
+.bubble.rich p { margin:.55em 0; white-space:pre-wrap; }
+.bubble.rich h1, .bubble.rich h2, .bubble.rich h3, .bubble.rich h4 { margin:.85em 0 .35em; line-height:1.25; }
+.bubble.rich h1 { font-size:1.3em; }
+.bubble.rich h2 { font-size:1.18em; }
+.bubble.rich h3, .bubble.rich h4 { font-size:1.06em; }
+.bubble.rich .md-list { margin:.5em 0; padding-left:1.4em; }
+.bubble.rich .md-list li { margin:.22em 0; padding-left:2px; }
+.bubble.rich blockquote { margin:.65em 0; padding:2px 0 2px 10px; border-left:3px solid var(--edge); color:var(--muted); }
+.bubble.rich a { color:var(--accent); overflow-wrap:anywhere; }
+.bubble.rich hr { border:0; border-top:1px solid var(--line); margin:1em 0; }
+.bubble.rich code { overflow-wrap:anywhere; }
+.bubble.rich .code-card { margin:.75em 0; border:1px solid var(--line); border-radius:10px; overflow:hidden; background:var(--input); }
+.code-toolbar { display:flex; align-items:center; gap:8px; padding:0 4px 0 10px; border-bottom:1px solid var(--line); background:var(--raised); color:var(--muted); font-size:.75rem; }
+.code-language { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font:12px ui-monospace,monospace; }
+.code-copy { flex:none; border:0; border-radius:8px; padding:4px 8px; background:transparent; color:var(--accent); font-size:.8rem; }
+.code-copy:hover { background:var(--panel); }
+.bubble .code-card pre { margin:0; padding:10px 12px; max-height:55dvh; border-top:0; border-radius:0; background:transparent; white-space:pre; overflow:auto; font-size:12px; line-height:1.45; }
+.bubble .md-table-scroll { margin:.75em 0; overflow-x:auto; }
+.bubble table { border-collapse:collapse; font-size:.9em; min-width:100%; }
+.bubble th, .bubble td { border:1px solid var(--line); padding:6px 9px; text-align:left; white-space:nowrap; }
+.bubble th { background:var(--raised); font-weight:600; }
+.bubble .progress-details { margin:.7em 0; border:1px solid var(--line); border-radius:10px; padding:6px 10px; background:var(--panel); }
+.bubble .progress-details summary { color:var(--muted); cursor:pointer; min-height:40px; display:flex; align-items:center; }
+.bubble .progress-details pre { margin:6px 0 4px; white-space:pre-wrap; overflow-wrap:anywhere; max-height:45dvh; overflow:auto; }
+.bubble.error-text { color:var(--bad); margin-top:6px; }
+.work-body { padding-top:6px; border-top:1px solid var(--line); }
+.work-label { color:var(--muted); font-size:11px; padding:7px 12px 0; }
+.work .work-body pre { border-top:0; padding:4px 12px 10px; }
+.work-group-body { padding:6px; }
+.tool-group .tool-work { margin:6px 0; }

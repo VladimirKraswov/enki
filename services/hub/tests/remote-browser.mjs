@@ -59,6 +59,7 @@ try {
   const page = await browser.newPage({ viewport: { width: 320, height: 650 }, colorScheme: 'light', serviceWorkers: 'block' });
   await page.addInitScript(() => {
     Object.defineProperty(navigator, 'mediaDevices', { value: { getUserMedia: async () => ({ getTracks: () => [{ stop() {} }] }) } });
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async text => { window.copiedCode = text; } }, configurable: true });
     window.MediaRecorder = class extends EventTarget {
       static isTypeSupported(type) { return type === 'audio/mp4'; }
       constructor(_stream, options) { super(); this.mimeType = options.mimeType; }
@@ -165,9 +166,31 @@ try {
   assert.equal(commands.at(-1).session,id);
   devices[0].overview.capabilities = { liveChat:true };
   devices[0].overview.statuses[id] = {type:'busy'};
-  preview = '**Проверяю** `файл` <img src=x>';
-  await sync(); await page.locator('#messages strong').getByText('Проверяю').waitFor();
+  preview = [
+    '## Итог проверки', '**Проверяю** `файл` <img src=x>', '- Первый пункт', '- Второй пункт', '> Важное замечание',
+    '[Документация](https://example.com/docs) и [опасная ссылка](javascript:alert(1))',
+    '```js\nconst html = "<script>alert(1)</script>";\n```', '| Поле | Значение |', '| --- | --- |', '| Имя | Тест |',
+  ].join('\n');
+  await sync(); const live = page.locator('article[data-key="preview"]');
+  await live.locator('h2').getByText('Итог проверки').waitFor();
+  assert.equal(await live.locator('strong').textContent(), 'Проверяю');
+  assert.deepEqual(await live.locator('li').allTextContents(), ['Первый пункт', 'Второй пункт']);
+  assert.equal(await live.locator('blockquote').textContent(), 'Важное замечание');
+  assert.equal(await live.locator('a').count(), 1);
+  assert.equal(await live.locator('a').getAttribute('href'), 'https://example.com/docs');
+  assert.equal(await live.locator('a').getAttribute('target'), '_blank');
+  assert.match(await live.locator('a').getAttribute('rel'), /noopener/);
+  assert.match(await live.locator('p').allTextContents().then(x=>x.join(' ')), /опасная ссылка/);
+  assert.equal(await live.locator('script').count(), 0);
+  assert.equal(await live.locator('img').count(), 0);
+  assert.equal(await live.locator('.code-card pre').textContent(), 'const html = "<script>alert(1)</script>";');
+  assert.equal(await live.locator('.code-language').textContent(), 'js');
+  assert.deepEqual(await live.locator('td').allTextContents(), ['Имя', 'Тест']);
+  await live.getByRole('button', { name: 'Копировать код' }).click();
+  await page.waitForFunction(() => window.copiedCode?.includes('const html'));
+  assert.equal(await live.locator('.code-copy').textContent(), 'Скопировано');
   assert.equal(await page.locator('#messages img').count(),0);
+  if (process.env.ENKI_CHAT_SCREENSHOT) await page.screenshot({path:process.env.ENKI_CHAT_SCREENSHOT});
   await page.evaluate(()=>window.firstRow=document.querySelector('#messages article'));
   preview = 'Продолжаю проверку'; await sync(); await page.getByText(preview).waitFor();
   assert(await page.evaluate(()=>window.firstRow===document.querySelector('#messages article')));
@@ -181,6 +204,27 @@ try {
   assert.equal(await page.locator('#session-title').textContent(),'Новый тестовый чат');
   assert.equal(await page.getByRole('button',{name:'Отправить'}).isDisabled(),true);
   devices[0].online=true; await sync(); await page.locator('#connection.online').waitFor();
+  backlog = [
+    { info: { id: 'tool-demo', role: 'assistant' }, parts: [
+      { id: 'reason-1', type: 'reasoning', text: 'Проверяю данные' },
+      { id: 'call-1', type: 'tool', tool: 'bash', callID: 'call-1', state: { status: 'error', title: 'Проверка файла', input: { command: 'echo hi' }, error: 'Файл не найден', time: { start: 1000, end: 2200 } } },
+      { id: 'call-2', type: 'tool', tool: 'read', callID: 'call-2', state: { status: 'completed', title: 'Чтение', input: { path: 'a.txt' }, output: 'ok' } },
+      { id: 'call-3', type: 'tool', tool: 'write', callID: 'call-3', state: { status: 'completed', title: 'Запись', input: { path: 'b.txt' }, output: 'ok' } },
+    ] },
+    { info: { id: 'error-demo', role: 'assistant', error: { name: 'Error', message: 'Понятная ошибка' } }, parts: [] },
+  ];
+  await sync(); await page.getByText('Понятная ошибка', { exact: true }).waitFor();
+  assert.equal(await page.locator('.tool-group .tool-work').count(), 3);
+  assert.equal(await page.locator('details.reasoning-work').count(), 1);
+  assert.equal(await page.locator('.tool-group').evaluate(node => node.open), true);
+  assert.equal(await page.locator('.tool-work').first().evaluate(node => node.open), true);
+  assert.match(await page.locator('.tool-work summary').first().textContent(), /Ошибка.*1,2 с/);
+  assert.deepEqual(await page.locator('.tool-work').first().locator('.work-label').allTextContents(), ['Запрос', 'Ошибка']);
+  assert.match(await page.locator('.tool-work').first().textContent(), /echo hi/);
+  assert.match(await page.locator('.tool-work').first().textContent(), /Файл не найден/);
+  await page.locator('.tool-work').nth(1).locator('summary').click();
+  assert.deepEqual(await page.locator('.tool-work').nth(1).locator('.work-label').allTextContents(), ['Запрос', 'Результат']);
+  assert.match(await page.locator('.tool-work').nth(1).textContent(), /ok/);
   for (const width of [320,390,768,1280,1920]) {
     await page.setViewportSize({width,height:720}); assert.equal((await body()).width,width);
     assert(await page.locator('#messages').evaluate(n=>n.clientHeight>200));
