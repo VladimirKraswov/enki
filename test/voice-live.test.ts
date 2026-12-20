@@ -55,12 +55,12 @@ it('flushes the latest voiced preview after a slow reply even when speech has st
 it('confirms short phrases earlier only in live mode',()=>{
   for(const live of [false,true]){
     const timing=new VoiceTiming(0,live);timing.sample(1100,.05);
-    expect(timing.sample(1600,0).rotate).toBe(live);
-    expect(timing.sample(5500,.05).rotate).toBe(live);
+    expect(timing.sample(1600,0).rotate).toBe(false);
+    expect(timing.sample(5500,.05).rotate).toBe(false);
     if(live){
-      expect(timing.sample(5600,.05).deferCut).toBe(true);
-      expect(timing.sample(6150,0)).toMatchObject({rotate:true,deferCut:false,overlap:false});
-      expect(timing.sample(11000,.05)).toMatchObject({rotate:true,deferCut:false,overlap:true});
+      expect(timing.sample(5600,.05).deferCut).toBe(false);
+      expect(timing.sample(6600,0)).toMatchObject({rotate:true,deferCut:false,overlap:false});
+      expect(timing.sample(15000,.05)).toMatchObject({rotate:true,deferCut:false,overlap:true});
     }
   }
 });

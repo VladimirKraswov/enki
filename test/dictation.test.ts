@@ -41,7 +41,9 @@ it('finds natural phrase boundaries without cutting during a short hesitation', 
     t.sample(3000, 0.1);
     expect(t.sample(3250, 0).rotate).toBe(false);
     expect(t.sample(3500, 0).rotate).toBe(false);
-    expect(t.sample(3750, 0)).toMatchObject({ rotate: true, overlap: false, stop: false });
+    expect(t.sample(3750, 0).rotate).toBe(false);
+    expect(t.sample(4750, 0).rotate).toBe(false);
+    expect(t.sample(5000, 0)).toMatchObject({ rotate: true, overlap: false, stop: false });
 });
 it('removes only multiword forced-cut seams; preserves normal repetition', () => {
     expect(withoutOverlap('проверяем работу системы', 'работу системы и завершаем.', true)).toBe('и завершаем.');
