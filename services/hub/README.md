@@ -11,6 +11,8 @@ proxies `/api/images/` to the Hub.
 
 Private single-account LAN library and session observability. Python3 standard library + SQLite/WAL; no inference or agent loop. Uploaded files are **stored, never executed by the server**. Plain-text skills can include supporting scripts; existing agent tools and permissions remain responsible for execution on the device.
 
+The remote workspace keeps navigation in a left drawer; the header connection dot opens device selection. Named devices remain visible offline, as do devices seen online during the current visit; obsolete unnamed offline registrations are hidden, not deleted. Sending during a live turn queues the next task; no implicit steer is sent. Models from connected, configured providers with unknown access are selectable with an explicit uncertainty label, while unavailable models remain excluded.
+
 The remote question form keeps **Ответить** and **Отклонить** visible under a separately scrollable question on narrow screens. Static shell assets use network-first caching; an already-open page needs reload to run updated JavaScript. Sending and rejection remain explicit user actions.
 
 ## Operator deployment

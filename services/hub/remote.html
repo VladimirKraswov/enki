@@ -17,21 +17,12 @@
 </head>
 <body>
   <header class="topbar">
-    <div class="brand">Enki</div>
-    <span id="connection" class="connection" role="status">Подключаюсь к Hub</span>
-    <select id="device-select" aria-label="Компьютер"><option value="">Загрузка устройств…</option></select>
+    <button class="icon menu-toggle" data-action="open-menu" aria-label="Открыть меню" aria-controls="workspace-drawer" aria-expanded="false">☰</button>
+    <button id="session-picker" class="session-picker" data-action="sessions"><strong id="session-title">Выберите чат</strong></button>
+    <button id="connection" class="connection" type="button" data-action="devices" aria-label="Выбрать Enki: подключаюсь к Hub" title="Выбрать Enki"></button>
   </header>
 
   <main class="app">
-    <section class="session-bar">
-      <button id="session-picker" class="session-picker" data-action="sessions">
-        <small id="session-path"></small>
-        <strong id="session-title">Рабочее пространство</strong>
-      </button>
-      <span id="session-status" class="status"></span>
-      <button id="refresh-button" class="icon" data-action="refresh" aria-label="Обновить сейчас">↻</button>
-    </section>
-
     <p id="snapshot-status" class="snapshot-status" role="status">Жду данные компьютера</p>
     <div id="alerts" class="alerts"></div>
     <div id="messages" class="messages">
@@ -48,10 +39,6 @@
 
     <form id="composer" class="composer" hidden>
       <div class="composer-box">
-        <div id="send-mode" hidden>
-          <button type="button" id="enqueue" aria-pressed="true">В очередь</button>
-          <button type="button" id="steer" aria-pressed="false">Уточнить сейчас</button>
-        </div>
         <textarea id="prompt" rows="1" aria-label="Сообщение" placeholder="Сообщение агенту…"></textarea>
         <div class="composer-tools">
           <select id="model" aria-label="Модель"></select>
@@ -63,11 +50,19 @@
       <div id="dictation-status" class="dictation-status"></div>
     </form>
   </main>
-  <nav class="workspace-nav" aria-label="Рабочее пространство">
-    <button data-action="sessions"><span aria-hidden="true">☰</span>Проекты и чаты</button>
-    <button data-action="new" id="new-nav" disabled><span aria-hidden="true">＋</span>Новый чат</button>
-    <button data-action="settings"><span aria-hidden="true">⚙</span>Настройки</button>
-  </nav>
+  <dialog id="workspace-drawer" class="drawer" aria-labelledby="drawer-heading">
+    <div class="drawer-head"><strong id="drawer-heading">Enki</strong><button class="icon" data-action="close-menu" aria-label="Закрыть меню">×</button></div>
+    <nav class="workspace-nav" aria-label="Рабочее пространство">
+      <button data-action="sessions"><span aria-hidden="true">☰</span>Проекты и чаты</button>
+      <button data-action="new" id="new-nav" disabled><span aria-hidden="true">＋</span>Новый чат</button>
+      <button data-action="settings"><span aria-hidden="true">⚙</span>Настройки</button>
+    </nav>
+  </dialog>
+
+  <dialog id="devices-dialog" class="sheet small-sheet" aria-labelledby="devices-heading">
+    <div class="sheet-head"><h2 id="devices-heading">Выбрать Enki</h2><button class="icon" data-action="close-devices" aria-label="Закрыть">×</button></div>
+    <label>Компьютер<select id="device-select" aria-label="Компьютер"><option value="">Загрузка устройств…</option></select></label>
+  </dialog>
 
   <dialog id="sessions-dialog" class="sheet" aria-labelledby="sessions-heading">
     <div class="sheet-head">

@@ -12,9 +12,15 @@ const now = Date.now();
 const chat = (id, title, directory) => ({ id, title, directory, time: { updated: now } });
 const device = (id, name, sessions) => ({ id, name, online: true, updated: now, overview: { version: 'fixture-version', sessions,
   projects: [...new Set(sessions.map(s => s.directory))], settings: { defaultPolicy: 'ask' },
-  statuses: {}, providers: { connected: ['fixture'], all: [{ id: 'fixture', models: { fixture: { name: 'Fixture' } } }] } } });
+  statuses: {}, providers: { connected: ['fixture','deepseek'], all: [
+    { id: 'fixture', models: { fixture: { name: 'Fixture' }, blocked: { name:'Недоступная', access:{state:'unavailable'} } } },
+    { id:'deepseek', auth:{configured:true}, models:{'deepseek-flash':{name:'DeepSeek Flash',access:{state:'unknown'}},'deepseek-v4-pro':{name:'DeepSeek Pro',access:{state:'unknown'}}} },
+    { id:'not-connected', auth:{configured:false}, models:{fake:{name:'Не подключена',access:{state:'unknown'}}} }
+  ] } } });
 const devices = [device('desktop-a', 'Ноутбук', [chat('shared', 'Чат А', '/workspace/Альфа'), chat('second', 'Чат Б', '/workspace/Бета')]),
-  device('desktop-b', 'Компьютер', [chat('shared', 'Чат В', 'C:\\projects\\Гамма')])];
+  device('desktop-b', 'Компьютер', [chat('shared', 'Чат В', 'C:\\projects\\Гамма')]),
+  {...device('obsolete', 'Старое устройство', []), online:false},
+  {...device('named-offline', 'Именованный не в сети', []), alias:'Именованный не в сети', online:false}];
 const commands = [];
 let offline = false, preview = '', backlog = [], questions = [];
 let answerDictation;
@@ -63,8 +69,21 @@ try {
   page.setDefaultTimeout(5000);
   const errors = []; page.on('pageerror', error => errors.push(error.message));
   await page.goto(`http://127.0.0.1:${server.address().port}/remote`);
-  await page.getByText('Hub на связи', { exact: true }).waitFor();
+  await page.locator('#connection.online').waitFor();
+  const menu = page.getByRole('button', { name: 'Открыть меню' });
+  const openMenu = async () => { if (!await page.locator('#workspace-drawer').evaluate(n=>n.open)) await menu.click(); };
+  const sync = async () => { await page.evaluate(() => window.dispatchEvent(new Event('online'))); };
   const nav = page.getByRole('navigation');
+  await page.locator('#connection').click();
+  const choices = page.getByRole('combobox',{name:'Компьютер',exact:true});
+  assert.deepEqual(await choices.locator('option').allTextContents(),['Ноутбук · в сети','Компьютер · в сети','Именованный не в сети · нет связи']);
+  await page.getByRole('dialog',{name:'Выбрать Enki'}).getByRole('button',{name:'Закрыть'}).click();
+  await openMenu();
+  if (process.env.ENKI_DRAWER_SCREENSHOT) await page.screenshot({path:process.env.ENKI_DRAWER_SCREENSHOT});
+  assert.equal(await menu.getAttribute('aria-expanded'),'true');
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(()=>document.querySelector('.menu-toggle').getAttribute('aria-expanded')==='false');
+  await openMenu();
   const dialog = page.getByRole('dialog', { name: 'Проекты и чаты' });
   await nav.getByRole('button', { name: 'Проекты и чаты' }).click();
   // A project-only update must refresh the open list even when sessions did not change.
@@ -76,8 +95,6 @@ try {
   await dialog.getByRole('combobox', { name: 'Проект' }).selectOption('');
   await dialog.getByRole('button', { name: /Чат А/ }).click();
   await page.getByText('История: Чат А').waitFor();
-  assert.equal(await page.locator('#session-status').textContent(), 'Нет активной задачи');
-  assert.equal(await page.locator('#refresh-button').evaluate(node => getComputedStyle(node).animationName), 'none');
   assert.match(await page.locator('#snapshot-status').textContent(), /Данные компьютера:.*fixture-version/);
   const prompt = page.getByRole('textbox', { name: 'Сообщение', exact: true });
   await prompt.fill('Черновик ноутбука');
@@ -85,7 +102,7 @@ try {
   const asrRequest = page.waitForRequest('**/api/remote/asr');
   await page.getByRole('button', { name: 'Завершить запись' }).click();
   await asrRequest;
-  await page.getByRole('combobox', { name: 'Компьютер', exact: true }).selectOption('desktop-b');
+  await page.locator('#connection').click(); await page.getByRole('combobox', { name: 'Компьютер', exact: true }).selectOption('desktop-b');
   await dialog.getByRole('button', { name: /Чат В/ }).click();
   await page.getByText('История: Чат В').waitFor();
   assert.equal(await prompt.inputValue(), '');
@@ -95,12 +112,12 @@ try {
   assert.equal(commands.length, 0);
   assert.equal(await page.getByText('История: Чат А').count(), 0);
   await prompt.fill('Другой черновик');
-  await page.getByRole('combobox', { name: 'Компьютер', exact: true }).selectOption('desktop-a');
+  await page.locator('#connection').click(); await page.getByRole('combobox', { name: 'Компьютер', exact: true }).selectOption('desktop-a');
   await dialog.getByRole('button', { name: /Чат А/ }).click();
   assert.equal(await prompt.inputValue(), 'Черновик ноутбука Распознанный текст');
   // Isolated owner question: the submit must actually be in the form.
   questions=[{id:'question-1',questions:[{question:'Выберите вариант',options:[{label:'Первый'},{label:'Второй'}],custom:true}]}];
-  await page.locator('#refresh-button').click();
+  await sync();
   await page.getByText('Выберите вариант').waitFor();
   assert.equal(await page.getByRole('button',{name:'Ответить',exact:true}).count(),1);
   const buttons=await page.locator('.question-actions').boundingBox();
@@ -113,15 +130,15 @@ try {
   assert.equal(commands.length,1);assert.equal(commands[0].kind,'question.reply');
   assert.deepEqual(commands[0].payload,{id:'question-1',answers:[['Второй']]});
   questions=[{id:'question-2',questions:[{question:'Дополните ответ',options:[],custom:true},{question:'Отметьте пункты',multiple:true,options:[{label:'Альфа'},{label:'Бета'}],custom:false}]}];
-  commands.length=0;await page.locator('#refresh-button').click();
+  commands.length=0;await sync();
   await page.getByText('Дополните ответ').waitFor();
   await page.getByPlaceholder('Ваш ответ').fill('Проверка');
   await page.getByLabel('Альфа').check();await page.getByLabel('Бета').check();
   await page.getByRole('button',{name:'Ответить',exact:true}).click();
   await page.waitForFunction(()=>document.querySelector('#toast')?.textContent==='Компьютер принял команду');
   assert.equal(commands.length,1);assert.deepEqual(commands[0].payload,{id:'question-2',answers:[['Проверка'],['Альфа','Бета']]});
-  questions=[];commands.length=0;await page.locator('#refresh-button').click();
-  await nav.getByRole('button', { name: 'Новый чат' }).click();
+  questions=[];commands.length=0;await sync();
+  await openMenu(); await nav.getByRole('button', { name: 'Новый чат' }).click();
   const create = page.getByRole('button', { name: 'Создать чат', exact: true });
   await create.click();
   await page.getByText('История: Новый тестовый чат').waitFor();
@@ -135,20 +152,35 @@ try {
   await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
   assert.deepEqual(await body(), { width: 320, color: 'rgb(25, 24, 23)' });
   const id = 'created';
+  const modelPicker=page.getByRole('combobox',{name:'Модель',exact:true});
+  assert.deepEqual(await modelPicker.locator('option').allTextContents(),['Fixture','DeepSeek Flash · доступность не проверена','DeepSeek Pro · доступность не проверена']);
+  await modelPicker.selectOption('deepseek\ndeepseek-flash');
+  await page.getByText('Компьютер принял команду',{exact:true}).waitFor();
+  assert.equal(commands.at(-1).kind,'model.set');
+  assert.deepEqual(commands.at(-1).payload.model,{providerID:'deepseek',modelID:'deepseek-flash'});
+  await prompt.fill('Обычное задание'); await page.locator('.send-button').click();
+  await page.waitForFunction(()=>!document.querySelector('#prompt').value);
+  assert.equal(commands.at(-1).payload.text,'Обычное задание');
+  assert.deepEqual(commands.at(-1).payload.model,{providerID:'deepseek',modelID:'deepseek-flash'});
+  assert.equal(commands.at(-1).session,id);
   devices[0].overview.capabilities = { liveChat:true };
   devices[0].overview.statuses[id] = {type:'busy'};
-  const sync = () => page.locator('#refresh-button').click();
   preview = '**Проверяю** `файл` <img src=x>';
   await sync(); await page.locator('#messages strong').getByText('Проверяю').waitFor();
   assert.equal(await page.locator('#messages img').count(),0);
   await page.evaluate(()=>window.firstRow=document.querySelector('#messages article'));
   preview = 'Продолжаю проверку'; await sync(); await page.getByText(preview).waitFor();
   assert(await page.evaluate(()=>window.firstRow===document.querySelector('#messages article')));
-  await page.locator('#steer').click(); await prompt.fill('Уточнение');
-  await page.locator('.send-button').click(); await page.waitForFunction(()=>!document.querySelector('#prompt').value);
-  assert.equal(commands.at(-1).payload.steerText,'Уточнение'); assert.equal(commands.at(-1).session,id); assert.equal(commands.at(-1).payload.turn,'active');
+  assert.equal(await page.getByRole('button',{name:'Уточнить сейчас'}).count(),0);
+  assert.equal(await page.getByRole('button',{name:'В очередь'}).count(),0);
   await prompt.fill('Потом'); await page.locator('.send-button').click(); await page.waitForFunction(()=>!document.querySelector('#prompt').value);
   assert.equal(commands.at(-1).payload.queueText,'Потом');
+  assert.equal(commands.at(-1).payload.turn,'active');
+  devices[0].online=false; await sync();
+  await page.locator('#connection[aria-label="Выбрать Enki: Нет связи с компьютером"]').waitFor();
+  assert.equal(await page.locator('#session-title').textContent(),'Новый тестовый чат');
+  assert.equal(await page.getByRole('button',{name:'Отправить'}).isDisabled(),true);
+  devices[0].online=true; await sync(); await page.locator('#connection.online').waitFor();
   for (const width of [320,390,768,1280,1920]) {
     await page.setViewportSize({width,height:720}); assert.equal((await body()).width,width);
     assert(await page.locator('#messages').evaluate(n=>n.clientHeight>200));
@@ -163,8 +195,8 @@ try {
   assert(await page.locator('#messages').evaluate(n=>n.scrollHeight-n.scrollTop-n.clientHeight<2));
   await page.locator('.stop-button').click(); await page.waitForTimeout(500); assert.equal(commands.at(-1).kind,'stop');
   offline = true;
-  await page.getByRole('button', { name: 'Обновить сейчас' }).click();
-  await page.getByText('Нет связи с Hub', { exact: true }).waitFor();
+  await sync();
+  await page.locator('#connection[aria-label="Выбрать Enki: Нет связи с Hub"]').waitFor();
   assert.equal(await page.getByRole('button', { name: 'Отправить' }).isDisabled(), true);
   assert.match(await page.locator('#snapshot-status').textContent(), /Нет связи с компьютером.*сохранённые данные/);
   assert.deepEqual(errors, []);

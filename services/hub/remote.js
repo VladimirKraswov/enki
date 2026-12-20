@@ -8,7 +8,7 @@ const state = {
   signatures: {}, openTools: new Set(), busy: new Set(), connected: false,
   sessionFilter: 'all', recorder: null, chunks: [], recordingTimer: null, toastTimer: null,
   selection: 0, syncing: false, syncAgain: false, syncTimer: null, installError: '',
-  revision: 0, detailRevision: null, detailStale: false, longPoll: false,
+  revision: 0, detailRevision: null, detailStale: false, longPoll: false, knownActive: new Set(),
 };
 
 function el(tag, className, text) {
@@ -36,17 +36,20 @@ async function api(path, body, signal) {
 }
 function setConnection(connected, label) {
   state.connected = connected;
-  const node = $('connection'); node.classList.toggle('online', connected);
-  if (node.textContent !== label) node.textContent = label;
+  const node = $('connection');
+  const online = connected && !!currentDevice()?.online;
+  const description = !connected ? label : online ? 'Компьютер на связи' : 'Нет связи с компьютером';
+  node.classList.toggle('online', online); node.setAttribute('aria-label', 'Выбрать Enki: ' + description); node.title = 'Выбрать Enki · ' + description;
   renderAvailability(); renderFreshness();
   if (!connected) { renderHeader(); renderActivity(); }
 }
 function renderAvailability() {
   const available = state.connected && !!currentDevice()?.online;
+  const indicator = $('connection');
+  const description = available ? 'Компьютер на связи' : state.connected ? 'Нет связи с компьютером' : 'Нет связи с Hub';
+  indicator.classList.toggle('online', available); indicator.setAttribute('aria-label', 'Выбрать Enki: ' + description); indicator.title = 'Выбрать Enki · ' + description;
   $('new-nav').disabled = !state.connected || !state.devices.some(device => device.online && device.overview?.projects?.length);
   for (const control of $('composer').querySelectorAll('button:not(#dictate),select')) control.disabled = !available;
-  if (state.sendMode === 'steer') $('model').disabled = true;
-  if (!state.detail?.preview?.canSteer) $('steer').disabled = true;
 }
 const draftKey = (device, session) => 'enki.remote.draft.v2.' + JSON.stringify([device, session]);
 function currentDevice() { return state.devices.find(device => device.id === state.deviceId); }
@@ -64,18 +67,17 @@ function formatTime(value) {
   return new Date(value).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 }
 
-/** Only models whose provider is configured and whose actual access is available.
- * Unknown/unavailable/quota-disabled entries are not offered at all. */
+/** Only configured, connected providers. Explicitly unavailable models remain hidden;
+ * unknown access is selectable but labelled, not represented as confirmed availability. */
 function availableModels(overview = state.overview) {
   const connected = new Set(overview?.providers?.connected || []);
   const result = [];
   for (const provider of overview?.providers?.all || []) {
     if (provider.auth?.configured === false || (connected.size && !connected.has(provider.id))) continue;
     for (const [id, model] of Object.entries(provider.models || {})) {
-      const available = model.access?.state ? model.access.state === 'available' : true;
-      if (!available) continue;
+      if (model.access?.state && !['available', 'unknown'].includes(model.access.state)) continue;
       result.push({ providerID: provider.id, modelID: id, providerName: provider.name || provider.id,
-        name: model.name || id, context: model.limit?.context || 0 });
+        name: model.name || id, access: model.access?.state || null, context: model.limit?.context || 0 });
     }
   }
   return result;
@@ -83,11 +85,11 @@ function availableModels(overview = state.overview) {
 function fillModels(select, overview, selected) {
   const old = selected || select.value;
   const models = availableModels(overview);
-  const signature = JSON.stringify([models.map(m => [m.providerID, m.modelID, m.name, m.context]), old]);
+  const signature = JSON.stringify([models.map(m => [m.providerID, m.modelID, m.name, m.context, m.access]), old]);
   if (select.dataset.signature === signature) return;
   select.dataset.signature = signature; select.replaceChildren();
   for (const model of models) {
-    const option = el('option', '', model.context > 0 ? `${model.name} · ${Math.round(model.context / 1024)}K` : model.name);
+    const option = el('option', '', model.name + (model.context > 0 ? ` · ${Math.round(model.context / 1024)}K` : '') + (model.access === 'unknown' ? ' · доступность не проверена' : ''));
     option.value = model.providerID + '\n' + model.modelID; select.append(option);
   }
   if (old && [...select.options].some(option => option.value === old)) select.value = old;
@@ -106,9 +108,12 @@ async function loadOverview(signal) {
     const data = await api('overview' + params, undefined, signal);
     if (signal?.aborted || selection !== state.selection) return;
     state.longPoll = !!data.waited;
-    state.devices = data.devices; setConnection(true, 'Hub на связи');
+    // Keep named devices and devices seen online this visit even if they disconnect.
+    // Old unnamed offline registrations stay hidden without deleting their data.
+    for (const device of data.devices) if (device.online) state.knownActive.add(device.id);
+    state.devices = data.devices.filter(device => device.alias || device.online || state.knownActive.has(device.id)); setConnection(true, 'Hub на связи');
     if (!currentDevice()) {
-      state.deviceId = data.devices.find(device => device.online)?.id || data.devices[0]?.id || null;
+      state.deviceId = state.devices.find(device => device.online)?.id || state.devices[0]?.id || null;
       state.sessionId = null; state.detail = null; state.detailRevision = null;
       clearConversation(); renderMessages([]);
     }
@@ -147,6 +152,7 @@ function renderDevices() {
 }
 async function chooseDevice(id) {
   state.deviceId = id; state.overview = currentDevice()?.overview || null;
+  if ($('devices-dialog').open) $('devices-dialog').close();
   $('project-filter').value = ''; $('session-search').value = '';
   state.sessionId = null; state.detail = null;
   state.revision = 0; state.detailRevision = null;
@@ -157,15 +163,11 @@ function renderHeader() {
   const session = currentSession();
   $('composer').hidden = !session; const empty = $('empty'); if (empty) empty.hidden = !!session;
   $('session-title').textContent = session?.title || 'Выберите чат';
-  $('session-path').textContent = session ? projectName(session.directory) : currentDevice()?.name || '';
-  $('session-path').title = session?.directory || '';
   renderFreshness();
   const status = session ? statusFor(session.id) : null;
   renderActivity();
   const offline = !!session && (!state.connected || !currentDevice()?.online);
   document.querySelector('.stop-button').hidden = offline || !['busy', 'retry', 'waiting'].includes(status);
-  $('session-status').textContent = session ? (offline ? 'Нет связи' : attention(session.id) ? 'Нужен ответ' : statusLabel(status)) : '';
-  $('session-status').className = 'status' + (offline ? ' offline' : status === 'busy' || status === 'retry' || attention(session?.id) ? ' busy' : '');
   if (session) {
     const selected = session.model ? session.model.providerID + '\n' + session.model.id : '';
     fillModels($('model'), state.overview, state.nextModel || selected);
@@ -240,21 +242,13 @@ function renderDetail() {
 function mode(value) {
   state.sendMode = value;
   state.targetTurn = value ? state.detail?.preview?.turn : null;
-  $('steer').setAttribute('aria-pressed',String(value === 'steer'));
-  $('model').disabled = value === 'steer' || !state.connected || !currentDevice()?.online;
-  $('enqueue').setAttribute('aria-pressed',String(value !== 'steer'));
-  $('prompt').placeholder = value === 'steer' ? 'Уточнение текущего задания…' : value ? 'Следующее задание…' : 'Сообщение агенту…';
+  $('prompt').placeholder = value ? 'Следующее задание…' : 'Сообщение агенту…';
 }
-$('steer').onclick = () => mode('steer');
-$('enqueue').onclick = () => mode('queue');
 function renderActivity() {
   const session = currentSession(), status = state.overview?.statuses?.[session?.id];
   const online = session && state.connected && currentDevice()?.online && !state.detailStale;
   const active = online && ['busy','retry','waiting'].includes(status?.type);
   const canChoose = active && state.overview?.capabilities?.liveChat && state.detail?.preview?.turn && !attention(session.id);
-  $('steer').disabled = !state.detail?.preview?.canSteer;
-  $('send-mode').hidden = !canChoose;
-  if (state.sendMode === 'steer') $('model').disabled = true;
   if (canChoose && (!state.sendMode || (!$('prompt').value && state.targetTurn !== state.detail.preview.turn))) mode('queue');
   if (!canChoose && !$('prompt').value) mode(null);
   const tools = state.detail?.preview?.tools;
@@ -640,10 +634,10 @@ $('composer').addEventListener('submit', async event => {
   const device = state.deviceId, session = state.sessionId, key = draftKey(device, session);
   const original = $('prompt').value, text = original.trim(), model = selectModel();
   if (!text || !model) return toast(!model ? 'Нет доступной модели' : 'Введите задание', true);
-  if (state.sendMode && ($('send-mode').hidden || state.targetTurn !== state.detail?.preview?.turn)) {
+  if (state.sendMode && (state.detailStale || !state.connected || !currentDevice()?.online || !['busy','retry','waiting'].includes(statusFor(session)) || !state.overview?.capabilities?.liveChat || attention(session) || state.targetTurn !== state.detail?.preview?.turn)) {
     mode(null); return toast('Статус изменился. Проверьте чат перед отправкой нового задания.',true);
   }
-  const field = state.sendMode === 'steer' ? 'steerText' : state.sendMode === 'queue' ? 'queueText' : 'text';
+  const field = state.sendMode === 'queue' ? 'queueText' : 'text';
   const result = await command('prompt', { [field]:text, model, ...(state.sendMode ? {turn:state.targetTurn} : {}) }, session);
   if (result) {
     if (state.deviceId === device && state.sessionId === session && $('prompt').value === original) { $('prompt').value = ''; mode(null); renderActivity(); resizeComposer(); }
@@ -675,6 +669,11 @@ document.addEventListener('click', event => {
     renderSessionResults(); return;
   }
   const action = target?.dataset.action;
+  if (action === 'devices') $('devices-dialog').showModal();
+  if (action === 'close-devices') $('devices-dialog').close();
+  if (action === 'open-menu') { $('workspace-drawer').showModal(); document.querySelector('.menu-toggle').setAttribute('aria-expanded', 'true'); }
+  if (action === 'close-menu') $('workspace-drawer').close();
+  if (['sessions', 'new', 'settings'].includes(action) && $('workspace-drawer').open) $('workspace-drawer').close();
   if (action === 'sessions') openSessions();
   if (action === 'close-sessions') $('sessions-dialog').close();
   if (action === 'new') openNew();
@@ -687,7 +686,8 @@ document.addEventListener('click', event => {
   if (action === 'stop') void command('stop', {});
 });
 
-for (const id of ['sessions-dialog', 'new-dialog', 'settings-dialog', 'install-dialog'])
+$('workspace-drawer').addEventListener('close', () => document.querySelector('.menu-toggle').setAttribute('aria-expanded', 'false'));
+for (const id of ['workspace-drawer', 'devices-dialog', 'sessions-dialog', 'new-dialog', 'settings-dialog', 'install-dialog'])
   $(id).addEventListener('click', event => { if (event.target === $(id)) $(id).close(); });
 
 let installPrompt = null;
@@ -755,7 +755,7 @@ const synchronizer = new RemoteSynchronizer(async signal => {
   if (state.sessionId && !state.detail) await loadDetail(signal);
   await loadOverview(signal); await loadDetail(signal);
   renderSettings();
-  if (state.connected) $('connection').title = 'Hub на связи · обновлено ' + new Date().toLocaleTimeString('ru-RU');
+  if (state.connected && currentDevice()?.online) $('connection').title = 'Выбрать Enki · на связи · обновлено ' + new Date().toLocaleTimeString('ru-RU');
   return { immediate: state.longPoll };
 });
 function requestSync() { synchronizer.refresh(); }

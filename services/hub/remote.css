@@ -166,6 +166,7 @@ body #device-select { grid-column:2; grid-row:1; border:0; background:transparen
 .session-picker small { font-size:.8rem; margin:0 0 3px; }
 .session-picker strong { letter-spacing:-.015em; }
 .snapshot-status { font-size:.75rem; padding:4px 12px; }
+.snapshot-status:not(.offline) { display:none; }
 .app .messages { padding:16px max(14px,calc((100% - 68ch)/2)); overflow-anchor:none; }
 .message { font-size:var(--reading); margin-bottom:22px; }
 .message-role { font-size:.8rem; font-weight:600; }
@@ -210,8 +211,22 @@ body #device-select { grid-column:2; grid-row:1; border:0; background:transparen
   .composer { padding-left: 8px; padding-right: 8px; }
 }
 
-@media (min-width: 601px) {
-  .topbar { grid-template-columns: auto minmax(0, 360px) auto; }
-  #device-select { grid-column: 2; grid-row: 1; }
-  .connection { grid-column: 3; justify-self: end; }
-}
+/* Remote workspace: one compact header and a modal left drawer. */
+body .topbar { display:flex; gap:8px; padding:4px max(8px,calc((100vw - 900px)/2)); min-height:53px; }
+.topbar .session-picker { flex:1; min-width:0; padding:0 4px; }
+.topbar .session-picker strong { font-size:1rem; }
+.topbar .connection { display:flex; flex:none; width:44px; height:44px; justify-content:center; align-items:center; border:0; border-radius:50%; padding:0; background:transparent; }
+.topbar .connection:hover { background:var(--raised); }
+.topbar .connection::before { width:10px; height:10px; }
+.drawer { position:fixed; inset:0 auto 0 0; margin:0; width:min(320px,88vw); height:100dvh; max-height:none; max-width:none; border:0; border-right:1px solid var(--line); padding:calc(8px + env(safe-area-inset-top)) 16px calc(16px + env(safe-area-inset-bottom)); overflow:auto; }
+.drawer-head { display:flex; align-items:center; justify-content:space-between; font-size:1.125rem; }
+#devices-dialog #device-select { display:block; width:100%; margin-top:8px; border:1px solid var(--edge); background:var(--input); padding:8px; }
+.drawer .workspace-nav { display:flex; flex-direction:column; padding:0; border:0; gap:4px; }
+.drawer .workspace-nav button { display:flex; align-items:center; gap:12px; text-align:left; padding:8px 12px; font-size:1rem; }
+.drawer .workspace-nav button span { display:inline; width:24px; text-align:center; font-size:1.25rem; margin:0; }
+.drawer-meta { border-top:1px solid var(--line); margin-top:16px; padding-top:16px; display:grid; gap:8px; color:var(--muted); }
+.drawer-meta #session-status { grid-area:auto; white-space:normal; }
+.drawer-meta #refresh-button { grid-area:auto; text-align:left; font-size:.875rem; }
+.composer { padding-bottom:calc(8px + env(safe-area-inset-bottom)); }
+.composer-tools #model { flex:0 1 210px; width:auto; max-width:45%; border:0; border-radius:10px; background:var(--raised); font-size:.875rem; padding:6px; }
+#toast { bottom:calc(12px + env(safe-area-inset-bottom)); }
