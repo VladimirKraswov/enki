@@ -168,7 +168,7 @@ class RemoteHTTP(HTTP):
         code, headers, certificate = self.req('/remote-certificate.crt')
         self.assertEqual(code,200)
         self.assertEqual(headers['Content-Type'],'application/x-x509-ca-cert')
-        self.assertIn('attachment; filename="enki-hub.crt"',headers['Content-Disposition'])
+        self.assertIn('attachment; filename="enki-hub-ca.crt"',headers['Content-Disposition'])
         self.assertIn(b'BEGIN CERTIFICATE',certificate)
 
     def test_page_needs_no_login_and_asr_uses_existing_service(self):

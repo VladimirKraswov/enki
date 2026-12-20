@@ -844,15 +844,27 @@ function renderInstall() {
   const status = standalone ? 'Enki уже установлен.' : state.installError || 'Проверяю возможность установки…';
   root.append(el('p', 'install-status', status));
   if (standalone) return;
+  const alternate = location.port === '8443';
+  const browserUrl = alternate ? `${location.protocol}//${location.hostname}:8444/remote` : `${location.origin}/remote`;
   const steps = el('ol', 'install-steps');
-  if (/iPhone|iPad|iPod/i.test(navigator.userAgent)) {
-    for (const text of ['Скачайте публичный сертификат Hub и откройте его.', 'Настройки → Загруженный профиль → Установить.', 'Настройки → Основные → Об этом устройстве → Доверие сертификатам: включите Hub.', 'Откройте страницу заново в Safari → Поделиться → На экран “Домой”.']) steps.append(el('li', '', text));
+  if (/Android/i.test(navigator.userAgent)) {
+    for (const text of ['Скачайте сертификат ЦС Hub и откройте его.', 'В установщике сертификатов выберите «Сертификат ЦС» / «CA certificate». Не выбирайте «VPN и приложения» и «Wi‑Fi»: им нужен личный сертификат с закрытым ключом.', 'Подтвердите установку. Закрытый ключ для публичного сертификата ЦС не нужен и никуда не передаётся.', `Откройте ${browserUrl}, затем выберите в меню браузера «Установить приложение».`]) steps.append(el('li', '', text));
+  } else if (/iPhone|iPad|iPod/i.test(navigator.userAgent)) {
+    for (const text of ['Скачайте сертификат ЦС Hub и откройте его.', 'Настройки → Загруженный профиль → Установить.', 'Настройки → Основные → Об этом устройстве → Доверие сертификатам: включите Enki Hub Local CA.', `Откройте ${browserUrl} в Safari → Поделиться → На экран “Домой”.`]) steps.append(el('li', '', text));
   } else {
-    for (const text of ['Скачайте публичный сертификат Hub.', 'Добавьте его в доверенные корневые сертификаты этой ОС.', 'Закройте и снова откройте браузер, затем эту страницу.', 'Нажмите ⬇ или выберите «Установить Enki» в меню браузера.']) steps.append(el('li', '', text));
+    for (const text of ['Скачайте сертификат ЦС Hub.', 'Добавьте его в доверенные корневые центры сертификации (Windows) или в связку «Система» с «Доверять всегда» (macOS).', `Закройте и снова откройте браузер, затем откройте ${browserUrl}.`, 'Нажмите ⬇ или выберите «Установить Enki» в меню браузера.']) steps.append(el('li', '', text));
   }
-  root.append(el('p', '', 'Для установки PWA система должна доверять HTTPS. Простого продолжения после предупреждения браузера недостаточно.'), steps);
-  const certificate = el('a', 'certificate-link', 'Скачать публичный сертификат Hub'); certificate.href = '/remote-certificate.crt'; certificate.download = 'enki-hub.crt'; root.append(certificate);
-  root.append(el('p', 'fingerprint', 'SHA-256: 55:CC:65:2F:9F:58:6D:AA:0A:EA:35:EF:93:6D:8F:3C:77:F8:6A:B5:3C:14:E8:64:3D:19:1E:35:04:20:20:FC'));
+  root.append(el('p', '', 'Для установки PWA и микрофона система должна доверять HTTPS. Нужен публичный сертификат ЦС; закрытый ключ не скачивается. Простого продолжения после предупреждения браузера недостаточно.'), steps);
+  const certificate = el('a', 'certificate-link', 'Скачать публичный сертификат ЦС Hub'); certificate.href = '/remote-certificate.crt'; certificate.download = 'enki-hub-ca.crt'; root.append(certificate);
+  if (alternate) {
+    const link = el('a', 'certificate-link', 'Открыть защищённый адрес для браузера'); link.href = browserUrl;
+    root.append(el('p', 'fingerprint', browserUrl), link);
+  }
+  const fingerprint = el('p', 'fingerprint', 'Вычисляю SHA-256 сертификата…'); root.append(fingerprint);
+  fetch('/remote-certificate.crt').then(response => { if (!response.ok) throw Error('cert'); return response.arrayBuffer(); })
+    .then(bytes => crypto.subtle.digest('SHA-256', bytes)).then(hash => {
+      fingerprint.textContent = 'SHA-256: ' + [...new Uint8Array(hash)].map(byte => byte.toString(16).padStart(2, '0').toUpperCase()).join(':');
+    }).catch(() => { if (fingerprint.isConnected) fingerprint.textContent = 'Не удалось получить отпечаток сертификата.'; });
   root.append(button('Проверить снова', async () => {
     const ok = await registerRemoteWorker(); renderInstall();
     toast(ok ? 'HTTPS и service worker готовы. Перезагрузите страницу и нажмите ⬇.' : 'Сертификат ещё не доверен системой.', !ok);

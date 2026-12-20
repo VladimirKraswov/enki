@@ -691,6 +691,13 @@ class Hub:
         with self.connection() as c:
             c.execute('PRAGMA wal_checkpoint(TRUNCATE)')
 
+def tls_server(address, hub, cert, key):
+    server=Server(address,hub,Path(__file__).resolve().parent/'web')
+    context=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);context.minimum_version=ssl.TLSVersion.TLSv1_2
+    context.load_cert_chain(cert,key)
+    server.socket=context.wrap_socket(server.socket,server_side=True,do_handshake_on_connect=False)
+    return server
+
 class Server(ThreadingHTTPServer):
     daemon_threads=True
     request_queue_size=32
@@ -741,7 +748,7 @@ class Handler(BaseHTTPRequestHandler):
         file = Path(__file__).resolve().parent / name
         if not file.is_file():raise Fault(404,'Страница не найдена.')
         kind = {'console.html':'text/html; charset=utf-8','console.js':'text/javascript; charset=utf-8','console.css':'text/css; charset=utf-8','remote.html':'text/html; charset=utf-8','remote.js':'text/javascript; charset=utf-8','remote-sync.js':'text/javascript; charset=utf-8','remote.css':'text/css; charset=utf-8','remote.webmanifest':'application/manifest+json; charset=utf-8','remote-sw.js':'text/javascript; charset=utf-8','remote-icon-192.png':'image/png','remote-icon-512.png':'image/png','remote-apple-touch-icon.png':'image/png','remote-certificate.crt':'application/x-x509-ca-cert'}[name]
-        return self.respond(200,file.read_bytes(),kind,cache=name.startswith('remote'),filename='enki-hub.crt' if name=='remote-certificate.crt' else None)
+        return self.respond(200,file.read_bytes(),kind,cache=name.startswith('remote'),filename='enki-hub-ca.crt' if name=='remote-certificate.crt' else None)
     def actor(self):
         # No accounts/tokens by explicit owner policy. Server.verify_request still
         # restricts the listener to loopback and 192.168.31.0/24; do not expose WAN.
@@ -849,6 +856,8 @@ if __name__=='__main__':
     parser.add_argument('--listen',default='0.0.0.0')
     parser.add_argument('--port',type=int,default=8443)
     parser.add_argument('--cert');parser.add_argument('--key')
+    parser.add_argument('--alt-port',type=int)
+    parser.add_argument('--alt-cert');parser.add_argument('--alt-key')
     parser.add_argument('--provision');parser.add_argument('--platform',default='other');parser.add_argument('--admin',action='store_true')
     parser.add_argument('--backup');parser.add_argument('--maintain',action='store_true')
     args=parser.parse_args();hub=Hub(Path(args.data))
@@ -858,11 +867,17 @@ if __name__=='__main__':
     elif args.maintain:hub.maintain()
     else:
         if not args.cert or not args.key:parser.error('Production serving requires --cert and --key (HTTPS).')
-        server=Server((args.listen,args.port),hub,Path(__file__).parent/'web')
-        context=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);context.minimum_version=ssl.TLSVersion.TLSv1_2
-        context.load_cert_chain(args.cert,args.key);server.socket=context.wrap_socket(server.socket,server_side=True,do_handshake_on_connect=False)
+        if bool(args.alt_port) != bool(args.alt_cert) or bool(args.alt_port) != bool(args.alt_key):
+            parser.error('--alt-port, --alt-cert and --alt-key must be provided together.')
+        if args.alt_port and args.alt_port == args.port:parser.error('Alternate HTTPS port must differ from the device port.')
+        server=tls_server((args.listen,args.port),hub,args.cert,args.key)
+        alt=tls_server((args.listen,args.alt_port),hub,args.alt_cert,args.alt_key) if args.alt_port else None
+        thread=threading.Thread(target=alt.serve_forever,name='enki-hub-browser-tls',daemon=True) if alt else None
+        if thread:thread.start()
         try:
             server.serve_forever()
         finally:
+            if alt:
+                alt.shutdown();alt.server_close()
             server.server_close()
             hub.close()

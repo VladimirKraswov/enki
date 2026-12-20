@@ -11,6 +11,8 @@ proxies `/api/images/` to the Hub.
 
 Private single-account LAN library and session observability. Python3 standard library + SQLite/WAL; no inference or agent loop. Uploaded files are **stored, never executed by the server**. Plain-text skills can include supporting scripts; existing agent tools and permissions remain responsible for execution on the device.
 
+HTTPS has two LAN listeners in one process: `8443` with the existing device certificate and `8444` with a local-CA-signed certificate for Web/PWA. Both share the same Hub database and long-poll notifications.
+
 The remote workspace keeps navigation in a left drawer; the header connection dot opens device selection. Named devices remain visible offline, as do devices seen online during the current visit; obsolete unnamed offline registrations are hidden, not deleted. Sending during a live turn queues the next task; no implicit steer is sent. Models from connected, configured providers with unknown access are selectable with an explicit uncertainty label, while unavailable models remain excluded.
 
 Remote assistant messages render a safe text-only Markdown subset (headings, lists, quotes, tables, http(s) links, code blocks with copy) without raw HTML or automatic images. Tool cards expose input, result, error and duration; errors open by default.
@@ -21,7 +23,7 @@ The remote question form keeps **Ответить** and **Отклонить** v
 
 These are configured deployment coordinates, not a live availability check. Verify the current unit/environment before applying changes.
 
-Proxmox `pve`, unprivileged Debian12 CT206 `enki-hub`: 1vCPU,1024MiB RAM,256MiB swap,16GiB rootfs on `nexus-lab` directory storage. Starts with host. HTTPS `https://192.168.31.223:8443`; DHCP MAC `BC:24:11:44:60:EE`: reserve its current IP in the router for stability. Certificate SAN covers hostname/current IP. Native client trusts the public certificate only for Hub; no disabled TLS checks, CORS bypass or system-wide trust change. Connections allowed only from loopback or192.168.31.0/24; no WAN forwarding added.
+Proxmox `pve`, unprivileged Debian12 CT206 `enki-hub`: 1vCPU,1024MiB RAM,256MiB swap,16GiB rootfs on `nexus-lab` directory storage. Starts with host. Device HTTPS `https://192.168.31.223:8443`; browser/PWA CA-signed HTTPS `https://192.168.31.223:8444/remote`; DHCP MAC `BC:24:11:44:60:EE`: reserve its current IP in the router for stability. Certificate SAN covers hostname/current IP. Native client trusts the public certificate only for Hub; no disabled TLS checks, CORS bypass or system-wide trust change. Connections allowed only from loopback or192.168.31.0/24; no WAN forwarding added.
 
 Code `/opt/enki-hub`; SQLite `/var/lib/enki-hub/hub.sqlite`; TLS `/etc/enki-hub/server.crt` and private `server.key`. systemd service runs as dedicated unprivileged user with filesystem restrictions,512MiB memory ceiling and16request workers. Unused Debian template logind/networkd units masked; headless CT uses ifupdown/DHCP and pct management. Nesting not enabled. Restart verified service/network/autostart.
 
@@ -53,7 +55,7 @@ See [Windows bootstrap](../../docs/WINDOWS-BOOTSTRAP.md).
 
 Selected skills/prompts/templates update every5minutes while agents are idle. New unselected packages are not installed automatically. MCP updates require deliberate review. Downloaded revisions have SHA256 checks and safe paths; local edits are preserved with an error. Old revisions remain in cache. Rollback: GET manifest `?revision=HASH`, publish its original files with current `expectedRevision`; devices pull this current version. Only packages are shared, not provider configuration or device secrets.
 
-Private self-signed TLS blocks PWA service workers and produces browser warnings until owner explicitly trusts the certificate; `/remote-certificate.crt` offers the public certificate with a fingerprint for verification. Do not bypass errors with agent tools. After fingerprint verification, manually install public certificate in browser/OS trust UI for direct Web UI access. App's isolated trust already supports sync without this extra step.
+Device transport on the primary HTTPS port keeps its existing pinned leaf so paired Enki clients continue working. Browsers, Android and PWA use the CA-signed listener on port `8444`. `/remote-certificate.crt` serves only the public local CA (`CA:TRUE`, keyCertSign); its fingerprint is computed in the UI for verification. On Android, install it as **CA certificate** (never VPN/Wi‑Fi or a private-key/client certificate). Private keys stay in `/etc/enki-hub` and are never served. For a fresh install, `deploy/install.sh` creates the CA and CA-signed browser leaf; first installs must include the alternate listener arguments from `deploy/enki-hub.service`.
 
 ## Recorded information
 

@@ -5,7 +5,7 @@ Wants=network-online.target
 [Service]
 User=enki-hub
 Group=enki-hub
-ExecStart=/usr/bin/python3 /opt/enki-hub/server.py --data /var/lib/enki-hub --cert /etc/enki-hub/server.crt --key /etc/enki-hub/server.key
+ExecStart=/usr/bin/python3 /opt/enki-hub/server.py --data /var/lib/enki-hub --cert /etc/enki-hub/server.crt --key /etc/enki-hub/server.key --alt-port 8444 --alt-cert /etc/enki-hub/alt-server.crt --alt-key /etc/enki-hub/alt-server.key
 Restart=on-failure
 RestartSec=5
 TimeoutStopSec=20
