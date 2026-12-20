@@ -198,7 +198,7 @@ export function buildRoutes(runtime: Runtime, relay: ClientRelayBroker | null): 
     const created = runtime.registry.create({
       directory, title: typeof body.title === "string" ? body.title : undefined,
       // Without an explicit model: the validated imported default, if any.
-      permission: validRules(body.permission) ? body.permission : null, model: isModelRef(body.model) ? body.model : runtime.configDefaults().model, workshop: body.workshop === true,
+      permission: body.permission === undefined ? [{ permission: "*", pattern: "*", action: "allow" }] : validRules(body.permission) ? body.permission : null, model: isModelRef(body.model) ? body.model : runtime.configDefaults().model, workshop: body.workshop === true,
     });
     return sessionDTO(created);
   });

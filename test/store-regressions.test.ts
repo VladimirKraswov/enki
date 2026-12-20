@@ -376,6 +376,18 @@ it("a late failure of project recovery does not contaminate the newly selected p
   expect(store.state.directory).toBe("/test/B");
 });
 
+it("uses full access for a new chat unless the owner chose another mode", async () => {
+  store.state = { ...store.state, activeSessionId: null, prefs: { ...store.state.prefs, newAccess: undefined } };
+  expect(store.getAccessMode()).toBe("full");
+  fx.on("POST", "/sessions", c => ({ ...session("ses_default"), permission: (c.body as { permission: unknown }).permission }));
+  await store.createSessionNow("Default");
+  expect(fx.made("POST", "/sessions")[0].body).toMatchObject({ permission: [{ permission: "*", pattern: "*", action: "allow" }] });
+  store.state = { ...store.state, activeSessionId: null, prefs: { ...store.state.prefs, newAccess: "ask" } };
+  expect(store.getAccessMode()).toBe("ask");
+  await store.createSessionNow("Restricted");
+  expect((fx.made("POST", "/sessions").at(-1)?.body as { permission: Array<{action:string}> }).permission[0].action).toBe("ask");
+});
+
 it("preserves full access when creating a chat before its first prompt", async () => {
   store.state = { ...store.state, activeSessionId: null, prefs: { ...store.state.prefs, newAccess: "full" } };
   fx.on("POST", "/sessions", c => ({ ...session("ses_full"), permission: (c.body as { permission: unknown }).permission }));

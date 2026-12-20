@@ -1468,7 +1468,7 @@ class Store {
     if (this.state.connection.phase !== "connected") throw new Error("Среда выполнения Enki не подключена: мастерская недоступна.");
     const key = this.state.prefs.workspaceKey ?? this.state.prefs.endpoint;
     const pending = this.workshopFlights.get(key); if (pending) return pending;
-    const backend = this.backend, previous = this.state.prefs.workshop, permission = accessRules(this.state.prefs.newAccess ?? "inherit");
+    const backend = this.backend, previous = this.state.prefs.workshop, permission = accessRules(this.state.prefs.newAccess ?? "full");
     const work = (async () => {
       const paths = await backend.paths(null);
       const workspace = await prepareWorkshop(paths.home);
@@ -2186,7 +2186,7 @@ class Store {
       const session = await this.backend.createSession({
         directory,
         title,
-        permission: accessRules(this.state.prefs.newAccess ?? "inherit"),
+        permission: accessRules(this.state.prefs.newAccess ?? "full"),
         model: choice
           ? {
               id: choice.modelID,
@@ -3006,7 +3006,7 @@ class Store {
         const created = await backend.createSession({
           directory,
           title: trimmed.slice(0, 60),
-          permission: accessRules(this.state.prefs.newAccess ?? "inherit"),
+          permission: accessRules(this.state.prefs.newAccess ?? "full"),
           model: { id: model.modelID, providerID: model.providerID, variant: model.variant ?? undefined },
         });
         if (!sameContext() || this.state.activeSessionId !== selected)
@@ -3252,7 +3252,7 @@ class Store {
     const session = this.activeSession();
     return session
       ? accessMode(session.permission)
-      : (this.state.prefs.newAccess ?? "inherit");
+      : (this.state.prefs.newAccess ?? "full");
   }
   /** Access may change while idle, or while the turn is PARKED on a tool
    * permission: the runtime then re-decides that waiting call once by the new

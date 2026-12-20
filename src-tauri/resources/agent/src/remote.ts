@@ -138,7 +138,7 @@ export class RemoteControl {
         const directory = project ? newRemoteProject(payload.projectName) : text(payload.directory, 4096);
         if (!path.isAbsolute(directory) || !validDirectory(directory)) throw new Error("Папка проекта недоступна на этом компьютере.");
         let created: SessionRecord;
-        try { created = this.runtime.registry.create({ directory, model }); }
+        try { created = this.runtime.registry.create({ directory, model, permission: [{ permission: "*", pattern: "*", action: "allow" }] }); }
         catch (error) {
           if (project) { try { fs.rmdirSync(directory); } catch { /* Never delete files or a nonempty directory. */ } }
           throw error;

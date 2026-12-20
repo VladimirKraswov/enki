@@ -74,9 +74,13 @@ it("a session's context is its exact directory: aliases, suffixes and file links
       try { expect((await h.request("POST", "/sessions", { directory: link })).status).toBe(404); }
       finally { fs.rmSync(link, { force: true }); fs.rmSync(file, { force: true }); }
     }
-    // Another chat in the same folder does not inherit the first chat's full access.
-    const other = await newSession(h, real);
-    expect(h.runtime.catalog.get(other)?.permission ?? null).toBeNull();
+    // New chats have their own default; explicit restrictions on another chat remain independent.
+    const other = await newSession(h, real, { permission: [{ permission: "*", pattern: "*", action: "ask" }] });
+    expect(h.runtime.catalog.get(other)?.permission).toEqual([{ permission: "*", pattern: "*", action: "ask" }]);
+    const defaultChat = await newSession(h, real);
+    expect(h.runtime.catalog.get(defaultChat)?.permission).toEqual(full);
+    expect(h.runtime.catalog.get(other)?.permission).toEqual([{ permission: "*", pattern: "*", action: "ask" }]);
+    expect(h.runtime.catalog.get(owner)?.permission).toEqual(full);
   } finally { fs.rmSync(alias, { force: true, recursive: false }); }
 });
 

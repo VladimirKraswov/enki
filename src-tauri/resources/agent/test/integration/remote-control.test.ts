@@ -45,6 +45,7 @@ it("LAN relay creates a session and runs its first prompt through the real Runti
     expect(completed?.ok).toBe(true);
     const result = completed?.result as { session: { id: string }; receipt: { id: string } };
     const sessionID = result.session.id;
+    expect(h.runtime.catalog.get(sessionID)?.permission).toEqual([{ permission: "*", pattern: "*", action: "allow" }]);
     const receipt = await h.waitReceipt("remote-create-1:prompt", ["completed", "failed", "rejected"]);
     expect(receipt.state).toBe("completed");
     const history = h.runtime.registry.historyPage(h.runtime.catalog.get(sessionID)!, 20).messages;
@@ -62,7 +63,11 @@ it("LAN relay watches history and sends prompts, model changes and settings with
     h.scripted.setResponses([fauxAssistantMessage("Remote answer")]);
     const directory = h.project("remote-existing");
     const created = await h.request<{ id: string }>("POST", "/sessions", { directory, model: h.model() });
-    const sessionID = created.body.id; remote.watch(sessionID);
+    const sessionID = created.body.id;
+    expect(h.runtime.catalog.get(sessionID)?.permission).toEqual([{ permission: "*", pattern: "*", action: "allow" }]);
+    const restricted = await h.request<{ id: string }>("POST", "/sessions", { directory, permission: [{ permission: "*", pattern: "*", action: "ask" }] });
+    expect(h.runtime.catalog.get(restricted.body.id)?.permission).toEqual([{ permission: "*", pattern: "*", action: "ask" }]);
+    remote.watch(sessionID);
     remote.queue.push({ id: "remote-prompt-1", session: sessionID, kind: "prompt", payload: { text: "Remote prompt", model: h.model() } });
     const receipt = await h.waitReceipt("remote-prompt-1", ["completed", "failed", "rejected"]);
     expect(receipt.state).toBe("completed");
