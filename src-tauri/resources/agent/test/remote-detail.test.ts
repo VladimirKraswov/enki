@@ -17,9 +17,10 @@ it("reuses an unchanged transcript and refreshes it when the session is touched"
     queue: { state: () => ({ items: [], armed: false }) },
     statuses: () => ({ session: { type: "idle" } }),
     interactions: { pendingQuestions: () => [], pendingPermissions: () => [] },
-    registry: { live: () => ({ remotePreview: () => ({historyRevision}) }), historyPage: () => { reads++; return { messages: [message("m", "ok")] }; } },
+    registry: { live: () => ({ remotePreview: () => ({historyRevision}), usage: () => ({tokens:250,contextWindow:1000}) }), historyPage: () => { reads++; return { messages: [message("m", "ok")] }; } },
   };
-  remoteDetail(runtime as never, "session");
+  const first = remoteDetail(runtime as never, "session");
+  assert.deepEqual(first.context,{tokens:250,contextWindow:1000});
   remoteDetail(runtime as never, "session");
   assert.equal(reads, 1);
   record.updated = 6;

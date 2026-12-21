@@ -29,6 +29,13 @@
 #activity { flex:none; overflow:visible; white-space:normal; padding:var(--space-2) var(--space-3); border-top:1px solid var(--line); background:var(--panel); }
 .activity-title { display:block; font-size:.85rem; font-weight:600; color:var(--accent); }
 .activity-detail { display:block; font: .78rem ui-monospace,monospace; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-top:var(--space-1); }
+.context-trigger { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:1px; flex:none; width:44px; min-height:44px; padding:2px; border:0; border-radius:10px; background:transparent; color:var(--text); }
+.context-trigger:hover { background:var(--raised); }
+.context-track { stroke:var(--edge); opacity:.45; }
+.context-trigger span { font-size:.65rem; line-height:1.15; }
+.context-warning { color:var(--warn); }
+.context-unknown .context-track { stroke-dasharray:3 3; }
+.context-value { white-space:pre-line; line-height:1.65; }
 .send-button[data-mode=stop] { background:var(--raised); color:var(--bad); border:1px solid var(--edge); font-size:1rem; }
 .send-button[data-mode=queue] { font-size:1.6rem; }
 .composer-correct { display:block; margin-left:auto; min-height:44px; border:0; border-radius:10px; background:transparent; color:var(--accent); padding:6px 8px; font-size:.8rem; }

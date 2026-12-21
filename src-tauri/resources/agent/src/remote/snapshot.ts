@@ -4,6 +4,7 @@ import type { Runtime } from "../core/runtime.ts";
 import { providers } from "../models/catalog.ts";
 import { sessionDTO } from "../sessions/catalog.ts";
 import type { MessageDTO } from "../protocol.ts";
+import { budgetSettings } from '../context-budget.ts';
 
 function boundedMessages(messages: MessageDTO[], textLimit = 30_000): MessageDTO[] {
   return messages.map(message => ({ ...message, parts: message.parts.map(part => {
@@ -49,7 +50,7 @@ export function remoteOverview(runtime: Runtime, updates: unknown): Record<strin
     host: runtime.config.host, hostId: runtime.hostId, platform: process.platform,
     capabilities: { createProject: true, liveChat: true, attachments: true },
     sessions, statuses: runtime.statuses(null),
-    providers: providers(runtime.modelRuntime, null, runtime.modelAccess?.snapshot()),
+    providers: providers(runtime.modelRuntime, null, runtime.modelAccess?.snapshot(), undefined, budgetSettings(runtime.settings())),
     settings, projects: runtime.catalog.directories(),
     questions: runtime.interactions.pendingQuestions(), permissions: runtime.interactions.pendingPermissions(),
     activity: runtime.activity(), queues: runtime.queue.sessions(null), updates,
@@ -63,6 +64,7 @@ export function remoteDetail(runtime: Runtime, sessionID: string): Record<string
   const live = {
     session: sessionID, info: sessionDTO(record),
     preview: runtime.registry.live?.(sessionID)?.remotePreview(),
+    context: runtime.registry.live?.(sessionID)?.usage?.() ?? null,
     queue: runtime.queue.state(sessionID), status: runtime.statuses(record.directory)[sessionID] ?? { type: "idle" },
     questions: runtime.interactions.pendingQuestions(record.directory).filter(q => q.sessionID === sessionID),
     permissions: runtime.interactions.pendingPermissions(record.directory).filter(p => p.sessionID === sessionID),

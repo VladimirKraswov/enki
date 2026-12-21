@@ -8,7 +8,7 @@ import { createRequire } from 'node:module';
 const { chromium } = createRequire(import.meta.url)(process.env.ENKI_PLAYWRIGHT || 'playwright');
 const assets = new Map([['/remote', ['remote.html', 'text/html']], ['/remote.css', ['remote.css', 'text/css']],
   ['/remote.js', ['remote.js', 'text/javascript']], ['/remote-sync.js', ['remote-sync.js', 'text/javascript']],
-  ...['remote-core.js','remote-navigation.js','remote-activity.js','remote-mobile.css','remote-dictation.js','remote-composer.js'].map(name => ['/'+name,[name,name.endsWith('.css')?'text/css':'text/javascript']])]);
+  ...['remote-core.js','remote-navigation.js','remote-activity.js','remote-mobile.css','remote-dictation.js','remote-composer.js','remote-context.js'].map(name => ['/'+name,[name,name.endsWith('.css')?'text/css':'text/javascript']])]);
 const now = Date.now();
 const chat = (id, title, directory) => ({ id, title, directory, time: { updated: now } });
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
@@ -39,7 +39,7 @@ const server = createServer(async (req, res) => {
   if (url.pathname === '/api/remote/session') {
     const id = url.searchParams.get('session'), deviceId = url.searchParams.get('device');
     const fixture = devices.find(d => d.id === deviceId)?.overview.sessions.find(s => s.id === id);
-    return json({ detail: fixture && { session: id, questions, preview:{turn:activeTurn,canSteer,text:preview,tools:preview ? ['read'] : [],toolDetails:previewDetails}, messages: [...backlog,{ info: { role: 'assistant' }, parts: [{ type: 'text', text: 'История: ' + fixture.title }] }] }, updated: Date.now() });
+    return json({ detail: fixture && { session: id, context:{tokens:32768,contextWindow:131072}, questions, preview:{turn:activeTurn,canSteer,text:preview,tools:preview ? ['read'] : [],toolDetails:previewDetails}, messages: [...backlog,{ info: { role: 'assistant' }, parts: [{ type: 'text', text: 'История: ' + fixture.title }] }] }, updated: Date.now() });
   }
   if (url.pathname === '/api/remote/asr-preview') {
     for await (const _chunk of req) { /* synthetic PCM only */ }
@@ -118,6 +118,13 @@ try {
   await dialog.getByRole('button', { name: /Чат А/ }).click();
   await page.getByText('История: Чат А').waitFor();
   assert.match(await page.locator('#snapshot-status').textContent(), /Данные компьютера:.*fixture-version/);
+  const contextMeter=page.locator('#context-meter');
+  assert.equal(await page.locator('#context-percent').textContent(),'25%');
+  await contextMeter.click();
+  const contextDialog=page.getByRole('dialog',{name:'Контекст диалога'});
+  await contextDialog.waitFor();
+  assert.match(await page.locator('#context-value').textContent(),/Заполнено: 25%/);
+  await contextDialog.getByRole('button',{name:'Закрыть'}).click();
   const prompt = page.getByRole('textbox', { name: 'Сообщение', exact: true });
   await prompt.fill('Черновик ноутбука');
   await page.getByRole('button', { name: 'Надиктовать' }).click();
@@ -306,6 +313,7 @@ try {
   if(process.env.ENKI_COMPOSER_DRAFT_SCREENSHOT)await page.screenshot({path:process.env.ENKI_COMPOSER_DRAFT_SCREENSHOT});
   await prompt.fill('');assert.equal(await primary.getAttribute('aria-label'),'Остановить сессию');
   assert.equal(await page.locator('#correct-now').isVisible(),false);
+  if(process.env.ENKI_CONTEXT_SCREENSHOT)await page.screenshot({path:process.env.ENKI_CONTEXT_SCREENSHOT});
   if(process.env.ENKI_COMPOSER_STOP_SCREENSHOT)await page.screenshot({path:process.env.ENKI_COMPOSER_STOP_SCREENSHOT});
   await page.locator('#file-input').setInputFiles({name:'only.txt',mimeType:'text/plain',buffer:Buffer.from('файл')});
   await page.getByRole('button',{name:'Убрать only.txt'}).waitFor();

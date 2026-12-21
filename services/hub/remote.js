@@ -5,6 +5,7 @@ import { RecentSessions, SwipeNavigation, bindDrawers } from '/remote-navigation
 import { activityPresentation, previewMessages } from '/remote-activity.js';
 import { WebDictation } from '/remote-dictation.js';
 import { composerPresentation, sameComposerIntent } from '/remote-composer.js';
+import { renderContext } from '/remote-context.js';
 'use strict';
 
 const recent = new RecentSessions(localStorage);
@@ -52,7 +53,12 @@ function renderAvailability() {
   $('new-nav').disabled = !state.connected || !state.devices.some(device => device.online && device.overview?.projects?.length);
   for (const control of $('composer').querySelectorAll('button:not(#dictate),select')) control.disabled = !available || state.preparingFiles;
   $('dictate').disabled = state.preparingFiles;
-  renderComposerAction();
+  renderComposerAction(); renderContextMeter();
+}
+function renderContextMeter() {
+  renderContext({button:$('context-meter'),arc:$('context-arc'),label:$('context-percent'),body:$('context-value'),
+    detail:state.detail,overview:state.overview,session:currentSession(),stale:state.detailStale || !state.connected || !currentDevice()?.online});
+  $('context-meter').disabled=false;
 }
 function composerState() {
   const running=['busy','retry','waiting'].includes(statusFor(state.sessionId));
@@ -190,7 +196,7 @@ function renderHeader() {
     const selected = session.model ? session.model.providerID + '\n' + session.model.id : '';
     fillModels($('model'), state.overview, state.nextModel || selected);
   }
-  renderComposerAction();
+  renderComposerAction(); renderContextMeter();
 }
 function clearConversation() {
   $('alerts').replaceChildren(); $('queue').replaceChildren(); $('messages').replaceChildren();
@@ -245,7 +251,7 @@ async function loadDetail(signal) {
 }
 function renderDetail() {
   const detail = state.detail; if (!detail) return;
-  renderActivity();
+  renderActivity(); renderContextMeter();
   const messageSignature = JSON.stringify([state.deviceId, detail.session, state.detailRevision || detail.messages, detail.preview, state.detailStale, detail.historyError]);
   if (state.signatures.detail !== messageSignature) {
     state.signatures.detail = messageSignature;
@@ -978,11 +984,14 @@ document.addEventListener('click', event => {
   if (action === 'refresh') requestSync();
   if (action === 'settings') { $('settings-dialog').showModal(); renderSettings(); }
   if (action === 'close-settings') $('settings-dialog').close();
+  if (action === 'context') {renderContextMeter();$('context-dialog').showModal();$('context-meter').setAttribute('aria-expanded','true');}
+  if (action === 'close-context') $('context-dialog').close();
   if (action === 'stop') void command('stop', {});
 });
 
 $('workspace-drawer').addEventListener('close', () => document.querySelector('.menu-toggle').setAttribute('aria-expanded', 'false'));
-for (const id of ['sessions-dialog', 'new-dialog', 'settings-dialog', 'install-dialog'])
+$('context-dialog').addEventListener('close',()=>$('context-meter').setAttribute('aria-expanded','false'));
+for (const id of ['sessions-dialog', 'new-dialog', 'settings-dialog', 'install-dialog', 'context-dialog'])
   $(id).addEventListener('click', event => { if (event.target === $(id)) $(id).close(); });
 
 let installPrompt = null;

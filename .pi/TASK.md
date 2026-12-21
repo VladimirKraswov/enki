@@ -1,3 +1,7 @@
+# TASK — 2.0.318
+
+Remote context ring около выбора модели, read-only popup токенов и окна. Runtime отдаёт usage уже открытой сессии и policy budget в каталоге. Fallback — последний измеренный ответ той же модели, не сумма; summary/смена модели/null usage дают unknown. 4 unit-теста, browser 320px и popup; физический телефон не проверялся, inference не вызывался.
+
 # TASK — 2.0.317
 
 Remote: одна primary send/stop/queue-кнопка по чистой composerPresentation; исправление текущего хода только контекстно при черновике и canSteer. Удалён дублирующий stop и старое изменяемое sendMode. Защита pointerdown/click и async file preparation по device/session/action/turn. Browser Chromium проверяет набор/очистку/пробелы/вложение/удаление, коррекцию, очередь, stop и гонку смены хода; 4 unit-теста политики. Изменение только Web, десктопный Composer не менялся; физический телефон не проверялся.

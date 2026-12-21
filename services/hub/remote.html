@@ -55,6 +55,7 @@
         <input id="file-input" type="file" multiple hidden accept="image/*,text/*,.txt,.md,.markdown,.json,.jsonc,.csv,.tsv,.log,.yml,.yaml,.xml,.html,.css,.js,.jsx,.ts,.tsx,.py,.rs,.go,.sh,.sql,.toml,.ini,.conf,.tex,.rst,.java,.kt,.c,.cpp,.h,.hpp,.swift,.php,.rb,.cs,.vue,.svelte,.diff,.patch">
         <div class="composer-tools">
           <select id="model" aria-label="Модель"></select>
+          <button id="context-meter" class="context-trigger" type="button" data-action="context" aria-label="Контекст: данные недоступны" aria-haspopup="dialog" aria-expanded="false"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" class="context-track" stroke-width="2.5"/><circle id="context-arc" cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2.5" transform="rotate(-90 12 12)" stroke-dasharray="0 56.55"/></svg><span id="context-percent">—</span></button>
           <button id="attach" type="button" class="tool-button" aria-label="Прикрепить файлы" title="Прикрепить файлы"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M21 11.5l-8.8 8.8a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5"/></svg></button>
           <button id="dictate" type="button" class="tool-button" aria-label="Надиктовать"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M8 22h8"/></svg></button>
           <button id="primary-action" type="submit" class="send-button" aria-label="Отправить" title="Отправить">↑</button>
@@ -94,6 +95,11 @@
       <button class="filter" data-filter="workshop">Мастерская</button>
     </div>
     <div id="session-results" class="session-results"></div>
+  </dialog>
+
+  <dialog id="context-dialog" class="sheet small-sheet" aria-labelledby="context-heading">
+    <div class="sheet-head"><h2 id="context-heading">Контекст диалога</h2><button class="icon" data-action="close-context" aria-label="Закрыть">×</button></div>
+    <p id="context-value" class="context-value"></p>
   </dialog>
 
   <dialog id="install-dialog" class="sheet small-sheet">
