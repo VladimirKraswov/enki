@@ -11,12 +11,13 @@ function bytes(value: unknown): number { return Buffer.byteLength(JSON.stringify
 it("reuses an unchanged transcript and refreshes it when the session is touched", () => {
   let reads = 0;
   const record = { id: "session", directory: "/tmp", title: "Chat", origin: "enki", created: 1, updated: 5 };
+  let historyRevision = 0;
   const runtime = {
     catalog: { get: () => record },
     queue: { state: () => ({ items: [], armed: false }) },
     statuses: () => ({ session: { type: "idle" } }),
     interactions: { pendingQuestions: () => [], pendingPermissions: () => [] },
-    registry: { historyPage: () => { reads++; return { messages: [message("m", "ok")] }; } },
+    registry: { live: () => ({ remotePreview: () => ({historyRevision}) }), historyPage: () => { reads++; return { messages: [message("m", "ok")] }; } },
   };
   remoteDetail(runtime as never, "session");
   remoteDetail(runtime as never, "session");
@@ -24,6 +25,9 @@ it("reuses an unchanged transcript and refreshes it when the session is touched"
   record.updated = 6;
   remoteDetail(runtime as never, "session");
   assert.equal(reads, 2);
+  historyRevision++;
+  remoteDetail(runtime as never, "session");
+  assert.equal(reads, 3, 'intermediate durable entries must refresh history before the turn settles');
 });
 
 it("remote detail keeps live queue and recent messages within the Hub budget", () => {

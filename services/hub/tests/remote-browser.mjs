@@ -7,7 +7,8 @@ import { createRequire } from 'node:module';
 
 const { chromium } = createRequire(import.meta.url)(process.env.ENKI_PLAYWRIGHT || 'playwright');
 const assets = new Map([['/remote', ['remote.html', 'text/html']], ['/remote.css', ['remote.css', 'text/css']],
-  ['/remote.js', ['remote.js', 'text/javascript']], ['/remote-sync.js', ['remote-sync.js', 'text/javascript']]]);
+  ['/remote.js', ['remote.js', 'text/javascript']], ['/remote-sync.js', ['remote-sync.js', 'text/javascript']],
+  ...['remote-core.js','remote-navigation.js','remote-activity.js','remote-mobile.css'].map(name => ['/'+name,[name,name.endsWith('.css')?'text/css':'text/javascript']])]);
 const now = Date.now();
 const chat = (id, title, directory) => ({ id, title, directory, time: { updated: now } });
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
@@ -23,7 +24,7 @@ const devices = [device('desktop-a', 'Ноутбук', [chat('shared', 'Чат �
   {...device('obsolete', 'Старое устройство', []), online:false},
   {...device('named-offline', 'Именованный не в сети', []), alias:'Именованный не в сети', online:false}];
 const commands = [];
-let offline = false, preview = '', backlog = [], questions = [];
+let offline = false, preview = '', backlog = [], questions = [], previewDetails = [];
 let answerDictation;
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
@@ -38,7 +39,7 @@ const server = createServer(async (req, res) => {
   if (url.pathname === '/api/remote/session') {
     const id = url.searchParams.get('session'), deviceId = url.searchParams.get('device');
     const fixture = devices.find(d => d.id === deviceId)?.overview.sessions.find(s => s.id === id);
-    return json({ detail: fixture && { session: id, questions, preview:{turn:'active',canSteer:true,text:preview,tools:preview ? ['read'] : []}, messages: [...backlog,{ info: { role: 'assistant' }, parts: [{ type: 'text', text: 'История: ' + fixture.title }] }] }, updated: Date.now() });
+    return json({ detail: fixture && { session: id, questions, preview:{turn:'active',canSteer:true,text:preview,tools:preview ? ['read'] : [],toolDetails:previewDetails}, messages: [...backlog,{ info: { role: 'assistant' }, parts: [{ type: 'text', text: 'История: ' + fixture.title }] }] }, updated: Date.now() });
   }
   if (url.pathname === '/api/remote/asr') {
     for await (const _chunk of req) { /* discard fixture audio */ }
@@ -58,7 +59,7 @@ await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 let browser;
 try {
   browser = await chromium.launch({ executablePath: process.env.ENKI_CHROMIUM });
-  const page = await browser.newPage({ viewport: { width: 320, height: 650 }, colorScheme: 'light', serviceWorkers: 'block' });
+  const page = await browser.newPage({ viewport: { width: 320, height: 650 }, colorScheme: 'light', serviceWorkers: 'block', hasTouch:true });
   await page.addInitScript(() => {
     Object.defineProperty(navigator, 'mediaDevices', { value: { getUserMedia: async () => ({ getTracks: () => [{ stop() {} }] }) } });
     Object.defineProperty(navigator, 'clipboard', { value: { writeText: async text => { window.copiedCode = text; } }, configurable: true });
@@ -79,8 +80,13 @@ try {
   const nav = page.getByRole('navigation');
   await page.locator('#connection').click();
   const choices = page.getByRole('combobox',{name:'Компьютер',exact:true});
+  await page.locator('#devices-dialog').evaluate(node => Promise.all(node.getAnimations().map(animation=>animation.finished)));
+  assert.equal(await page.locator('#devices-dialog').evaluate(node => node.getBoundingClientRect().right), 320);
+  assert.equal(await page.locator('#device-name').textContent(),'Ноутбук');
+  assert.equal(await page.locator('#device-status').textContent(),'В сети');
+  if(process.env.ENKI_RIGHT_SCREENSHOT) await page.screenshot({path:process.env.ENKI_RIGHT_SCREENSHOT});
   assert.deepEqual(await choices.locator('option').allTextContents(),['Ноутбук · в сети','Компьютер · в сети','Именованный не в сети · нет связи']);
-  await page.getByRole('dialog',{name:'Выбрать Enki'}).getByRole('button',{name:'Закрыть'}).click();
+  await page.getByRole('dialog',{name:'Enki',exact:true}).getByRole('button',{name:'Закрыть'}).click();
   await openMenu();
   if (process.env.ENKI_DRAWER_SCREENSHOT) await page.screenshot({path:process.env.ENKI_DRAWER_SCREENSHOT});
   assert.equal(await menu.getAttribute('aria-expanded'),'true');
@@ -118,6 +124,30 @@ try {
   await page.locator('#connection').click(); await page.getByRole('combobox', { name: 'Компьютер', exact: true }).selectOption('desktop-a');
   await dialog.getByRole('button', { name: /Чат А/ }).click();
   assert.equal(await prompt.inputValue(), 'Черновик ноутбука Распознанный текст');
+  // Native Chromium touch input: drag previews a titled neighbor; release commits,
+  // reverse returns to the original scoped draft without reordering the swipe ring.
+  const touch = await page.context().newCDPSession(page);
+  const finger = (type,x,y) => touch.send('Input.dispatchTouchEvent',{type,touchPoints:type==='touchEnd'?[]:[{x,y}],modifiers:0});
+  await page.locator('#session-picker').click();
+  await dialog.getByRole('button',{name:/Чат Б/}).click(); await page.getByText('История: Чат Б').waitFor();
+  await page.locator('#session-picker').click();
+  await dialog.getByRole('button',{name:/Чат А/}).click(); await page.getByText('История: Чат А').waitFor();
+  await finger('touchStart',250,240); await finger('touchMove',210,240); await finger('touchMove',130,240);
+  assert.equal(await page.locator('#swipe-neighbor .swipe-title').textContent(),'Чат Б');
+  assert.notEqual(await page.locator('#conversation').evaluate(n=>getComputedStyle(n).transform),'none');
+  if(process.env.ENKI_SWIPE_SCREENSHOT) await page.screenshot({path:process.env.ENKI_SWIPE_SCREENSHOT});
+  await finger('touchEnd'); await page.waitForFunction(()=>document.querySelector('#session-title').textContent==='Чат Б');
+  await page.locator('#messages').getByText('История: Чат Б').waitFor();
+  await finger('touchStart',80,240); await finger('touchMove',130,240); await finger('touchMove',220,240); await finger('touchEnd');
+  await page.waitForFunction(()=>document.querySelector('#session-title').textContent==='Чат А');
+  await page.locator('#messages').getByText('История: Чат А').waitFor();
+  assert.equal(await prompt.inputValue(),'Черновик ноутбука Распознанный текст');
+  // A short drag cancels; vertical scrolling is never interpreted as navigation.
+  await finger('touchStart',240,240); await finger('touchMove',210,240); await finger('touchEnd');
+  await page.waitForFunction(()=>document.querySelector('#conversation').style.transform==='');
+  assert.equal(await page.locator('#session-title').textContent(),'Чат А');
+  await finger('touchStart',160,260); await finger('touchMove',164,200); await finger('touchEnd');
+  assert.equal(await page.locator('#session-title').textContent(),'Чат А');
   // Isolated owner question: the submit must actually be in the form.
   questions=[{id:'question-1',questions:[{question:'Выберите вариант',options:[{label:'Первый'},{label:'Второй'}],custom:true}]}];
   await sync();
@@ -226,9 +256,21 @@ try {
   await page.waitForFunction(() => window.copiedCode?.includes('const html'));
   assert.equal(await live.locator('.code-copy').textContent(), 'Скопировано');
   assert.equal(await page.locator('#messages img').count(),0);
+  const projected = await page.evaluate(async()=>{const {previewMessages}=await import('/remote-activity.js');const input={messages:[{info:{id:'durable',role:'assistant'},parts:[{id:'tool',callID:'same',type:'tool',state:{status:'running'}}]}],preview:{toolDetails:[{id:'tool',callID:'same',type:'tool',state:{status:'completed',output:'done'}}]}};const result=previewMessages(input,false);return {count:result.length,status:result[0].parts[0].state.status,original:input.messages[0].parts[0].state.status};});
+  assert.deepEqual(projected,{count:1,status:'completed',original:'running'});
   if (process.env.ENKI_CHAT_SCREENSHOT) await page.screenshot({path:process.env.ENKI_CHAT_SCREENSHOT});
   await page.evaluate(()=>window.firstRow=document.querySelector('#messages article'));
-  preview = 'Продолжаю проверку'; await sync(); await page.getByText(preview).waitFor();
+  preview = 'Продолжаю проверку';
+  previewDetails=[{id:'running-1',callID:'running-1',type:'tool',tool:'bash',state:{status:'running',input:{command:'npm run build',description:'Проверка сборки'},output:'Собираю интерфейс…',time:{start:Date.now()}}}];
+  await sync(); await page.getByText(preview).waitFor();
+  await page.getByText('Команда в терминале',{exact:true}).waitFor();
+  assert.equal(await page.locator('.activity-detail').textContent(),'Проверка сборки');
+  const runningCard=page.locator('article[data-key="remote-tool-running-1"]');
+  await runningCard.locator('summary').click();
+  await runningCard.getByText('Собираю интерфейс…',{exact:true}).waitFor();
+  assert.match(await runningCard.textContent(),/npm run build/);
+  if(process.env.ENKI_LIVE_SCREENSHOT) await page.screenshot({path:process.env.ENKI_LIVE_SCREENSHOT});
+  previewDetails=[];
   assert(await page.evaluate(()=>window.firstRow===document.querySelector('#messages article')));
   assert.equal(await page.getByRole('button',{name:'Уточнить сейчас'}).count(),0);
   assert.equal(await page.getByRole('button',{name:'В очередь'}).count(),0);
@@ -240,7 +282,7 @@ try {
   assert.equal(commands.at(-1).payload.attachments[0].filename, 'later.txt');
   assert.equal(commands.at(-1).payload.turn,'active');
   devices[0].online=false; await sync();
-  await page.locator('#connection[aria-label="Выбрать Enki: Нет связи с компьютером"]').waitFor();
+  await page.locator('#connection[aria-label="Панель Enki: Нет связи с компьютером"]').waitFor();
   assert.equal(await page.locator('#session-title').textContent(),'Новый тестовый чат');
   assert.equal(await page.getByRole('button',{name:'Отправить'}).isDisabled(),true);
   devices[0].online=true; await sync(); await page.locator('#connection.online').waitFor();
@@ -280,7 +322,7 @@ try {
   await page.locator('.stop-button').click(); await page.waitForTimeout(500); assert.equal(commands.at(-1).kind,'stop');
   offline = true;
   await sync();
-  await page.locator('#connection[aria-label="Выбрать Enki: Нет связи с Hub"]').waitFor();
+  await page.locator('#connection[aria-label="Панель Enki: Нет связи с Hub"]').waitFor();
   assert.equal(await page.getByRole('button', { name: 'Отправить' }).isDisabled(), true);
   assert.match(await page.locator('#snapshot-status').textContent(), /Нет связи с компьютером.*сохранённые данные/);
   await openMenu(); await nav.getByRole('button',{name:'Обновить приложение'}).click();

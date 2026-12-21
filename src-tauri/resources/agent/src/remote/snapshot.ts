@@ -68,7 +68,9 @@ export function remoteDetail(runtime: Runtime, sessionID: string): Record<string
     permissions: runtime.interactions.pendingPermissions(record.directory).filter(p => p.sessionID === sessionID),
   };
   try {
-    const stamp = record.updated ?? 0;
+    // Intermediate assistant entries are durable before the whole turn touches
+    // the catalog. Include the translator revision so Remote sees each step.
+    const stamp = `${record.updated ?? 0}:${live.preview?.historyRevision ?? 0}`;
     const cached = historyCache.get(runtime);
     let messages: MessageDTO[];
     if (cached?.session === sessionID && cached.stamp === stamp) messages = cached.messages;
@@ -82,4 +84,4 @@ export function remoteDetail(runtime: Runtime, sessionID: string): Record<string
   }
 }
 
-const historyCache = new WeakMap<Runtime, { session: string; stamp: number; messages: MessageDTO[] }>();
+const historyCache = new WeakMap<Runtime, { session: string; stamp: string; messages: MessageDTO[] }>();

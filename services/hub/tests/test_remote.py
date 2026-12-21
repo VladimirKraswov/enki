@@ -170,6 +170,12 @@ class RemoteHTTP(HTTP):
             self.assertEqual(headers['Content-Type'],'image/png')
             self.assertEqual(icon[:8],b'\x89PNG\r\n\x1a\n')
             self.assertEqual(struct.unpack('>II',icon[16:24]),(size,size))
+        for asset in ('remote-core.js','remote-navigation.js','remote-activity.js','remote-mobile.css'):
+            code, headers, raw = self.req('/' + asset)
+            self.assertEqual(code, 200)
+            self.assertTrue(raw)
+            self.assertIn('no-cache', headers['Cache-Control'])
+            self.assertIn('text/css' if asset.endswith('.css') else 'text/javascript', headers['Content-Type'])
         code, headers, worker = self.req('/remote-sw.js')
         self.assertEqual(code,200)
         self.assertIn('no-cache',headers['Cache-Control'])

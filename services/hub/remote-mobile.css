@@ -1,0 +1,34 @@
+/* Mobile workspace layer. The base sheet/chat styles remain in remote.css. */
+:root { --motion-fast:200ms; --motion-ease:cubic-bezier(.2,.7,.2,1); --space-1:4px; --space-2:8px; --space-3:12px; --space-4:16px; }
+.conversation-viewport { position:relative; flex:1; min-height:0; overflow:hidden; touch-action:pan-y pinch-zoom; }
+.conversation .messages { touch-action:pan-y pinch-zoom; }
+.conversation pre, .conversation .md-table-scroll { touch-action:pan-x pan-y pinch-zoom; }
+.conversation { display:flex; flex-direction:column; height:100%; min-height:0; background:var(--bg); }
+.topbar .connection { position:relative; border:1px solid var(--edge); border-radius:var(--radius); color:var(--text); background:var(--raised); }
+.topbar .connection::before { display:none; }
+.device-dot { position:absolute; width:9px; height:9px; right:5px; top:5px; background:var(--bad); border:2px solid var(--raised); border-radius:50%; }
+.connection.online .device-dot { background:var(--ok); }
+.drawer[open] { animation:drawer-enter var(--motion-fast) var(--motion-ease); }
+.right-drawer { inset:0 0 0 auto; border:0; border-left:1px solid var(--line); }
+.right-drawer[open] { animation-name:right-drawer-enter; }
+.drawer-head h2 { font-size:clamp(1.125rem,1rem + .4vw,1.3rem); margin:0; }
+.device-card { margin:var(--space-4) 0; padding:var(--space-4); border:1px solid var(--line); border-radius:var(--radius); background:var(--raised); overflow-wrap:anywhere; }
+.device-card strong { font-size:clamp(1rem,.95rem + .3vw,1.15rem); }
+#device-status { margin:var(--space-2) 0 0; font-size:.875rem; color:var(--bad); }
+#device-status.online { color:var(--ok); }
+.device-choice { display:block; font-size:.875rem; color:var(--muted); }
+.recent-section { border-top:1px solid var(--line); margin-top:var(--space-4); padding-top:var(--space-4); }
+.recent-section h2 { color:var(--muted); font-size:clamp(.85rem,.8rem + .2vw,1rem); font-weight:500; margin:0 0 var(--space-2); }
+.recent-session { display:block; border:0; border-radius:var(--radius); background:transparent; color:var(--text); width:100%; text-align:left; padding:var(--space-2) var(--space-3); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:.95rem; }
+.recent-session:hover { background:var(--raised); }
+.recent-session[aria-current=true] { background:var(--accent-soft); color:var(--text); }
+.swipe-neighbor { position:absolute; inset:0; display:flex; flex-direction:column; background:var(--bg); border-inline:1px solid var(--line); pointer-events:none; }
+.swipe-title { flex:none; min-height:44px; padding:var(--space-3) var(--space-4); color:var(--accent); background:var(--panel); font-size:.9rem; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; border-bottom:1px solid var(--line); }
+.swipe-note { margin:var(--space-4); color:var(--muted); font-size:.9rem; }
+.swipe-neighbor .messages { overflow:hidden; }
+#activity { flex:none; overflow:visible; white-space:normal; padding:var(--space-2) var(--space-3); border-top:1px solid var(--line); background:var(--panel); }
+.activity-title { display:block; font-size:.85rem; font-weight:600; color:var(--accent); }
+.activity-detail { display:block; font: .78rem ui-monospace,monospace; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-top:var(--space-1); }
+@keyframes drawer-enter { from { transform:translateX(-100%); } to { transform:translateX(0); } }
+@keyframes right-drawer-enter { from { transform:translateX(100%); } to { transform:translateX(0); } }
+@media (prefers-reduced-motion:reduce) { .drawer[open] { animation:none; } }

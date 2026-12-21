@@ -22,11 +22,15 @@ it('bounds mobile assistant preview, excludes reasoning and clears on settle',()
   send({type:'message_update',assistantMessageEvent:{type:'thinking_delta',delta:'hidden'}});
   send({type:'message_update',assistantMessageEvent:{type:'text_delta',delta:'visible'}});
   send({type:'tool_execution_start',toolCallId:'call',toolName:'read',args:{path:'hidden'}});
-  expect(t.remotePreview()).toEqual({text:'visible',tools:['read']});
+  expect(t.remotePreview()).toMatchObject({text:'visible',tools:['read'],phase:'tools'});
+  expect(t.remotePreview().toolDetails[0]).toMatchObject({tool:'read',state:{input:{path:'hidden'},status:'running'}});
+  expect(JSON.stringify(t.remotePreview())).not.toContain('thinking');
+  send({type:'tool_execution_update',toolCallId:'call',toolName:'read',args:{path:'a.ts'},partialResult:{content:[{type:'text',text:'x'.repeat(20000)}]}});
+  expect(t.remotePreview().toolDetails[0].state.output).toHaveLength(12000);
   send({type:'message_update',assistantMessageEvent:{type:'text_delta',delta:'x'.repeat(50000)}});
   expect(t.remotePreview().text).toHaveLength(24000);
   send({type:'agent_settled'});
-  expect(t.remotePreview()).toEqual({text:'',tools:[]});
+  expect(t.remotePreview()).toEqual({text:'',tools:[],toolDetails:[],phase:'waiting',historyRevision:0});
 });
 describe("durable history", () => {
   it("maps a transcript with entry ids as message ids and tool results completing their call", () => {

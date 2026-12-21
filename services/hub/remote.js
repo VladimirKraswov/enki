@@ -1,31 +1,26 @@
 /* Enki Remote — mobile-first LAN client. All model/chat content is text, never HTML. */
 import { RemoteSynchronizer } from '/remote-sync.js';
+import { $, state, el, button, toast, draftKey, currentDevice, currentSession } from '/remote-core.js';
+import { RecentSessions, SwipeNavigation, bindDrawers } from '/remote-navigation.js';
+import { activityPresentation, previewMessages } from '/remote-activity.js';
 'use strict';
 
-const $ = id => document.getElementById(id);
-const state = {
-  devices: [], deviceId: null, sessionId: null, overview: null, detail: null,
-  signatures: {}, openTools: new Set(), busy: new Set(), connected: false,
-  sessionFilter: 'all', recorder: null, chunks: [], recordingTimer: null, toastTimer: null,
-  selection: 0, syncing: false, syncAgain: false, syncTimer: null, installError: '',
-  revision: 0, detailRevision: null, detailStale: false, longPoll: false, knownActive: new Set(),
-  pendingFiles: [], fileDrafts: new Map(), preparingFiles: false,
-};
-
-function el(tag, className, text) {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text !== undefined) node.textContent = text;
-  return node;
-}
-function button(label, action, primary = false) {
-  const node = el('button', primary ? 'primary' : 'secondary', label);
-  node.type = 'button'; node.addEventListener('click', action); return node;
-}
-function toast(message, error = false) {
-  const node = $('toast'); node.textContent = message;
-  node.className = error ? 'show error' : 'show';
-  clearTimeout(state.toastTimer); state.toastTimer = setTimeout(() => node.className = '', 4500);
+const recent = new RecentSessions(localStorage);
+const openDrawer = bindDrawers([[document.querySelector('.menu-toggle'), $('workspace-drawer')], [$('connection'), $('devices-dialog')]]);
+const swipes = new SwipeNavigation({
+  viewport:$('conversation-viewport'), content:$('conversation'), neighbor:$('swipe-neighbor'),
+  getCurrent:() => ({device:state.deviceId,session:state.sessionId}),
+  getSessions:() => recent.list(state.overview?.sessions || [], state.sessionId),
+  select:selectSession, blocked:() => state.preparingFiles || !!state.recorder || !!state.dictationPending,
+});
+function renderRecent() {
+  recent.setDevice(state.deviceId);
+  const root = $('recent-sessions'); root.replaceChildren();
+  for (const session of recent.list(state.overview?.sessions || [], state.sessionId)) {
+    const row = button(session.title || 'Чат', () => { $('workspace-drawer').close(); void selectSession(session.id); });
+    row.className = 'recent-session'; row.setAttribute('aria-current', String(session.id === state.sessionId)); root.append(row);
+  }
+  root.parentElement.hidden = !root.childElementCount;
 }
 async function api(path, body, signal) {
   const response = await fetch('/api/remote/' + path, body === undefined ? { signal } : {
@@ -40,7 +35,7 @@ function setConnection(connected, label) {
   const node = $('connection');
   const online = connected && !!currentDevice()?.online;
   const description = !connected ? label : online ? 'Компьютер на связи' : 'Нет связи с компьютером';
-  node.classList.toggle('online', online); node.setAttribute('aria-label', 'Выбрать Enki: ' + description); node.title = 'Выбрать Enki · ' + description;
+  node.classList.toggle('online', online); node.setAttribute('aria-label', 'Панель Enki: ' + description); node.title = 'Панель Enki · ' + description;
   renderAvailability(); renderFreshness();
   if (!connected) { renderHeader(); renderActivity(); }
 }
@@ -48,14 +43,14 @@ function renderAvailability() {
   const available = state.connected && !!currentDevice()?.online;
   const indicator = $('connection');
   const description = available ? 'Компьютер на связи' : state.connected ? 'Нет связи с компьютером' : 'Нет связи с Hub';
-  indicator.classList.toggle('online', available); indicator.setAttribute('aria-label', 'Выбрать Enki: ' + description); indicator.title = 'Выбрать Enki · ' + description;
+  indicator.classList.toggle('online', available); indicator.setAttribute('aria-label', 'Панель Enki: ' + description); indicator.title = 'Панель Enki · ' + description;
+  $('device-name').textContent = currentDevice()?.name || 'Выберите Enki';
+  $('device-status').textContent = available ? 'В сети' : description;
+  $('device-status').classList.toggle('online', available);
   $('new-nav').disabled = !state.connected || !state.devices.some(device => device.online && device.overview?.projects?.length);
   for (const control of $('composer').querySelectorAll('button:not(#dictate),select')) control.disabled = !available || state.preparingFiles;
   $('dictate').disabled = state.preparingFiles;
 }
-const draftKey = (device, session) => 'enki.remote.draft.v2.' + JSON.stringify([device, session]);
-function currentDevice() { return state.devices.find(device => device.id === state.deviceId); }
-function currentSession() { return state.overview?.sessions?.find(session => session.id === state.sessionId); }
 function statusFor(id) { return state.overview?.statuses?.[id]?.type || 'idle'; }
 function statusLabel(status) {
   return ({ idle: 'Нет активной задачи', busy: 'Работает', retry: 'Повтор подключения', waiting: 'Ждёт ответа' })[status] || status;
@@ -123,7 +118,7 @@ async function loadOverview(signal) {
     const device = currentDevice(); state.overview = device?.overview || null;
     state.revision = device?.revision || 0;
     if (state.deviceId) localStorage.setItem('enki.remote.device', state.deviceId);
-    renderDevices(); renderHeader(); renderAvailability(); renderFreshness();
+    renderDevices(); renderHeader(); renderAvailability(); renderFreshness(); renderRecent();
     const sessionListSignature = JSON.stringify([state.deviceId, state.overview?.projects, state.overview?.sessions, state.overview?.statuses, state.overview?.questions, state.overview?.permissions]);
     if ($('sessions-dialog').open && state.signatures.sessionList !== sessionListSignature) {
       state.signatures.sessionList = sessionListSignature; renderSessionResults();
@@ -154,6 +149,7 @@ function renderDevices() {
   if (!state.devices.length) { const option = el('option', '', 'Нет устройств'); option.value = ''; select.append(option); }
 }
 async function chooseDevice(id) {
+  swipes.remember(); swipes.cancel();
   state.deviceId = id; state.overview = currentDevice()?.overview || null;
   if ($('devices-dialog').open) $('devices-dialog').close();
   $('project-filter').value = ''; $('session-search').value = '';
@@ -181,7 +177,9 @@ function clearConversation() {
   $('prompt').value = ''; $('dictation-status').textContent = '';
   $('jump').hidden = true; state.openTools.clear(); state.sendMode = null; renderAttachments(); renderActivity();
 }
-async function selectSession(id) {
+async function selectSession(id, options = {}) {
+  swipes.remember(); swipes.cancel();
+  recent.setDevice(state.deviceId); recent.visit(id, options.swipe); renderRecent();
   const selection = ++state.selection;
   state.sessionId = id; state.detail = null; state.nextModel = null;
   state.pendingFiles = id ? [...(state.fileDrafts.get(draftKey(state.deviceId, id)) || [])] : [];
@@ -189,7 +187,7 @@ async function selectSession(id) {
   delete state.signatures.detail; delete state.signatures.interactions; delete state.signatures.queue;
   if (id) localStorage.setItem('enki.remote.session', id);
   else localStorage.removeItem('enki.remote.session');
-  renderHeader();
+  renderHeader(); renderRecent();
   clearConversation();
   const root = $('messages');
   if (id) {
@@ -230,9 +228,7 @@ function renderDetail() {
   const messageSignature = JSON.stringify([state.deviceId, detail.session, state.detailRevision || detail.messages, detail.preview, state.detailStale, detail.historyError]);
   if (state.signatures.detail !== messageSignature) {
     state.signatures.detail = messageSignature;
-    const messages = [...(detail.messages || [])];
-    if (!state.detailStale && detail.preview?.text) messages.push({info:{id:'preview',role:'assistant'},parts:[{type:'text',text:detail.preview.text}]});
-    renderMessages(messages);
+    renderMessages(previewMessages(detail, state.detailStale));
     if (!state.nextModel && detail.info?.model && !$('model').matches(':focus'))
       fillModels($('model'), state.overview, detail.info.model.providerID + '\n' + detail.info.model.id);
   }
@@ -255,11 +251,14 @@ function renderActivity() {
   const canChoose = active && state.overview?.capabilities?.liveChat && state.detail?.preview?.turn && !attention(session.id);
   if (canChoose && (!state.sendMode || (!$('prompt').value && state.targetTurn !== state.detail.preview.turn))) mode('queue');
   if (!canChoose && !$('prompt').value) mode(null);
-  const tools = state.detail?.preview?.tools;
-  const line = active && !attention(session.id) ? (tools?.length ? 'В работе: ' + tools.join(' · ') :
-    status.inference?.task === 'compaction' ? 'Сжимает историю' : status.message || (status.type === 'busy' ? 'Выполняет задание' : statusLabel(status.type))) : '';
-  if ($('activity').textContent !== line) $('activity').textContent = line;
-  $('activity').hidden = !line;
+  const presentation = activityPresentation({status, preview:state.detail?.preview, active, attention:session && attention(session.id), stale:state.detailStale});
+  const signature = JSON.stringify(presentation);
+  if ($('activity').dataset.signature !== signature) {
+    const summary = el('span','activity-title',presentation.title);
+    const body = el('span','activity-detail',presentation.detail);
+    $('activity').replaceChildren(summary, ...(presentation.detail ? [body] : [])); $('activity').dataset.signature = signature;
+  }
+  $('activity').hidden = !presentation.title;
   $('alerts').hidden = $('queue').hidden = !online;
 }
 function jumpState() {
@@ -973,9 +972,9 @@ document.addEventListener('click', event => {
     renderSessionResults(); return;
   }
   const action = target?.dataset.action;
-  if (action === 'devices') $('devices-dialog').showModal();
+  if (action === 'devices') openDrawer($('devices-dialog'));
   if (action === 'close-devices') $('devices-dialog').close();
-  if (action === 'open-menu') { $('workspace-drawer').showModal(); document.querySelector('.menu-toggle').setAttribute('aria-expanded', 'true'); }
+  if (action === 'open-menu') openDrawer($('workspace-drawer'));
   if (action === 'close-menu') $('workspace-drawer').close();
   if (action === 'refresh-app') void refreshApp();
   if (['sessions', 'new', 'settings'].includes(action) && $('workspace-drawer').open) $('workspace-drawer').close();
@@ -992,7 +991,7 @@ document.addEventListener('click', event => {
 });
 
 $('workspace-drawer').addEventListener('close', () => document.querySelector('.menu-toggle').setAttribute('aria-expanded', 'false'));
-for (const id of ['workspace-drawer', 'devices-dialog', 'sessions-dialog', 'new-dialog', 'settings-dialog', 'install-dialog'])
+for (const id of ['sessions-dialog', 'new-dialog', 'settings-dialog', 'install-dialog'])
   $(id).addEventListener('click', event => { if (event.target === $(id)) $(id).close(); });
 
 let installPrompt = null;
@@ -1072,7 +1071,7 @@ const synchronizer = new RemoteSynchronizer(async signal => {
   if (state.sessionId && !state.detail) await loadDetail(signal);
   await loadOverview(signal); await loadDetail(signal);
   renderSettings();
-  if (state.connected && currentDevice()?.online) $('connection').title = 'Выбрать Enki · на связи · обновлено ' + new Date().toLocaleTimeString('ru-RU');
+  if (state.connected && currentDevice()?.online) $('connection').title = 'Панель Enki · на связи · обновлено ' + new Date().toLocaleTimeString('ru-RU');
   return { immediate: state.longPoll };
 });
 function requestSync() { synchronizer.refresh(); }

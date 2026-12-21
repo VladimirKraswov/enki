@@ -14,16 +14,19 @@
   <link rel="icon" href="/remote-icon-192.png">
   <title>Enki — управление</title>
   <link rel="stylesheet" href="/remote.css">
+  <link rel="stylesheet" href="/remote-mobile.css">
 </head>
 <body>
   <header class="topbar">
     <button class="icon menu-toggle" data-action="open-menu" aria-label="Открыть меню" aria-controls="workspace-drawer" aria-expanded="false">☰</button>
     <button id="session-picker" class="session-picker" data-action="sessions"><strong id="session-title">Выберите чат</strong></button>
-    <button id="connection" class="connection" type="button" data-action="devices" aria-label="Выбрать Enki: подключаюсь к Hub" title="Выбрать Enki"></button>
+    <button id="connection" class="connection" type="button" data-action="devices" aria-controls="devices-dialog" aria-expanded="false" aria-label="Открыть панель Enki" title="Панель Enki"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="3"/><path d="M8 21h8M12 17v4M16 8h2"/></svg><span class="device-dot" aria-hidden="true"></span></button>
   </header>
 
   <main class="app">
     <p id="snapshot-status" class="snapshot-status" role="status">Жду данные компьютера</p>
+    <div id="conversation-viewport" class="conversation-viewport">
+    <section id="conversation" class="conversation" aria-label="Переписка">
     <div id="alerts" class="alerts"></div>
     <div id="messages" class="messages">
       <div id="empty" class="empty">
@@ -36,6 +39,9 @@
     <div class="jump-wrap"><button type="button" id="jump" hidden>К последнему ↓</button></div>
     <div id="activity" role="status" hidden></div>
     <div id="queue" class="queue"></div>
+    </section>
+    <section id="swipe-neighbor" class="swipe-neighbor" aria-hidden="true" inert hidden></section>
+    </div>
 
     <form id="composer" class="composer" hidden>
       <div class="composer-box">
@@ -61,11 +67,13 @@
       <button data-action="settings"><span aria-hidden="true">⚙</span>Настройки</button>
       <button data-action="refresh-app"><span aria-hidden="true">↻</span>Обновить приложение</button>
     </nav>
+    <section class="recent-section" aria-label="Недавние чаты"><h2>Недавние</h2><div id="recent-sessions"></div></section>
   </dialog>
 
-  <dialog id="devices-dialog" class="sheet small-sheet" aria-labelledby="devices-heading">
-    <div class="sheet-head"><h2 id="devices-heading">Выбрать Enki</h2><button class="icon" data-action="close-devices" aria-label="Закрыть">×</button></div>
-    <label>Компьютер<select id="device-select" aria-label="Компьютер"><option value="">Загрузка устройств…</option></select></label>
+  <dialog id="devices-dialog" class="drawer right-drawer" aria-labelledby="devices-heading">
+    <div class="drawer-head"><h2 id="devices-heading">Enki</h2><button class="icon" data-action="close-devices" aria-label="Закрыть">×</button></div>
+    <section class="device-card"><strong id="device-name">Выберите Enki</strong><p id="device-status" role="status">Подключаюсь…</p></section>
+    <label class="device-choice">Переключить Enki<select id="device-select" aria-label="Компьютер"><option value="">Загрузка устройств…</option></select></label>
   </dialog>
 
   <dialog id="sessions-dialog" class="sheet" aria-labelledby="sessions-heading">

@@ -43,12 +43,28 @@ function role(message: SdkMessage | undefined): string {
 
 export class StreamTranslator {
   private seq = 0;
+  private historyRevision = 0;
   private liveAssistant: string | null = null;
   private preview = '';
   private running = new Map<string,string>();
-  // Remote sees only assistant text and tool names, never partial arguments or thinking.
+  // Bounded evidence for the same LAN owner UI as desktop. Never include
+  // partial model arguments, thinking text, attachments or tool metadata.
   remotePreview() {
-    return { text: this.liveAssistant ? this.preview : '', tools: [...this.running.values()].slice(-4) };
+    const toolDetails = [...this.tools.values()].slice(-8).map(({part}) => {
+      const state = part.state;
+      let input: unknown;
+      if (state?.input !== undefined) {
+        try {
+          const raw = JSON.stringify(state.input);
+          input = raw.length > 6000 ? raw.slice(0, 6000) + '… [запрос сокращён]' : JSON.parse(raw);
+        } catch { input = '[запрос недоступен]'; }
+      }
+      return { ...part, state: { status:state?.status || 'pending', input,
+        output:state?.output ? livePartial(state.output).slice(-12000) : undefined,
+        error:state?.error?.slice(-6000), title:state?.title?.slice(0,240), time:state?.time ? {...state.time} : undefined } };
+    });
+    return { text: this.liveAssistant ? this.preview : '', tools: [...this.running.values()].slice(-4), toolDetails, historyRevision:this.historyRevision,
+      phase:this.running.size ? 'tools' : this.liveAssistant ? this.thinking.size && !this.preview ? 'thinking' : 'answering' : 'waiting' };
   }
   private liveUser: string | null = null;
   /** Content indexes of the live assistant whose reasoning part was created. */
@@ -209,6 +225,7 @@ export class StreamTranslator {
 
   /** Replace provisional messages with the durable entry the SDK just persisted. */
   private onEntry(entry: SdkEntry): ServerEventDTO[] {
+    this.historyRevision++;
     if (entry.type !== "message") return entry.type === "compaction" ? [{ type: "session.history", properties: { sessionID: this.sessionID, reason: "compaction" } }] : [];
     const message = entry.message;
     const kind = role(message);
