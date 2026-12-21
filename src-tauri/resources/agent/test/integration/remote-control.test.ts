@@ -36,6 +36,23 @@ const wait = async (condition: () => boolean, timeout = 15_000) => {
   while (!condition()) { if (Date.now() > until) throw new Error("remote operation not observed"); await new Promise(r => setTimeout(r, 40)); }
 };
 
+it('LAN relay reads/edits the existing scheduler with stable command receipts and no model turn',async()=>{
+ const remote=remoteBroker(),h=await harness({broker:remote.broker,remoteControl:true});
+ try{
+  const directory=h.project('remote-timer'),session=h.runtime.registry.create({directory,model:h.model()});
+  const timer=h.runtime.scheduler.add({directory,sessionID:session.id,title:'Remote timer',prompt:'Original rules',minutes:60,mode:'repeat',model:h.model()});
+  remote.queue.push({id:'timer-read',session:session.id,kind:'schedule.read',payload:{id:timer.id}});
+  await wait(()=>remote.completed.some(c=>c.id==='timer-read'));
+  const read=remote.completed.find(c=>c.id==='timer-read')!;expect(read.ok).toBe(true);
+  const command={id:'timer-update',session:session.id,kind:'schedule.update',payload:{id:timer.id,expected:(read.result as any).task.revision,patch:{prompt:'New rules'}}};
+  remote.queue.push(command);await wait(()=>remote.completed.some(c=>c.id===command.id));
+  expect(remote.completed.find(c=>c.id===command.id)?.ok).toBe(true);const saved=h.runtime.scheduler.list().tasks[0];
+  expect(saved.prompt).toBe('New rules');expect(saved.nextAt).toBe(timer.nextAt);
+  remote.queue.push(command);await wait(()=>remote.completed.filter(c=>c.id===command.id).length===2);
+  expect(h.runtime.scheduler.list().tasks).toEqual([saved]);expect(h.runtime.registry.live(session.id)).toBeUndefined();
+ }finally{await h.stop();}
+});
+
 it('LAN relay creates a new project with its first chat or an isolated projectless chat, without inference',async()=>{
   const remote=remoteBroker(),h=await harness({broker:remote.broker,remoteControl:true});
   const home=h.project('fixture-home'),mock=vi.spyOn(os,'homedir').mockReturnValue(home);

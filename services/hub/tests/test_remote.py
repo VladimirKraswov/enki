@@ -60,6 +60,20 @@ class RemoteAPI(unittest.TestCase):
         self.assertEqual(detail['detail']['messages'][0]['info']['role'],'user')
         self.assertEqual(detail['commands'][0]['state'],'done')
 
+    def test_schedule_actions_relay_scoped_commands_and_keep_rule_reads_out_of_session_poll(self):
+        for kind in ('schedule.read','schedule.update','schedule.remove','schedule.toggle'):
+            payload={'id':'timer','expected':'revision','patch':{'prompt':'edited rules'}}
+            with self.assertRaises(m.Fault):
+                self.h.remote.command({'id':kind+'-invalid','device':self.mac['id'],'kind':kind,'payload':payload})
+            self.h.remote.command({'id':kind,'device':self.mac['id'],'session':'chat','kind':kind,'payload':payload})
+        delivered=self.h.remote.sync(self.mac,{'overview':{}})['commands']
+        self.assertEqual(len(delivered),4)
+        self.assertTrue(all(c['session']=='chat' and c['payload']['id']=='timer' for c in delivered))
+        self.h.remote.complete(self.mac,{'id':'schedule.read','ok':True,'result':{'task':{'prompt':'private rules'}}})
+        polled=self.h.remote.session({'device':[self.mac['id']],'session':['chat']})
+        self.assertNotIn('schedule.read',[c['kind'] for c in polled['commands']])
+        self.assertNotIn('private rules',json.dumps(polled))
+
     def test_projectless_and_move_payloads_keep_exact_target_and_reject_mixed_modes(self):
         self.h.remote.command({'id':'outside-create','device':self.mac['id'],'kind':'session.create','payload':{'projectless':True}})
         self.h.remote.command({'id':'move-chat','device':self.mac['id'],'session':'chat','kind':'session.move','payload':{'from':'/old','directory':'/new'}})

@@ -154,6 +154,26 @@ dialog::backdrop { background: #000a; backdrop-filter: blur(4px); }
 .project-form-actions { flex:none; padding-top:8px; }
 .project-form-actions p { margin:6px 0 0; max-height:4em; overflow:auto; }
 .project-form-actions p:empty { display:none; }
+.schedule-trigger { flex:none; width:44px; height:44px; color:var(--accent); }
+.schedule-trigger[data-paused=true] { color:var(--muted); }
+.schedule-trigger:hover { background:var(--raised); border-radius:var(--radius); }
+#schedules-dialog[open] { display:flex; flex-direction:column; overflow:hidden; }
+#schedules-dialog > .sheet-head { flex:none; }
+#schedules-status { flex:none; overflow:auto; max-height:5em; margin:0 0 var(--space); font-size:.875rem; }
+#schedules-status:empty { display:none; }
+#schedules-list { overflow-y:auto; min-height:0; padding:4px; }
+#schedule-form { display:flex; flex-direction:column; min-height:0; }
+#schedule-form label { margin:8px 0; }
+#schedule-form input, #schedule-form textarea, #schedule-form select { display:block; width:100%; min-width:0; min-height:44px; margin-top:6px; padding:8px; border:1px solid var(--edge); border-radius:8px; color:var(--text); background:var(--input); }
+#schedule-prompt { min-height:120px; resize:vertical; }
+.schedule-info { color:var(--muted); font-size:.875rem; line-height:1.5; overflow-wrap:anywhere; }
+.schedule-card { border:1px solid var(--line); border-radius:var(--radius); padding:var(--space-3); margin-bottom:var(--space); overflow-wrap:anywhere; }
+.schedule-card h3 { font-size:clamp(1rem,.95rem + .2vw,1.1rem); margin:0; }
+.schedule-card p { margin:var(--space) 0; }
+.schedule-actions { display:flex; flex-wrap:wrap; gap:var(--space); }
+.schedule-actions button { padding:8px 10px; border:1px solid var(--edge); border-radius:8px; color:var(--text); background:var(--raised); }
+.schedule-actions button.primary { background:var(--accent); color:var(--accent-text); }
+.schedule-actions .schedule-delete { color:var(--bad); }
 .project-first summary { min-height:44px; padding:10px 0; color:var(--muted); cursor:pointer; }
 #new-prompt { width:100%; min-height:90px; padding:8px; border:1px solid var(--line); border-radius:8px; background:var(--panel); color:var(--text); }
 .small-sheet label { display: block; color: var(--muted); margin: 13px 0; }

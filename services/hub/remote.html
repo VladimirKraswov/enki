@@ -20,6 +20,7 @@
   <header class="topbar">
     <button class="icon menu-toggle" data-action="open-menu" aria-label="Открыть меню" aria-controls="workspace-drawer" aria-expanded="false">☰</button>
     <button id="session-picker" class="session-picker" data-action="sessions"><strong id="session-title">Выберите чат</strong></button>
+    <button id="schedule-trigger" class="icon schedule-trigger" type="button" hidden aria-label="Таймеры чата" aria-controls="schedules-dialog" aria-haspopup="dialog" aria-expanded="false"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M9 2h6M12 2v3M18 6l2-2"/><circle cx="12" cy="14" r="8"/><path d="M12 9v5l3 2"/></svg></button>
     <button id="connection" class="connection" type="button" data-action="devices" aria-controls="devices-dialog" aria-expanded="false" aria-label="Открыть панель Enki" title="Панель Enki"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="3"/><path d="M8 21h8M12 17v4M16 8h2"/></svg><span class="device-dot" aria-hidden="true"></span></button>
   </header>
 
@@ -64,6 +65,24 @@
       <div id="dictation-status" class="dictation-status"></div>
     </form>
   </main>
+  <dialog id="schedules-dialog" class="sheet small-sheet" aria-labelledby="schedules-heading">
+    <div class="sheet-head"><h2 id="schedules-heading">Таймеры чата</h2><button id="schedules-close" class="icon" type="button" aria-label="Закрыть таймеры">×</button></div>
+    <p id="schedules-status" role="status"></p>
+    <div id="schedules-list"></div>
+    <form id="schedule-form" hidden>
+      <div class="project-form-fields">
+        <label>Название<input id="schedule-title" required maxlength="120"></label>
+        <label>Правила<textarea id="schedule-prompt" required maxlength="20000" rows="5"></textarea></label>
+        <label>Режим<select id="schedule-mode"><option value="repeat">Повторять</option><option value="once">Один раз</option></select></label>
+        <label>Интервал, минуты<input id="schedule-minutes" type="number" min="1" max="10080" step="1" required></label>
+        <details id="schedule-exact" class="project-first"><summary>Точное время</summary>
+          <label>Дата первого запуска (необязательно)<input id="schedule-at" type="datetime-local" step="60"></label>
+          <p id="schedule-timezone" class="schedule-info"></p>
+        </details>
+      </div>
+      <div class="project-form-actions schedule-actions"><button id="schedule-cancel" type="button" class="secondary">Отмена</button><button id="schedule-save" type="submit" class="primary">Сохранить</button></div>
+    </form>
+  </dialog>
   <dialog id="workspace-drawer" class="drawer" aria-labelledby="drawer-heading">
     <div class="drawer-head"><strong id="drawer-heading">Enki</strong><button class="icon" data-action="close-menu" aria-label="Закрыть меню">×</button></div>
     <nav class="workspace-nav" aria-label="Рабочее пространство">

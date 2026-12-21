@@ -9,6 +9,7 @@ import { renderContext } from '/remote-context.js';
 import { compactWork, reasoningRuns } from '/remote-work.js';
 import { ImageViewer, loadRemoteImage } from '/remote-images.js';
 import { QueueUI } from '/remote-queue.js';
+import {ScheduleUI} from '/remote-schedules.js';
 import { SignalEvents, SignalPlayer } from '/remote-signals.js';
 import {ProjectForms,projectName as projectLabel,isProjectless,projectDirectories} from '/remote-projects.js';
 'use strict';
@@ -41,6 +42,11 @@ const queueUI=new QueueUI({root:$('queue'),dialog:$('queue-edit-dialog'),el,butt
     busy:state.busy.has(JSON.stringify([state.deviceId,state.sessionId,false])) || state.busy.has(JSON.stringify([state.deviceId,state.sessionId,true])),
     canSteer:['busy','retry','waiting'].includes(statusFor(state.sessionId)) && !attention(state.sessionId) && !!state.detail?.preview?.canSteer,turn:state.detail?.preview?.turn}),
   apply:queue=>{if(state.detail){state.detail.queue=queue;state.signatures.queue=null;renderDetail();}}});
+const scheduleUI=new ScheduleUI({$,el,button,command,
+  context:()=>({device:state.deviceId,session:state.sessionId,selection:state.selection,connected:state.connected,online:!!currentDevice()?.online,
+    stale:state.detailStale || state.detail?.session!==state.sessionId,capable:!!state.overview?.capabilities?.scheduleActions}),
+  apply:result=>{if(!state.detail)return;state.detail.schedules=(state.detail.schedules || []).flatMap(t=>t.id===result.removed?[]:t.id===result.summary?.id?[result.summary]:[t]);renderSchedules();}});
+function renderSchedules(){scheduleUI.render(state.detail?.session===state.sessionId?state.detail.schedules || []:[]);}
 const projectForms=new ProjectForms({$,state,currentSession,selectModel,fillModels,api,command,toast,
   onCreated:async(session,device,selection)=>{state.deviceId=device;state.revision=0;await loadOverview();if(state.deviceId===device && state.selection===selection)await selectSession(session.id);},
   onMoved:async(session,scope)=>{
@@ -97,7 +103,7 @@ function renderAvailability() {
   for (const control of $('composer').querySelectorAll('button:not(#dictate),select')) control.disabled = !available || state.preparingFiles;
   $('dictate').disabled = state.preparingFiles;
   for(const control of $('attachments').querySelectorAll('.attachment-preview'))control.disabled=false;
-  renderComposerAction(); renderContextMeter(); renderQueue(state.detail?.queue);
+  renderComposerAction(); renderContextMeter(); renderQueue(state.detail?.queue);renderSchedules();
 }
 function renderMoveAvailability() {
   const session=currentSession(),available=state.connected && currentDevice()?.online;
@@ -245,7 +251,7 @@ function renderHeader() {
     const selected = session.model ? session.model.providerID + '\n' + session.model.id : '';
     fillModels($('model'), state.overview, state.nextModel || selected);
   }
-  renderComposerAction(); renderContextMeter();
+  renderComposerAction(); renderContextMeter();renderSchedules();
 }
 function clearConversation() {
   $('alerts').replaceChildren(); $('queue').replaceChildren(); $('messages').replaceChildren();
@@ -253,7 +259,7 @@ function clearConversation() {
   $('jump').hidden = true; state.openTools.clear(); renderAttachments(); renderActivity();
 }
 async function selectSession(id, options = {}) {
-  imageViewer.close();queueUI.close();signalEvents.reset();signalPlayer.silence(true);
+  imageViewer.close();queueUI.close();scheduleUI.close();signalEvents.reset();signalPlayer.silence(true);
   swipes.remember(); swipes.cancel();
   recent.setDevice(state.deviceId); recent.visit(id, options.swipe); renderRecent();
   const selection = ++state.selection;
@@ -304,7 +310,7 @@ async function loadDetail(signal) {
 }
 function renderDetail() {
   const detail = state.detail; if (!detail) return;
-  renderActivity(); renderContextMeter();renderMoveAvailability();
+  renderActivity(); renderContextMeter();renderMoveAvailability();renderSchedules();
   const messageSignature = JSON.stringify([state.deviceId, detail.session, state.detailRevision || detail.messages, detail.preview, state.detailStale, detail.historyError]);
   if (state.signatures.detail !== messageSignature) {
     state.signatures.detail = messageSignature;

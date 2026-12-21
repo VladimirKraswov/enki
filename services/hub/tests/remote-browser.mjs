@@ -8,7 +8,7 @@ import { createRequire } from 'node:module';
 const { chromium } = createRequire(import.meta.url)(process.env.ENKI_PLAYWRIGHT || 'playwright');
 const assets = new Map([['/remote', ['remote.html', 'text/html']], ['/remote.css', ['remote.css', 'text/css']],
   ['/remote.js', ['remote.js', 'text/javascript']], ['/remote-sync.js', ['remote-sync.js', 'text/javascript']],
-  ...['remote-core.js','remote-navigation.js','remote-activity.js','remote-mobile.css','remote-dictation.js','remote-composer.js','remote-context.js','remote-work.js','remote-images.js','remote-queue.js','remote-signals.js','remote-projects.js'].map(name => ['/'+name,[name,name.endsWith('.css')?'text/css':'text/javascript']])]);
+  ...['remote-core.js','remote-navigation.js','remote-activity.js','remote-mobile.css','remote-dictation.js','remote-composer.js','remote-context.js','remote-work.js','remote-images.js','remote-queue.js','remote-signals.js','remote-projects.js','remote-schedules.js'].map(name => ['/'+name,[name,name.endsWith('.css')?'text/css':'text/javascript']])]);
 // Keep production image restrictions. Playwright's waitForFunction itself
 // requires eval; allow it only in this isolated fixture, never in production.
 const CSP = (await readFile(new URL('../server.py',import.meta.url),'utf8')).match(/\('Content-Security-Policy',"([^"]+)"\)/)[1].replace("script-src 'self'","script-src 'self' 'unsafe-eval'");
@@ -16,7 +16,7 @@ const now = Date.now();
 const chat = (id, title, directory) => ({ id, title, directory, time: { updated: now } });
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
 let previewPNG=PNG;
-const device = (id, name, sessions) => ({ id, name, online: true, updated: now, overview: { version: 'fixture-version', sessions, capabilities: { liveChat: true, attachments: true, remoteImages:true, queueActions:true,createProject:true,projectlessChat:true,moveSession:true },
+const device = (id, name, sessions) => ({ id, name, online: true, updated: now, overview: { version: 'fixture-version', sessions, capabilities: { liveChat: true, attachments: true, remoteImages:true, queueActions:true,scheduleActions:true,createProject:true,projectlessChat:true,moveSession:true },
   projects: [...new Set(sessions.map(s => s.directory))], settings: { defaultPolicy: 'ask' },
   statuses: {}, providers: { connected: ['fixture','deepseek'], all: [
     { id: 'fixture', models: { fixture: { name: 'Fixture' }, blocked: { name:'Недоступная', access:{state:'unavailable'} } } },
@@ -29,7 +29,7 @@ const devices = [device('desktop-a', 'Ноутбук', [chat('shared', 'Чат �
   {...device('named-offline', 'Именованный не в сети', []), alias:'Именованный не в сети', online:false}];
 const commands = [],projectResults=new Map();let createdCount=0;
 let queueItems=[];
-const queueResults=new Map();
+const queueResults=new Map(),scheduleResults=new Map();let scheduleItems=[];
 let offline = false, preview = '', backlog = [], questions = [], previewDetails = [], canSteer = true, activeTurn = 'active';
 let answerDictation;
 const server = createServer(async (req, res) => {
@@ -45,7 +45,7 @@ const server = createServer(async (req, res) => {
   if (url.pathname === '/api/remote/session') {
     const id = url.searchParams.get('session'), deviceId = url.searchParams.get('device');
     const fixture = devices.find(d => d.id === deviceId)?.overview.sessions.find(s => s.id === id);
-    return json({ detail: fixture && { session: id, context:{tokens:32768,contextWindow:131072}, queue:{sessionID:id,items:queueItems,armed:false,corrections:[]}, questions, preview:{turn:activeTurn,canSteer,text:preview,tools:preview ? ['read'] : [],toolDetails:previewDetails}, messages: [...backlog,{ info: { role: 'assistant' }, parts: [{ type: 'text', text: 'История: ' + fixture.title }] }] }, updated: Date.now() });
+    return json({ detail: fixture && { session: id, schedules:deviceId==='desktop-a' && id==='created'?scheduleItems.map(({prompt,model,runAt,...summary})=>summary):[], context:{tokens:32768,contextWindow:131072}, queue:{sessionID:id,items:queueItems,armed:false,corrections:[]}, questions, preview:{turn:activeTurn,canSteer,text:preview,tools:preview ? ['read'] : [],toolDetails:previewDetails}, messages: [...backlog,{ info: { role: 'assistant' }, parts: [{ type: 'text', text: 'История: ' + fixture.title }] }] }, updated: Date.now() });
   }
   if (url.pathname === '/api/remote/asr-preview') {
     for await (const _chunk of req) { /* synthetic PCM only */ }
@@ -59,6 +59,22 @@ const server = createServer(async (req, res) => {
     let raw = ''; for await (const chunk of req) raw += chunk;
     const command = JSON.parse(raw); commands.push(command);
     const target = devices.find(d => d.id === command.device);
+    if(command.kind.startsWith('schedule.')){
+      assert.equal(command.device,'desktop-a');assert.equal(command.session,'created');
+      const item=scheduleItems.find(t=>t.id===command.payload.id);assert(item);
+      if(command.kind==='schedule.read')scheduleResults.set(command.id,{task:structuredClone(item)});
+      else {
+        assert.equal(command.payload.expected,item.revision);
+        if(command.kind==='schedule.remove'){scheduleItems=scheduleItems.filter(t=>t.id!==item.id);scheduleResults.set(command.id,{removed:item.id});}
+        else {
+          const before=item.nextAt;
+          if(command.kind==='schedule.update')Object.assign(item,command.payload.patch);
+          if(command.kind==='schedule.toggle'){item.enabled=command.payload.enabled;item.state='ready';delete item.detail;}
+          if(command.kind==='schedule.update' && !('minutes' in command.payload.patch) && !('mode' in command.payload.patch) && !('runAt' in command.payload.patch))assert.equal(item.nextAt,before);
+          item.revision+='-updated';const {prompt,model,runAt,...summary}=item;scheduleResults.set(command.id,{summary:structuredClone(summary)});
+        }
+      }
+    }
     if(['queue.hold','queue.release','queue.edit','queue.steer','queue.remove'].includes(command.kind)) {
       assert.equal(command.session,'created');
       const item=queueItems.find(i=>i.id===command.payload.item);assert(item);
@@ -84,6 +100,7 @@ const server = createServer(async (req, res) => {
   }
   if (url.pathname === '/api/remote/command') {
     const command=commands.find(c=>c.id===url.searchParams.get('id'));
+    if(scheduleResults.has(command?.id))return json({id:command.id,state:'done',result:scheduleResults.get(command.id)});
     if(projectResults.has(command?.id))return json({id:command.id,state:'done',result:projectResults.get(command.id)});
     if(queueResults.has(command?.id))return json({id:command.id,state:'done',result:queueResults.get(command.id)});
     if(command?.kind==='image.read') {
@@ -346,7 +363,7 @@ try {
   await page.getByText('История: Новый тестовый чат').waitFor();
   assert.equal(await prompt.inputValue(),'Черновик после обновления');
   await prompt.fill('');
-  devices[0].overview.capabilities = { liveChat:true, attachments:true, remoteImages:true, queueActions:true,createProject:true,projectlessChat:true,moveSession:true };
+  devices[0].overview.capabilities = { liveChat:true, attachments:true, remoteImages:true, queueActions:true,scheduleActions:true,createProject:true,projectlessChat:true,moveSession:true };
   devices[0].overview.statuses[id] = {type:'busy'};
   preview = [
     '## Итог проверки', '**Проверяю** `файл` <img src=x>', '- Первый пункт', '- Второй пункт', '> Важное замечание',
@@ -507,6 +524,52 @@ try {
   assert.equal(queueItems[0].text,'Доработанный запрос');assert.equal(queueItems[0].held,undefined);
   if(process.env.ENKI_QUEUE_SCREENSHOT)await page.screenshot({path:process.env.ENKI_QUEUE_SCREENSHOT});
   await prompt.fill('');queueItems=[];await sync();await page.waitForFunction(()=>!document.querySelector('#queue').textContent);
+  // Timer icon and existing scheduler actions, independent of ordinary draft/queue.
+  assert.equal(await page.locator('#schedule-trigger').isVisible(),false);
+  const timerDraft='Обычный черновик рядом с таймерами';await prompt.fill(timerDraft);
+  scheduleItems=[{id:'timer-one',title:'Проверить результат',prompt:'Начальные правила\nБез запуска модели в тесте',minutes:15,mode:'repeat',enabled:true,nextAt:Date.now()+900000,state:'ready',revision:'first',model:{providerID:'fixture',modelID:'fixture'}},
+    {id:'timer-two',title:'Проверка на паузе',prompt:'Другие правила',minutes:60,mode:'once',enabled:false,nextAt:Date.now()+3600000,state:'error',detail:'Отправка ранее не подтверждена. Проверьте историю.',revision:'second'}];
+  await sync();const timerTrigger=page.getByRole('button',{name:'Таймеры чата: 2',exact:true});await timerTrigger.waitFor();
+  const triggerBox=await timerTrigger.boundingBox(),deviceBox=await page.locator('#connection').boundingBox();assert(triggerBox.x+triggerBox.width<=deviceBox.x && deviceBox.x-triggerBox.x-triggerBox.width<=16);
+  assert.equal(await timerTrigger.evaluate(n=>document.elementFromPoint(n.getBoundingClientRect().x+22,n.getBoundingClientRect().y+22)?.closest('button')===n),true);
+  if(process.env.ENKI_TIMER_HEADER_SCREENSHOT)await page.screenshot({path:process.env.ENKI_TIMER_HEADER_SCREENSHOT});await timerTrigger.click();
+  const timersDialog=page.getByRole('dialog',{name:'Таймеры чата',exact:true}),timerCard=()=>page.locator('[data-schedule-id="timer-one"]');
+  await timersDialog.waitFor();assert.match(await timersDialog.textContent(),/Проверка на паузе/);
+  assert.equal(await timersDialog.evaluate(n=>n.scrollWidth<=n.clientWidth),true);
+  if(process.env.ENKI_TIMERS_SCREENSHOT)await page.screenshot({path:process.env.ENKI_TIMERS_SCREENSHOT});
+  await timerCard().getByRole('button',{name:'Изменить',exact:true}).click();await page.locator('#schedule-form').waitFor({state:'visible'});
+  assert.equal(await page.locator('#schedule-prompt').inputValue(),scheduleItems[0].prompt);
+  await page.locator('#schedule-prompt').fill('Новые правила\nСохранить порядок проверок');
+  const timerSave=page.locator('#schedule-save'),saveBox=await timerSave.boundingBox();assert(saveBox.y+saveBox.height<=650,'timer save stays visible at 320px');
+  if(process.env.ENKI_TIMER_EDIT_SCREENSHOT)await page.screenshot({path:process.env.ENKI_TIMER_EDIT_SCREENSHOT});
+  await page.emulateMedia({colorScheme:'light'});if(process.env.ENKI_TIMER_LIGHT_SCREENSHOT)await page.screenshot({path:process.env.ENKI_TIMER_LIGHT_SCREENSHOT});await page.emulateMedia({colorScheme:'dark'});
+  for(const width of [320,768,1280,1920]){await page.setViewportSize({width,height:650});assert.equal(await timersDialog.evaluate(n=>n.scrollWidth<=n.clientWidth),true);}
+  await page.setViewportSize({width:320,height:650});await page.evaluate(()=>document.documentElement.style.fontSize='200%');assert.equal(await timersDialog.evaluate(n=>n.scrollWidth<=n.clientWidth),true);await page.evaluate(()=>document.documentElement.style.fontSize='');
+  const nextAt=scheduleItems[0].nextAt;await timerSave.click();await page.locator('#schedule-form').waitFor({state:'hidden'});
+  assert.deepEqual(commands.at(-1).payload.patch,{prompt:'Новые правила\nСохранить порядок проверок'});assert.equal(scheduleItems[0].nextAt,nextAt);assert.equal(await prompt.inputValue(),timerDraft);
+  await timerCard().getByRole('button',{name:'Приостановить',exact:true}).click();await page.waitForFunction(()=>!document.querySelector('[data-schedule-id="timer-one"]').textContent.includes('Приостановить'));
+  assert.equal(scheduleItems[0].enabled,false);
+  await timerCard().getByRole('button',{name:'Изменить',exact:true}).click();await page.locator('#schedule-form').waitFor({state:'visible'});
+  await page.locator('#schedule-minutes').fill('25');await page.locator('#schedule-mode').selectOption('once');
+  const futureAt=await page.evaluate(async()=>(await import('/remote-schedules.js')).timeInput(Date.now()+3600000));await page.locator('#schedule-exact summary').click();await page.locator('#schedule-at').fill(futureAt);
+  await timerSave.click();await page.locator('#schedule-form').waitFor({state:'hidden'});assert.equal(scheduleItems[0].enabled,false);assert.equal(scheduleItems[0].minutes,25);assert.equal(scheduleItems[0].mode,'once');assert.equal(typeof commands.at(-1).payload.patch.runAt,'number');
+  await timerCard().getByRole('button',{name:'Изменить',exact:true}).click();await page.locator('#schedule-form').waitFor({state:'visible'});await page.locator('#schedule-prompt').fill('Несохранённые правила');
+  scheduleItems[0].revision+='-desktop';scheduleItems[0].prompt='Правила с компьютера';await sync();await page.waitForFunction(()=>document.querySelector('#schedule-save').disabled);assert.equal(await timerSave.isDisabled(),true);assert.equal(await page.locator('#schedule-prompt').inputValue(),'Несохранённые правила');
+  page.once('dialog',d=>d.accept());await page.locator('#schedule-cancel').click();await page.locator('#schedule-form').waitFor({state:'hidden'});
+  await timerCard().getByRole('button',{name:'Изменить',exact:true}).click();await page.locator('#schedule-form').waitFor({state:'visible'});assert.equal(await page.locator('#schedule-prompt').inputValue(),'Правила с компьютера');await page.locator('#schedule-prompt').fill('Сохранить при разрыве связи');
+  offline=true;await sync();await page.waitForFunction(()=>document.querySelector('#schedule-save').disabled);assert.equal(await page.locator('#schedule-prompt').inputValue(),'Сохранить при разрыве связи');
+  offline=false;await sync();await page.waitForFunction(()=>!document.querySelector('#schedule-save').disabled);assert.doesNotMatch(await page.locator('#schedules-status').textContent(),/Нет свежих/);
+  page.once('dialog',d=>d.accept());await page.locator('#schedule-cancel').click();await page.locator('#schedule-form').waitFor({state:'hidden'});
+  const timerTwo=page.locator('[data-schedule-id="timer-two"]');page.once('dialog',d=>d.dismiss());await timerTwo.getByRole('button',{name:'Возобновить',exact:true}).click();assert.equal(scheduleItems[1].enabled,false);
+  page.once('dialog',d=>d.accept());await timerTwo.getByRole('button',{name:'Возобновить',exact:true}).click();await timerTwo.getByRole('button',{name:'Приостановить',exact:true}).waitFor();assert.equal(scheduleItems[1].enabled,true);
+  page.once('dialog',d=>d.dismiss());await timerCard().getByRole('button',{name:'Удалить',exact:true}).click();assert.equal(scheduleItems.length,2);
+  page.once('dialog',d=>d.accept());await timerCard().getByRole('button',{name:'Удалить',exact:true}).click();await page.waitForFunction(()=>document.querySelectorAll('.schedule-card').length===1);
+  page.once('dialog',d=>d.accept());await timerTwo.getByRole('button',{name:'Удалить',exact:true}).click();await page.locator('#schedule-trigger').waitFor({state:'hidden'});assert.equal(scheduleItems.length,0);assert.equal(await prompt.inputValue(),timerDraft);
+  scheduleItems=[{id:'orphan',title:'Таймер со старой папкой',prompt:'Правила доступны для копирования',minutes:10,mode:'repeat',enabled:false,state:'error',revision:'orphan',directoryMismatch:true}];
+  await sync();const orphanCard=page.locator('[data-schedule-id="orphan"]');await orphanCard.getByRole('button',{name:'Правила',exact:true}).click();await page.locator('#schedule-form').waitFor({state:'visible'});
+  assert.equal(await timerSave.isDisabled(),true);assert.equal(await page.locator('#schedule-prompt').evaluate(n=>n.readOnly),true);await page.locator('#schedule-cancel').click();
+  page.once('dialog',d=>d.accept());await orphanCard.getByRole('button',{name:'Удалить',exact:true}).click();await page.locator('#schedule-trigger').waitFor({state:'hidden'});assert.equal(await prompt.inputValue(),timerDraft);
+  await page.getByRole('button',{name:'Закрыть таймеры',exact:true}).click();await prompt.fill('');
   for (const width of [320,390,768,1280,1920]) {
     await page.setViewportSize({width,height:720}); assert.equal((await body()).width,width);
     assert(await page.locator('#messages').evaluate(n=>n.clientHeight>200));

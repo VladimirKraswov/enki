@@ -14,6 +14,7 @@ it("reuses an unchanged transcript and refreshes it when the session is touched"
   let historyRevision = 0;
   const runtime = {
     catalog: { get: () => record },
+    scheduler:{list:()=>({tasks:[]})},
     queue: { state: () => ({ items: [], armed: false }) },
     statuses: () => ({ session: { type: "idle" } }),
     interactions: { pendingQuestions: () => [], pendingPermissions: () => [] },

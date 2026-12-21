@@ -7,6 +7,7 @@ import type { MessageDTO } from "../protocol.ts";
 import { budgetSettings } from '../context-budget.ts';
 import { createHash } from 'node:crypto';
 import {chatRoots,managedChat} from './projects.ts';
+import {scheduleSummary} from './schedules.ts';
 
 function boundedMessages(messages: MessageDTO[], textLimit = 30_000): MessageDTO[] {
   return messages.map(message => ({ ...message, parts: message.parts.map(part => {
@@ -51,7 +52,7 @@ export function remoteOverview(runtime: Runtime, updates: unknown): Record<strin
   return {
     version: runtime.config.version, instance: runtime.instance, startedAt: runtime.startedAt,
     host: runtime.config.host, hostId: runtime.hostId, platform: process.platform,
-    capabilities: { createProject: true, liveChat: true, attachments: true, remoteImages: true, queueActions: true, projectlessChat:true, moveSession:true },
+    capabilities: { createProject: true, liveChat: true, attachments: true, remoteImages: true, queueActions: true, scheduleActions:true, projectlessChat:true, moveSession:true },
     sessions, statuses: runtime.statuses(null),
     providers: providers(runtime.modelRuntime, null, runtime.modelAccess?.snapshot(), undefined, budgetSettings(runtime.settings())),
     settings, chatRoots:roots, projects: runtime.catalog.directories().filter(directory=>!managedChat(directory,roots)),
@@ -68,6 +69,7 @@ export function remoteDetail(runtime: Runtime, sessionID: string): Record<string
     session: sessionID, info: sessionDTO(record),
     preview: runtime.registry.live?.(sessionID)?.remotePreview(),
     context: runtime.registry.live?.(sessionID)?.usage?.() ?? null,
+    schedules:runtime.scheduler.list({sessionID}).tasks.map(t=>({...scheduleSummary(t),directoryMismatch:t.directory!==record.directory})),
     queue: runtime.queue.state(sessionID), status: runtime.statuses(record.directory)[sessionID] ?? { type: "idle" },
     questions: runtime.interactions.pendingQuestions(record.directory).filter(q => q.sessionID === sessionID),
     permissions: runtime.interactions.pendingPermissions(record.directory).filter(p => p.sessionID === sessionID),

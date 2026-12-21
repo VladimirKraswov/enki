@@ -17,6 +17,7 @@ import { remoteQueueCommand } from './remote/queue.ts';
 import fs from "node:fs";
 import {randomUUID} from 'node:crypto';
 import {targetMode,moveRemoteSession} from './remote/projects.ts';
+import {remoteScheduleCommand} from './remote/schedules.ts';
 export { fitRemoteDetail } from "./remote/snapshot.ts";
 
 function text(value: unknown, limit = 200_000): string {
@@ -87,6 +88,8 @@ export class RemoteControl {
   private async execute(command: RemoteCommand, signal: AbortSignal): Promise<unknown> {
     const payload = command.payload;
     switch (command.kind) {
+      case 'schedule.read': case 'schedule.update': case 'schedule.remove': case 'schedule.toggle':
+        return remoteScheduleCommand(this.runtime,command);
       case 'image.read': return readRemoteImage(this.runtime,this.record(command).id,payload);
       case "prompt": {
         const record = this.record(command);
