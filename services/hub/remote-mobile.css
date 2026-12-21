@@ -29,6 +29,11 @@
 #activity { flex:none; overflow:visible; white-space:normal; padding:var(--space-2) var(--space-3); border-top:1px solid var(--line); background:var(--panel); }
 .activity-title { display:block; font-size:.85rem; font-weight:600; color:var(--accent); }
 .activity-detail { display:block; font: .78rem ui-monospace,monospace; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-top:var(--space-1); }
+.dictation-view { padding:4px 4px 0; }
+.dictation-wave { display:block; width:100%; height:24px; color:var(--accent); }
+.dictation-preview { color:#7954b3; font-size:.9rem; line-height:1.4; max-height:4.2em; overflow:auto; white-space:pre-wrap; margin:4px 0 6px; }
+#dictate.recording { color:var(--accent); background:var(--accent-soft); }
+@media (prefers-color-scheme:dark) { .dictation-preview { color:#c4a5f4; } }
 @keyframes drawer-enter { from { transform:translateX(-100%); } to { transform:translateX(0); } }
 @keyframes right-drawer-enter { from { transform:translateX(100%); } to { transform:translateX(0); } }
 @media (prefers-reduced-motion:reduce) { .drawer[open] { animation:none; } }

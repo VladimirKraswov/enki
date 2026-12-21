@@ -744,7 +744,7 @@ class Handler(BaseHTTPRequestHandler):
     def console_asset(self, path):
         """LAN console and installable remote shell; no account login in LAN mode."""
         name = 'console.html' if path in ('/','/console','/console.html') else ('remote.html' if path == '/remote' else path.lstrip('/'))
-        if name in ('remote-core.js','remote-navigation.js','remote-activity.js','remote-mobile.css'):
+        if name in ('remote-core.js','remote-navigation.js','remote-activity.js','remote-mobile.css','remote-dictation.js'):
             file = Path(__file__).resolve().parent / name
             if not file.is_file():raise Fault(404,'Страница не найдена.')
             kind = 'text/css; charset=utf-8' if name.endswith('.css') else 'text/javascript; charset=utf-8'
@@ -769,7 +769,7 @@ class Handler(BaseHTTPRequestHandler):
             if origin and urlsplit(origin).netloc != self.headers.get('Host'):
                 raise Fault(403,'Запрос с другого сайта отклонён.')
             if self.command=='GET' and path=='/health':return self.respond(200,{'service':'enki-hub','apiVersion':1})
-            if self.command=='GET' and path in ('/remote-core.js','/remote-navigation.js','/remote-activity.js','/remote-mobile.css'):
+            if self.command=='GET' and path in ('/remote-core.js','/remote-navigation.js','/remote-activity.js','/remote-mobile.css','/remote-dictation.js'):
                 return self.console_asset(path)
             if self.command=='GET' and path in ('/','/console','/console.html','/console.js','/console.css','/remote','/remote.html','/remote.js','/remote-sync.js','/remote.css','/remote.webmanifest','/remote-sw.js','/remote-icon-192.png','/remote-icon-512.png','/remote-apple-touch-icon.png','/remote-certificate.crt'):
                 return self.console_asset(path)
@@ -793,8 +793,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.actor()
                 download_slot=self.server.release_download.acquire(False)
                 if not download_slot:raise Fault(429,'Загрузка обновлений занята. Повторите позже.')
-            if self.command=='POST' and path=='/api/remote/asr':
-                return self.server.hub.remote.asr(self)
+            if self.command=='POST' and path in ('/api/remote/asr','/api/remote/asr-preview'):
+                return self.server.hub.remote.asr(self, preview=path.endswith('asr-preview'))
             if path.startswith('/api/images/'):
                 # Hub is the authenticated image gateway; ComfyUI remains inside the inference VM.
                 return self.server.hub.images.handle(self, path.removeprefix('/api/images/'))

@@ -8,7 +8,7 @@ import { createRequire } from 'node:module';
 const { chromium } = createRequire(import.meta.url)(process.env.ENKI_PLAYWRIGHT || 'playwright');
 const assets = new Map([['/remote', ['remote.html', 'text/html']], ['/remote.css', ['remote.css', 'text/css']],
   ['/remote.js', ['remote.js', 'text/javascript']], ['/remote-sync.js', ['remote-sync.js', 'text/javascript']],
-  ...['remote-core.js','remote-navigation.js','remote-activity.js','remote-mobile.css'].map(name => ['/'+name,[name,name.endsWith('.css')?'text/css':'text/javascript']])]);
+  ...['remote-core.js','remote-navigation.js','remote-activity.js','remote-mobile.css','remote-dictation.js'].map(name => ['/'+name,[name,name.endsWith('.css')?'text/css':'text/javascript']])]);
 const now = Date.now();
 const chat = (id, title, directory) => ({ id, title, directory, time: { updated: now } });
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
@@ -41,6 +41,10 @@ const server = createServer(async (req, res) => {
     const fixture = devices.find(d => d.id === deviceId)?.overview.sessions.find(s => s.id === id);
     return json({ detail: fixture && { session: id, questions, preview:{turn:'active',canSteer:true,text:preview,tools:preview ? ['read'] : [],toolDetails:previewDetails}, messages: [...backlog,{ info: { role: 'assistant' }, parts: [{ type: 'text', text: 'История: ' + fixture.title }] }] }, updated: Date.now() });
   }
+  if (url.pathname === '/api/remote/asr-preview') {
+    for await (const _chunk of req) { /* synthetic PCM only */ }
+    return json({text:'Предварительная фраза'});
+  }
   if (url.pathname === '/api/remote/asr') {
     for await (const _chunk of req) { /* discard fixture audio */ }
     return new Promise(resolve => { answerDictation = () => { answerDictation = undefined; json({ text: 'Распознанный текст' }); resolve(); }; });
@@ -63,6 +67,15 @@ try {
   await page.addInitScript(() => {
     Object.defineProperty(navigator, 'mediaDevices', { value: { getUserMedia: async () => ({ getTracks: () => [{ stop() {} }] }) } });
     Object.defineProperty(navigator, 'clipboard', { value: { writeText: async text => { window.copiedCode = text; } }, configurable: true });
+    window.AudioContext = class {
+      state='running'; destination={};
+      resume(){return Promise.resolve();}
+      createMediaStreamSource(){return {connect(){},disconnect(){}};}
+      createGain(){return {gain:{value:1},connect(){},disconnect(){}};}
+      createAnalyser(){return {fftSize:1024,connect(){},disconnect(){},getFloatTimeDomainData(data){for(let i=0;i<data.length;i++)data[i]=window.voiceSignal?Math.sin(i*.09)*.05:0;}};}
+      createScriptProcessor(){const node={connect(){},disconnect(){clearInterval(node.timer);},onaudioprocess:null};node.timer=setInterval(()=>{const data=new Float32Array(1600);for(let i=0;i<data.length;i++)data[i]=window.voiceSignal?Math.sin(i*.09)*.05:0;node.onaudioprocess?.({inputBuffer:{sampleRate:16000,getChannelData:()=>data}});},100);return node;}
+      close(){this.state='closed';return Promise.resolve();}
+    };
     window.MediaRecorder = class extends EventTarget {
       static isTypeSupported(type) { return type === 'audio/mp4'; }
       constructor(_stream, options) { super(); this.mimeType = options.mimeType; }
@@ -108,6 +121,15 @@ try {
   const prompt = page.getByRole('textbox', { name: 'Сообщение', exact: true });
   await prompt.fill('Черновик ноутбука');
   await page.getByRole('button', { name: 'Надиктовать' }).click();
+  await page.getByRole('button',{name:'Завершить запись'}).waitFor();
+  assert.equal(await page.locator('#dictation-wave').getAttribute('d'),'M0 12 L320 12');
+  await page.evaluate(()=>window.voiceSignal=true);
+  await page.getByText('Предварительная фраза',{exact:true}).waitFor();
+  assert.notEqual(await page.locator('#dictation-wave').getAttribute('d'),'M0 12 L320 12');
+  assert.equal(await prompt.inputValue(),'Черновик ноутбука');
+  assert.equal(await page.locator('.send-button').isDisabled(),true);
+  if(process.env.ENKI_VOICE_SCREENSHOT)await page.screenshot({path:process.env.ENKI_VOICE_SCREENSHOT});
+  await prompt.fill('Черновик ноутбука правка');
   const asrRequest = page.waitForRequest('**/api/remote/asr');
   await page.getByRole('button', { name: 'Завершить запись' }).click();
   await asrRequest;
@@ -123,7 +145,7 @@ try {
   await prompt.fill('Другой черновик');
   await page.locator('#connection').click(); await page.getByRole('combobox', { name: 'Компьютер', exact: true }).selectOption('desktop-a');
   await dialog.getByRole('button', { name: /Чат А/ }).click();
-  assert.equal(await prompt.inputValue(), 'Черновик ноутбука Распознанный текст');
+  assert.equal(await prompt.inputValue(), 'Черновик ноутбука правка Распознанный текст');
   // Native Chromium touch input: drag previews a titled neighbor; release commits,
   // reverse returns to the original scoped draft without reordering the swipe ring.
   const touch = await page.context().newCDPSession(page);
@@ -141,7 +163,7 @@ try {
   await finger('touchStart',80,240); await finger('touchMove',130,240); await finger('touchMove',220,240); await finger('touchEnd');
   await page.waitForFunction(()=>document.querySelector('#session-title').textContent==='Чат А');
   await page.locator('#messages').getByText('История: Чат А').waitFor();
-  assert.equal(await prompt.inputValue(),'Черновик ноутбука Распознанный текст');
+  assert.equal(await prompt.inputValue(),'Черновик ноутбука правка Распознанный текст');
   // A short drag cancels; vertical scrolling is never interpreted as navigation.
   await finger('touchStart',240,240); await finger('touchMove',210,240); await finger('touchEnd');
   await page.waitForFunction(()=>document.querySelector('#conversation').style.transform==='');
@@ -328,6 +350,26 @@ try {
   await openMenu(); await nav.getByRole('button',{name:'Обновить приложение'}).click();
   await page.getByText('Не удалось связаться с Hub. Приложение не обновлено.').waitFor();
   assert.deepEqual(errors, []);
+  // A real Web Audio graph/MediaRecorder on synthetic sound, not a physical mic.
+  offline=false;preview='';previewDetails=[];backlog=[];
+  const audioPage=await browser.newPage({viewport:{width:320,height:650},serviceWorkers:'block'});
+  audioPage.setDefaultTimeout(10000);
+  await audioPage.addInitScript(()=>{Object.defineProperty(navigator,'mediaDevices',{value:{getUserMedia:async()=>{
+    const context=new AudioContext();await context.resume();const oscillator=context.createOscillator(),gain=context.createGain(),destination=context.createMediaStreamDestination();
+    oscillator.frequency.value=220;gain.gain.value=.12;oscillator.connect(gain);gain.connect(destination);oscillator.start();window.syntheticContext=context;window.syntheticOscillator=oscillator;
+    return destination.stream;
+  }}});});
+  await audioPage.goto(`http://127.0.0.1:${server.address().port}/remote`);
+  await audioPage.locator('#session-picker').click();
+  await audioPage.getByRole('dialog',{name:'Проекты и чаты'}).getByRole('button',{name:/Чат А/}).click();
+  await audioPage.getByRole('button',{name:'Надиктовать'}).click();
+  await audioPage.getByText('Предварительная фраза',{exact:true}).waitFor();
+  assert.notEqual(await audioPage.locator('#dictation-wave').getAttribute('d'),'M0 12 L320 12');
+  const finalAudio=audioPage.waitForRequest('**/api/remote/asr');
+  await audioPage.getByRole('button',{name:'Завершить запись'}).click();await finalAudio;
+  answerDictation();
+  await audioPage.waitForFunction(()=>document.querySelector('#prompt').value==='Распознанный текст');
+  await audioPage.evaluate(()=>{window.syntheticOscillator.stop();return window.syntheticContext.close();});await audioPage.close();
   console.log('Remote UI: projects, scoped history/drafts/ASR, confirmed empty chat, 320px light/dark, offline');
 } finally {
   answerDictation?.();

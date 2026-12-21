@@ -170,7 +170,7 @@ class RemoteHTTP(HTTP):
             self.assertEqual(headers['Content-Type'],'image/png')
             self.assertEqual(icon[:8],b'\x89PNG\r\n\x1a\n')
             self.assertEqual(struct.unpack('>II',icon[16:24]),(size,size))
-        for asset in ('remote-core.js','remote-navigation.js','remote-activity.js','remote-mobile.css'):
+        for asset in ('remote-core.js','remote-navigation.js','remote-activity.js','remote-mobile.css','remote-dictation.js'):
             code, headers, raw = self.req('/' + asset)
             self.assertEqual(code, 200)
             self.assertTrue(raw)
@@ -205,7 +205,9 @@ class RemoteHTTP(HTTP):
         fixture = http.server.ThreadingHTTPServer(('127.0.0.1',0), ASR)
         thread = threading.Thread(target=fixture.serve_forever, daemon=True); thread.start()
         old = m._remote_module.ASR_URL
+        old_preview = m._remote_module.PREVIEW_ASR_URL
         m._remote_module.ASR_URL = f'http://127.0.0.1:{fixture.server_port}/v1/audio/transcriptions'
+        m._remote_module.PREVIEW_ASR_URL = m._remote_module.ASR_URL
         try:
             boundary = 'enki-test-boundary'
             body = (f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="x.webm"\r\nContent-Type: audio/webm\r\n\r\n').encode() + b'audio' + f'\r\n--{boundary}--\r\n'.encode()
@@ -217,5 +219,13 @@ class RemoteHTTP(HTTP):
             self.assertEqual(json.loads(raw)['text'],'Привет с телефона')
             self.assertIn(b'audio',seen['body'])
             self.assertIn('multipart/form-data',seen['type'])
+            c = http.client.HTTPSConnection('localhost',self.server.server_port,context=self.ctx,timeout=5)
+            c.request('POST','/api/remote/asr-preview',body=body,headers={'Content-Type':'multipart/form-data; boundary='+boundary})
+            response=c.getresponse();self.assertEqual(response.status,200);self.assertEqual(json.loads(response.read())['text'],'Привет с телефона');c.close()
+            c = http.client.HTTPSConnection('localhost',self.server.server_port,context=self.ctx,timeout=5)
+            # Oversize is rejected from headers before the body is accepted.
+            c.request('POST','/api/remote/asr-preview',body=b'x',headers={'Content-Type':'multipart/form-data; boundary='+boundary,'Content-Length':'210001'})
+            response=c.getresponse();self.assertEqual(response.status,413);response.read();c.close()
         finally:
+            m._remote_module.PREVIEW_ASR_URL = old_preview
             m._remote_module.ASR_URL = old; fixture.shutdown(); fixture.server_close(); thread.join()

@@ -45,6 +45,10 @@
 
     <form id="composer" class="composer" hidden>
       <div class="composer-box">
+        <div id="dictation-view" class="dictation-view" hidden>
+          <svg viewBox="0 0 320 24" preserveAspectRatio="none" class="dictation-wave" role="img" aria-label="Звук микрофона"><path id="dictation-wave" d="M0 12 L320 12" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>
+          <p id="dictation-preview" class="dictation-preview" aria-label="Предварительный текст диктовки" hidden></p>
+        </div>
         <div id="attachments" class="attachment-list" aria-label="Вложения" hidden></div>
         <textarea id="prompt" rows="1" aria-label="Сообщение" placeholder="Сообщение агенту…"></textarea>
         <input id="file-input" type="file" multiple hidden accept="image/*,text/*,.txt,.md,.markdown,.json,.jsonc,.csv,.tsv,.log,.yml,.yaml,.xml,.html,.css,.js,.jsx,.ts,.tsx,.py,.rs,.go,.sh,.sql,.toml,.ini,.conf,.tex,.rst,.java,.kt,.c,.cpp,.h,.hpp,.swift,.php,.rb,.cs,.vue,.svelte,.diff,.patch">

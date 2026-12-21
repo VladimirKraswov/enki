@@ -18,6 +18,8 @@ COMMANDS = {'prompt', 'paste', 'stop', 'model.set', 'compact', 'question.reply',
             'providers.refresh', 'update.check', 'update.prepare', 'update.apply'}
 ASR_URL = 'http://192.168.31.59:8080/api/asr/v1/audio/transcriptions'
 MAX_ASR = 25 * 1024 * 1024
+PREVIEW_ASR_URL = 'http://192.168.31.59:18089/v1/audio/transcriptions'
+MAX_PREVIEW_ASR = 210000
 
 
 def encode(value):
@@ -278,7 +280,7 @@ class Remote:
             return self.command(data)
         raise self.Fault(404, 'Неизвестная операция удалённого управления.')
 
-    def asr(self, handler):
+    def asr(self, handler, preview=False):
         """Forward one owner-initiated recording to the existing GigaAM service."""
         type_ = handler.headers.get('Content-Type', '')
         if not type_.startswith('multipart/form-data; boundary='):
@@ -287,11 +289,12 @@ class Remote:
             size = int(handler.headers.get('Content-Length', '0'))
         except ValueError:
             raise self.Fault(400, 'Некорректный размер записи.')
-        if not 0 < size <= MAX_ASR or handler.headers.get('Transfer-Encoding'):
-            raise self.Fault(413, 'Запись пуста или превышает 25 МиБ.')
+        limit = MAX_PREVIEW_ASR if preview else MAX_ASR
+        if not 0 < size <= limit or handler.headers.get('Transfer-Encoding'):
+            raise self.Fault(413, 'Запись пуста или превышает допустимый размер.')
         body = handler.rfile.read(size)
-        target = urlsplit(ASR_URL)
-        connection = http.client.HTTPConnection(target.hostname, target.port, timeout=120)
+        target = urlsplit(PREVIEW_ASR_URL if preview else ASR_URL)
+        connection = http.client.HTTPConnection(target.hostname, target.port, timeout=15 if preview else 120)
         try:
             connection.request('POST', target.path, body=body, headers={'Content-Type': type_, 'Content-Length': str(size)})
             response = connection.getresponse()

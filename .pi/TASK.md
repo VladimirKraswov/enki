@@ -1,3 +1,7 @@
+# TASK — 2.0.316
+
+Web-only dictation вынесена в remote-dictation.js: реальная waveform по Web Audio, PCM 16kHz rolling preview (до 6 с, один запрос + последнее окно), отдельный предварительный текст; финал через прежний полный MediaRecorder и scoped черновик. Проверены тишина/сигнал/preview/ручная правка/смена чата и настоящие AudioContext+MediaRecorder на синтетическом тоне. Hub proxy asr-preview ограничен 210000 байт; preview CT201 допущен только для дополнительного IP Hub, старый desktop IP сохранён, основной ASR не менялся. 186 Hub/23 ASR tests; физический Android/iOS не проверен.
+
 # TASK — 2.0.315
 
 Remote mobile: вынесены core/navigation/activity и mobile CSS. Правая панель с текущей Enki и выбором, кнопка компьютера с индикатором. Недавние до 6, device-scoped, свайп не переставляет ring; движение за пальцем, preview с названием, отмена/вертикаль/возврат черновика проверены native touch Chromium. Runtime bounded tool input/output/phase без thinking; historyRevision устраняет кэширование промежуточной истории до конца хода. 19 целевых Runtime-тестов, браузерный сценарий и 186 Hub-тестов; физические Android/iOS не проверялись.

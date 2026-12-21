@@ -3,6 +3,7 @@ import { RemoteSynchronizer } from '/remote-sync.js';
 import { $, state, el, button, toast, draftKey, currentDevice, currentSession } from '/remote-core.js';
 import { RecentSessions, SwipeNavigation, bindDrawers } from '/remote-navigation.js';
 import { activityPresentation, previewMessages } from '/remote-activity.js';
+import { WebDictation } from '/remote-dictation.js';
 'use strict';
 
 const recent = new RecentSessions(localStorage);
@@ -50,6 +51,7 @@ function renderAvailability() {
   $('new-nav').disabled = !state.connected || !state.devices.some(device => device.online && device.overview?.projects?.length);
   for (const control of $('composer').querySelectorAll('button:not(#dictate),select')) control.disabled = !available || state.preparingFiles;
   $('dictate').disabled = state.preparingFiles;
+  if (state.dictationPending) $('composer').querySelector('.send-button').disabled = true;
 }
 function statusFor(id) { return state.overview?.statuses?.[id]?.type || 'idle'; }
 function statusLabel(status) {
@@ -182,6 +184,7 @@ async function selectSession(id, options = {}) {
   recent.setDevice(state.deviceId); recent.visit(id, options.swipe); renderRecent();
   const selection = ++state.selection;
   state.sessionId = id; state.detail = null; state.nextModel = null;
+  dictation.render();
   state.pendingFiles = id ? [...(state.fileDrafts.get(draftKey(state.deviceId, id)) || [])] : [];
   state.detailRevision = null; state.detailStale = false;
   delete state.signatures.detail; delete state.signatures.interactions; delete state.signatures.queue;
@@ -846,50 +849,12 @@ $('prompt').addEventListener('paste', event => {
   if (!images.length) return; event.preventDefault(); addPendingFiles(images);
 });
 
-$('dictate').addEventListener('click', async () => {
-  if (state.recorder?.state === 'recording') { state.recorder.stop(); return; }
-  if (state.dictationPending || !state.sessionId) return;
-  const device = state.deviceId, session = state.sessionId;
-  const key = draftKey(device, session);
-  const isCurrent = () => state.deviceId === device && state.sessionId === session;
-  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder)
-    return toast('Для микрофона откройте страницу по HTTPS в современном браузере.', true);
-  state.dictationPending = true;
-  let stream;
-  try {
-    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    if (!isCurrent()) { stream.getTracks().forEach(track => track.stop()); state.dictationPending = false; return; }
-    const mime = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm'].find(type => MediaRecorder.isTypeSupported(type)) || '';
-    const recorder = new MediaRecorder(stream, mime ? { mimeType: mime } : {});
-    state.recorder = recorder; state.chunks = [];
-    recorder.addEventListener('dataavailable', event => { if (event.data.size) state.chunks.push(event.data); });
-    recorder.addEventListener('error', () => toast('Ошибка записи микрофона.', true));
-    recorder.addEventListener('stop', async () => {
-      clearTimeout(state.recordingTimer); stream.getTracks().forEach(track => track.stop());
-      $('dictate').textContent = '🎙'; $('dictate').setAttribute('aria-label', 'Надиктовать');
-      if (isCurrent()) $('dictation-status').textContent = 'Распознаю речь…';
-      try {
-        const form = new FormData();
-        form.append('file', new Blob(state.chunks, { type: recorder.mimeType }), 'dictation.' + (recorder.mimeType.includes('mp4') ? 'm4a' : 'webm'));
-        form.append('model', 'gigaam-v3-e2e-rnnt'); form.append('language', 'ru');
-        const response = await fetch('/api/remote/asr', { method: 'POST', body: form });
-        const value = await response.json(); if (!response.ok) throw new Error(value.error || `ASR HTTP ${response.status}`);
-        const area = $('prompt'), draft = (isCurrent() ? area.value : sessionStorage.getItem(key) || '').trim();
-        const transcript = [draft, value.text.trim()].filter(Boolean).join(' ');
-        sessionStorage.setItem(key, transcript);
-        if (isCurrent()) {
-          area.value = transcript; resizeComposer(); $('dictation-status').textContent = 'Готово — проверьте текст перед отправкой';
-        } else toast('Диктовка сохранена в черновике исходного чата.');
-      } catch (error) { if (isCurrent()) $('dictation-status').textContent = ''; toast(error.message, true); }
-      finally { state.recorder = null; state.dictationPending = false; }
-    });
-    recorder.start(); $('dictate').textContent = '■'; $('dictate').setAttribute('aria-label', 'Завершить запись');
-    $('dictation-status').textContent = 'Идёт запись · нажмите ■ для завершения';
-    state.recordingTimer = setTimeout(() => { if (recorder.state === 'recording') recorder.stop(); }, 5 * 60_000);
-  } catch (error) {
-    stream?.getTracks().forEach(track => track.stop()); state.recorder = null; state.dictationPending = false;
-    toast('Не удалось начать запись: ' + error.message, true);
-  }
+const dictation = new WebDictation({
+  button:$('dictate'), panel:$('dictation-view'), path:$('dictation-wave'), preview:$('dictation-preview'), status:$('dictation-status'),
+  getScope:fileKey,
+  getDraft:key => key === fileKey() ? $('prompt').value : sessionStorage.getItem(key) || '',
+  saveDraft:(key,text) => { sessionStorage.setItem(key,text); if(key === fileKey()) { $('prompt').value=text;resizeComposer(); } },
+  onBusy:(busy,recorder) => { state.dictationPending=busy;state.recorder=recorder;renderAvailability(); }, notify:toast,
 });
 
 $('composer').addEventListener('submit', async event => {
@@ -898,7 +863,7 @@ $('composer').addEventListener('submit', async event => {
   const original = $('prompt').value, text = original.trim(), model = selectModel();
   const originalFiles = state.pendingFiles || [];
   if ((!text && !originalFiles.length) || !model) return toast(!model ? 'Нет доступной модели' : 'Введите задание или прикрепите файл', true);
-  if (state.preparingFiles) return;
+  if (state.preparingFiles || state.dictationPending) return;
   if (state.sendMode && (state.detailStale || !state.connected || !currentDevice()?.online || !['busy','retry','waiting'].includes(statusFor(session)) || !state.overview?.capabilities?.liveChat || attention(session) || state.targetTurn !== state.detail?.preview?.turn)) {
     mode(null); return toast('Статус изменился. Проверьте чат перед отправкой нового задания.',true);
   }

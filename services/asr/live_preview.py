@@ -79,7 +79,9 @@ class Handler(BaseHTTPRequestHandler):
 class Server(ThreadingHTTPServer):
     def verify_request(self, request, client_address):
         request.settimeout(4)
-        return client_address[0] in ('127.0.0.1', os.environ['PREVIEW_CLIENT']) and ADMIT.acquire(False)
+        clients = {'127.0.0.1', os.environ['PREVIEW_CLIENT']}
+        clients.update(value.strip() for value in os.environ.get('PREVIEW_CLIENTS', '').split(',') if value.strip())
+        return client_address[0] in clients and ADMIT.acquire(False)
 
     def process_request_thread(self, request, client_address):
         try:
