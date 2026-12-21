@@ -9,8 +9,25 @@ import { renderContext } from '/remote-context.js';
 import { compactWork, reasoningRuns } from '/remote-work.js';
 import { ImageViewer, loadRemoteImage } from '/remote-images.js';
 import { QueueUI } from '/remote-queue.js';
+import { SignalEvents, SignalPlayer } from '/remote-signals.js';
 'use strict';
 
+const signalEvents=new SignalEvents();
+const signalPlayer=new SignalPlayer({quiet:()=>!!state.recorder || !!state.dictationPending});
+function renderSignalSettings() {
+  $('signal-sound').checked=signalPlayer.prefs.sound;$('signal-sound').disabled=!signalPlayer.Audio;
+  $('signal-vibration').checked=signalPlayer.prefs.vibration;$('signal-vibration').disabled=typeof navigator.vibrate!=='function';
+  $('signal-test').disabled=!!state.recorder || !!state.dictationPending || !(signalPlayer.prefs.sound && signalPlayer.Audio || signalPlayer.prefs.vibration && typeof navigator.vibrate==='function');
+  $('signal-hint').textContent=signalPlayer.hint();
+}
+signalPlayer.onChange=renderSignalSettings;
+$('signal-sound').addEventListener('change',event=>void signalPlayer.set('sound',event.target.checked));
+$('signal-vibration').addEventListener('change',event=>void signalPlayer.set('vibration',event.target.checked));
+$('signal-test').addEventListener('click',async()=>{
+  const played=await signalPlayer.test();
+  $('signal-hint').textContent=(played?'Тестовый сигнал запрошен. Проверьте звук и вибрацию. ':'')+signalPlayer.hint();
+});
+document.addEventListener('pointerdown',()=>{if(signalPlayer.prefs.sound && signalPlayer.context?.state!=='running')void signalPlayer.unlock();},{passive:true});
 const imageViewer=new ImageViewer({dialog:$('image-dialog'),image:$('image-full'),status:$('image-status'),title:$('image-title')});
 $('image-zoom').addEventListener('click',()=>{
   const zoomed=$('image-dialog').classList.toggle('zoomed');
@@ -50,6 +67,7 @@ async function api(path, body, signal) {
 }
 function setConnection(connected, label) {
   state.connected = connected;
+  if(!connected || !currentDevice()?.online){signalEvents.reset();signalPlayer.silence(true);}
   const node = $('connection');
   const online = connected && !!currentDevice()?.online;
   const description = !connected ? label : online ? 'Компьютер на связи' : 'Нет связи с компьютером';
@@ -220,7 +238,7 @@ function clearConversation() {
   $('jump').hidden = true; state.openTools.clear(); renderAttachments(); renderActivity();
 }
 async function selectSession(id, options = {}) {
-  imageViewer.close();queueUI.close();
+  imageViewer.close();queueUI.close();signalEvents.reset();signalPlayer.silence(true);
   swipes.remember(); swipes.cancel();
   recent.setDevice(state.deviceId); recent.visit(id, options.swipe); renderRecent();
   const selection = ++state.selection;
@@ -260,10 +278,13 @@ async function loadDetail(signal) {
         && data.detail?.session === session) {
       state.detailStale = !!data.stale || !!data.updated && Date.now() - data.updated > 20_000;
       state.detailRevision = data.revision ?? publishedRevision;
-      state.detail = { ...data.detail, snapshotAt: data.updated }; renderDetail();
+      state.detail = { ...data.detail, snapshotAt: data.updated };
+      const signal=signalEvents.observe({device,session,detail:state.detail,fresh:state.connected && currentDevice()?.online && !state.detailStale});
+      if(signal)signalPlayer.emit(signal);
+      renderDetail();
     }
   } catch (error) {
-    if (!signal?.aborted && selection === state.selection) { state.detailStale = true; renderDetail(); }
+    if (!signal?.aborted && selection === state.selection) { state.detailStale = true; signalEvents.reset(); renderDetail(); }
   }
 }
 function renderDetail() {
@@ -911,7 +932,7 @@ const dictation = new WebDictation({
   getScope:fileKey,
   getDraft:key => key === fileKey() ? $('prompt').value : sessionStorage.getItem(key) || '',
   saveDraft:(key,text) => { sessionStorage.setItem(key,text); if(key === fileKey()) { $('prompt').value=text;resizeComposer(); } },
-  onBusy:(busy,recorder) => { state.dictationPending=busy;state.recorder=recorder;renderAvailability(); }, notify:toast,
+  onBusy:(busy,recorder) => { state.dictationPending=busy;state.recorder=recorder;if(busy || recorder)signalPlayer.silence();renderSignalSettings();renderAvailability(); }, notify:toast,
 });
 
 let primaryIntent=null;
@@ -1013,7 +1034,7 @@ document.addEventListener('click', event => {
   if (action === 'open-menu') openDrawer($('workspace-drawer'));
   if (action === 'close-menu') $('workspace-drawer').close();
   if (action === 'refresh-app') void refreshApp();
-  if (['sessions', 'new', 'settings'].includes(action) && $('workspace-drawer').open) $('workspace-drawer').close();
+  if (['sessions', 'new', 'settings', 'signals'].includes(action) && $('workspace-drawer').open) $('workspace-drawer').close();
   if (action === 'sessions') openSessions();
   if (action === 'close-sessions') $('sessions-dialog').close();
   if (action === 'new') openNew();
@@ -1023,6 +1044,8 @@ document.addEventListener('click', event => {
   if (action === 'refresh') requestSync();
   if (action === 'settings') { $('settings-dialog').showModal(); renderSettings(); }
   if (action === 'close-settings') $('settings-dialog').close();
+  if (action === 'signals') {renderSignalSettings();$('signals-dialog').showModal();}
+  if (action === 'close-signals') $('signals-dialog').close();
   if (action === 'context') {renderContextMeter();$('context-dialog').showModal();$('context-meter').setAttribute('aria-expanded','true');}
   if (action === 'close-context') $('context-dialog').close();
   if (action === 'close-image') imageViewer.close();
@@ -1031,7 +1054,7 @@ document.addEventListener('click', event => {
 
 $('workspace-drawer').addEventListener('close', () => document.querySelector('.menu-toggle').setAttribute('aria-expanded', 'false'));
 $('context-dialog').addEventListener('close',()=>$('context-meter').setAttribute('aria-expanded','false'));
-for (const id of ['sessions-dialog', 'new-dialog', 'settings-dialog', 'install-dialog', 'context-dialog', 'image-dialog'])
+for (const id of ['sessions-dialog', 'new-dialog', 'settings-dialog', 'install-dialog', 'context-dialog', 'image-dialog', 'signals-dialog'])
   $(id).addEventListener('click', event => { if (event.target === $(id)) $(id).close(); });
 
 let installPrompt = null;

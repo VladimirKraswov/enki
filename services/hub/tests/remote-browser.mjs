@@ -8,7 +8,7 @@ import { createRequire } from 'node:module';
 const { chromium } = createRequire(import.meta.url)(process.env.ENKI_PLAYWRIGHT || 'playwright');
 const assets = new Map([['/remote', ['remote.html', 'text/html']], ['/remote.css', ['remote.css', 'text/css']],
   ['/remote.js', ['remote.js', 'text/javascript']], ['/remote-sync.js', ['remote-sync.js', 'text/javascript']],
-  ...['remote-core.js','remote-navigation.js','remote-activity.js','remote-mobile.css','remote-dictation.js','remote-composer.js','remote-context.js','remote-work.js','remote-images.js','remote-queue.js'].map(name => ['/'+name,[name,name.endsWith('.css')?'text/css':'text/javascript']])]);
+  ...['remote-core.js','remote-navigation.js','remote-activity.js','remote-mobile.css','remote-dictation.js','remote-composer.js','remote-context.js','remote-work.js','remote-images.js','remote-queue.js','remote-signals.js'].map(name => ['/'+name,[name,name.endsWith('.css')?'text/css':'text/javascript']])]);
 // Keep production image restrictions. Playwright's waitForFunction itself
 // requires eval; allow it only in this isolated fixture, never in production.
 const CSP = (await readFile(new URL('../server.py',import.meta.url),'utf8')).match(/\('Content-Security-Policy',"([^"]+)"\)/)[1].replace("script-src 'self'","script-src 'self' 'unsafe-eval'");
@@ -91,11 +91,14 @@ try {
   await page.addInitScript(() => {
     Object.defineProperty(navigator, 'mediaDevices', { value: { getUserMedia: async () => ({ getTracks: () => [{ stop() {} }] }) } });
     Object.defineProperty(navigator, 'clipboard', { value: { writeText: async text => { window.copiedCode = text; } }, configurable: true });
+    window.signalNotes=[];window.signalVibrations=[];
+    Object.defineProperty(navigator,'vibrate',{value:pattern=>{window.signalVibrations.push(pattern);return true;},configurable:true});
     window.AudioContext = class {
-      state='running'; destination={};
+      state='running'; destination={};currentTime=0;
+      createOscillator(){const node={frequency:{value:0},connect(){},disconnect(){},start(){window.signalNotes.push(node.frequency.value);},stop(){node.onended?.();}};return node;}
       resume(){return Promise.resolve();}
       createMediaStreamSource(){return {connect(){},disconnect(){}};}
-      createGain(){return {gain:{value:1},connect(){},disconnect(){}};}
+      createGain(){return {gain:{value:1,setValueAtTime(){},linearRampToValueAtTime(){},exponentialRampToValueAtTime(){}},connect(){},disconnect(){}};}
       createAnalyser(){return {fftSize:1024,connect(){},disconnect(){},getFloatTimeDomainData(data){for(let i=0;i<data.length;i++)data[i]=window.voiceSignal?Math.sin(i*.09)*.05:0;}};}
       createScriptProcessor(){const node={connect(){},disconnect(){clearInterval(node.timer);},onaudioprocess:null};node.timer=setInterval(()=>{const data=new Float32Array(1600);for(let i=0;i<data.length;i++)data[i]=window.voiceSignal?Math.sin(i*.09)*.05:0;node.onaudioprocess?.({inputBuffer:{sampleRate:16000,getChannelData:()=>data}});},100);return node;}
       close(){this.state='closed';return Promise.resolve();}
@@ -466,6 +469,42 @@ try {
   await page.locator('#jump').click();
   assert(await page.locator('#messages').evaluate(n=>n.scrollHeight-n.scrollTop-n.clientHeight<2));
   await primary.click(); await page.getByText('Компьютер принял команду',{exact:true}).waitFor(); assert.equal(commands.at(-1).kind,'stop');
+  // Opt-in local audio/vibration: no initial-history pings or per-tool sounds.
+  await openMenu();await nav.getByRole('button',{name:'Звук и вибрация',exact:true}).click();
+  const signalsDialog=page.getByRole('dialog',{name:'Звук и вибрация',exact:true});await signalsDialog.waitFor();
+  assert.equal(await page.locator('#signal-sound').isChecked(),false);
+  await page.locator('#signal-sound').check();await page.locator('#signal-vibration').check();
+  await page.getByRole('button',{name:'Проверить сигналы',exact:true}).click();
+  assert.deepEqual(await page.evaluate(()=>window.signalNotes),[523,784]);
+  assert.deepEqual(await page.evaluate(()=>window.signalVibrations),[[30,40,30]]);
+  assert.equal(await signalsDialog.evaluate(n=>n.scrollWidth<=n.clientWidth),true);
+  if(process.env.ENKI_SIGNALS_SCREENSHOT)await page.screenshot({path:process.env.ENKI_SIGNALS_SCREENSHOT});
+  await page.emulateMedia({colorScheme:'light'});
+  if(process.env.ENKI_SIGNALS_LIGHT_SCREENSHOT)await page.screenshot({path:process.env.ENKI_SIGNALS_LIGHT_SCREENSHOT});
+  await page.emulateMedia({colorScheme:'dark'});
+  await page.getByRole('button',{name:'Закрыть сигналы',exact:true}).click();
+  const signalReply=(id,text,error)=>({info:{id,role:'assistant',finish:'stop',time:{created:Date.now(),completed:Date.now()},...(error?{error:{name:'ProviderError',message:error}}:{})},parts:[{type:'text',text}]});
+  await page.waitForTimeout(1600); // exercise the actual anti-burst cooldown
+  backlog=[signalReply('signal-complete','Ответ завершён для сигнала')];await sync();
+  await page.waitForFunction(()=>window.signalNotes.length===4);assert.equal(await page.evaluate(()=>window.signalVibrations.length),2);
+  await page.waitForTimeout(1600);
+  backlog[0].parts[0].text='Повторный снимок того же ответа';await sync();await page.getByText('Повторный снимок того же ответа',{exact:true}).waitFor();
+  assert.equal(await page.evaluate(()=>window.signalNotes.length),4);
+  questions=[{id:'signal-question',sessionID:'created',questions:[{question:'Тест сигнала вопроса',custom:true}]}];await sync();
+  await page.waitForFunction(()=>window.signalNotes.length===7);assert.equal(await page.evaluate(()=>window.signalVibrations.length),3);
+  await page.waitForTimeout(1600);
+  backlog.push(signalReply('signal-error','Ошибка ответа для сигнала','Тестовая ошибка уведомления'));await sync();
+  await page.waitForFunction(()=>window.signalNotes.length===9);assert.equal(await page.evaluate(()=>window.signalVibrations.length),4);
+  questions=[];await sync();
+  await page.getByRole('button',{name:'Надиктовать',exact:true}).click();await page.getByRole('button',{name:'Завершить запись',exact:true}).waitFor();
+  await page.waitForTimeout(1600);
+  backlog.push(signalReply('signal-during-mic','Ответ во время диктовки'));await sync();await page.getByText('Ответ во время диктовки',{exact:true}).waitFor();
+  assert.equal(await page.evaluate(()=>window.signalNotes.length),9);assert.equal(await page.evaluate(()=>window.signalVibrations.length),4);
+  const voiceFinal=page.waitForRequest('**/api/remote/asr');await page.getByRole('button',{name:'Завершить запись',exact:true}).click();await voiceFinal;answerDictation();
+  await page.waitForFunction(()=>document.querySelector('#prompt').value==='Распознанный текст');await prompt.fill('');
+  // Real browser-rendered waveform, independent of the mocked hardware path.
+  const tone=await page.evaluate(async()=>{const {playTone}=await import('/remote-signals.js');const context=new OfflineAudioContext(1,22050,44100);playTone(context,'complete');const rendered=await context.startRendering();let peak=0,energy=0,finite=true;for(const n of rendered.getChannelData(0)){peak=Math.max(peak,Math.abs(n));energy+=n*n;finite=finite&&Number.isFinite(n);}return {peak,energy,finite};});
+  assert(tone.finite && tone.peak>.01 && tone.peak<.1 && tone.energy>0,'actual Web Audio tones must have finite, non-zero, bounded amplitude');
   offline = true;
   await sync();
   await page.locator('#connection[aria-label="Панель Enki: Нет связи с Hub"]').waitFor();

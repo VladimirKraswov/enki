@@ -140,6 +140,10 @@ dialog::backdrop { background: #000a; backdrop-filter: blur(4px); }
 .session-option small { color: var(--muted); margin-top: 4px; }
 .session-state { color: var(--muted); font-size: 12px; white-space: nowrap; }
 .session-state.attention { color: var(--warn); }
+#signals-dialog .signal-toggle { display:flex; gap:12px; align-items:center; min-height:44px; color:var(--text); }
+.signal-toggle input { width:20px; height:20px; accent-color:var(--accent); }
+#signal-test { color:var(--text); background:var(--raised); border:1px solid var(--line); border-radius:10px; padding:8px 12px; }
+#signal-hint { font-size:.9rem; line-height:1.5; }
 .small-sheet label { display: block; color: var(--muted); margin: 13px 0; }
 .small-sheet label select, .small-sheet label textarea { display: block; width: 100%; margin-top: 6px; color: var(--text); }
 .settings-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }

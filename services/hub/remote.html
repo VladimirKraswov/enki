@@ -70,6 +70,7 @@
       <button data-action="sessions"><span aria-hidden="true">☰</span>Проекты и чаты</button>
       <button data-action="new" id="new-nav" disabled><span aria-hidden="true">＋</span>Новый чат</button>
       <button data-action="settings"><span aria-hidden="true">⚙</span>Настройки</button>
+      <button data-action="signals"><span aria-hidden="true">♫</span>Звук и вибрация</button>
       <button data-action="refresh-app"><span aria-hidden="true">↻</span>Обновить приложение</button>
     </nav>
     <section class="recent-section" aria-label="Недавние чаты"><h2>Недавние</h2><div id="recent-sessions"></div></section>
@@ -95,6 +96,16 @@
       <button class="filter" data-filter="workshop">Мастерская</button>
     </div>
     <div id="session-results" class="session-results"></div>
+  </dialog>
+
+  <dialog id="signals-dialog" class="sheet small-sheet" aria-labelledby="signals-title">
+    <div class="sheet-head"><h2 id="signals-title">Звук и вибрация</h2><button class="icon" data-action="close-signals" aria-label="Закрыть сигналы">×</button></div>
+    <p>Для открытого чата: ответ готов, нужен ваш ответ или произошла ошибка ответа.</p>
+    <label class="signal-toggle"><input id="signal-sound" type="checkbox">Звуковые сигналы</label>
+    <label class="signal-toggle"><input id="signal-vibration" type="checkbox">Вибрация</label>
+    <button id="signal-test" type="button">Проверить сигналы</button>
+    <p id="signal-hint" role="status"></p>
+    <p class="muted">Настройки только для этого браузера. Во время диктовки сигналы отключены. В фоне браузер или ОС могут их приостановить; после закрытия PWA уведомлений нет.</p>
   </dialog>
 
   <dialog id="queue-edit-dialog" class="sheet queue-editor" aria-labelledby="queue-edit-title">

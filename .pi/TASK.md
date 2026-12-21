@@ -1,3 +1,7 @@
+# TASK — 2.0.321
+
+Web-only opt-in sound/vibration via local menu + Test. SignalEvents consumes fresh selected-chat durable snapshots; complete / question-permission attention / provider error, never tool-step/summary/explicit abort. Initial/switch/reconnect silent, 512-key dedupe + time watermark, burst priority. SignalPlayer unlocks Web Audio only on gesture, reports suspended/unsupported/rejected and storage failures, Vibration API feature-detected. Quiet during recording/final ASR; stop already-playing tones before microphone acquisition. 8 unit tests and browser synthetic audio/vibration assertions, real OfflineAudioContext PCM checked; physical speaker/motor and background delivery unverified. No Runtime update needed; no push/OS permission flow.
+
 # TASK — 2.0.320
 
 Mobile queue actions via existing Runtime Queue: steer/remove/hold/edit/release. Dedicated editor leaves normal composer untouched, holds item/files in place; cancel releases unchanged, save edits text only. Recovery of held item requires explicit confirmation. Device/session/item + optimistic text/model/attachment version; steer requires exact active turn, no idle fallback. Selected-item replies bounded to 220k JSON, not whole queue; oversized editor rejected before hold. Browser 320px checks steer/delete/edit/cancel/draft/files; Runtime unit and real stored-file scripted dispatch regression, Hub relay test. Physical phones untested; requires Runtime 2.0.320.
