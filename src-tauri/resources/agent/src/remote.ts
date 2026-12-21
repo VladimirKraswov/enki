@@ -7,7 +7,7 @@ import { findModel, refreshCatalog } from "./sdk/adapter.ts";
 import { sessionDTO, type SessionRecord } from "./sessions/catalog.ts";
 import path from "node:path";
 import { validDirectory } from "./platform/paths.ts";
-import { isModelRef, isReadOnlyOrigin, type CommandRequest, type ModelRef } from "./protocol.ts";
+import { isModelRef, isReadOnlyOrigin, type CommandRequest, type ModelRef, type PromptPart } from "./protocol.ts";
 import { remoteOverview, remoteDetail } from "./remote/snapshot.ts";
 import { RemoteSyncTransport, type RemoteCommand } from "./remote/sync.ts";
 import { hubRequest } from "./remote/hub.ts";
@@ -53,6 +53,27 @@ export class RemoteControl {
       kind === "prompt" || kind === "steer" ? { source: "manual", sourceId: null } : undefined);
   }
 
+  /** Browser-prepared images/text only: bounded data URLs, never local paths. */
+  private promptAttachments(value: unknown): PromptPart[] {
+    if (value === undefined || value === null) return [];
+    if (!Array.isArray(value) || value.length > 6) throw new Error("Можно прикрепить не больше 6 файлов.");
+    return value.map((item): PromptPart => {
+      if (!item || typeof item !== "object" || Array.isArray(item)) throw new Error("Некорректное вложение.");
+      const part = item as Record<string, unknown>;
+      const mime = part.mime, url = part.url;
+      const filename = typeof part.filename === "string"
+        ? part.filename.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 200) || "файл" : "файл";
+      if (mime === "text/plain") {
+        if (typeof url !== "string" || url.length > 1_600_000 || !/^data:text\/plain(?:;charset=[^;,]+)?;base64,[A-Za-z0-9+/]*={0,2}$/.test(url))
+          throw new Error(`Текстовое вложение «${filename}» не подготовлено.`);
+      } else if (typeof mime === "string" && /^(image\/(png|jpeg|webp|gif))$/.test(mime)) {
+        if (typeof url !== "string" || url.length > 2_400_000 || !new RegExp("^data:" + mime + ";base64,[A-Za-z0-9+/]*={0,2}$").test(url))
+          throw new Error(`Изображение «${filename}» не подготовлено.`);
+      } else throw new Error(`В удалённом режиме поддерживаются изображения и текстовые файлы; «${filename}» не отправлен.`);
+      return { type: "file", mime, filename, url };
+    });
+  }
+
   private verifyTransferModel(model: ModelRef): void {
     if (!findModel(this.runtime.modelRuntime, model.providerID, model.modelID))
       throw new Error(model.providerID === remoteTransferModel.providerID && model.modelID === remoteTransferModel.modelID
@@ -70,26 +91,30 @@ export class RemoteControl {
         if (rawModel !== undefined && rawModel !== null && !isModelRef(rawModel)) throw new Error("Некорректная модель.");
         const model = payload.modelPolicy === transferModelPolicy || !isModelRef(rawModel) ? handoffModel(record.model) : rawModel;
         if (payload.modelPolicy === transferModelPolicy || !isModelRef(rawModel)) this.verifyTransferModel(model);
+        const attachments = this.promptAttachments(payload.attachments);
+        const promptParts = (value: string): PromptPart[] => [
+          ...(value.trim() ? [{ type: "text" as const, text: value }] : []), ...attachments,
+        ];
         // Distinct fields: older receivers reject missing text, never run a
         // correction as a standalone prompt after a downgrade or stale view.
         if (payload.steerText !== undefined || payload.queueText !== undefined) {
           if (payload.text !== undefined || (payload.steerText !== undefined && payload.queueText !== undefined)) throw Error('Выберите один способ отправки.');
           const value = text(payload.steerText ?? payload.queueText);
-          if (!value.trim() || !this.runtime.dispatcher.inFlight(record.id)) throw Error('Нет активного задания. Проверьте чат.');
+          if ((!value.trim() && !attachments.length) || !this.runtime.dispatcher.inFlight(record.id)) throw Error('Нет активного задания. Проверьте чат.');
           const preview = this.runtime.registry.live(record.id)?.remotePreview();
           if (!preview || preview.turn !== payload.turn) throw Error('Текущее задание изменилось. Проверьте чат.');
           if (payload.steerText !== undefined) {
             if (!preview.canSteer) throw Error('Уточнение сейчас недоступно.');
-            return { receipt: this.submit(command, 'steer', {parts:[{type:'text',text:value}],model:record.model ?? model}) };
+            return { receipt: this.submit(command, 'steer', {parts:promptParts(value),model:record.model ?? model}) };
           }
-          return { queued:true, queue:this.runtime.queue.enqueue(record.id,record.directory,{id:command.id,text:value,parts:[],model}) };
+          return { queued:true, queue:this.runtime.queue.enqueue(record.id,record.directory,{id:command.id,text:value.trim() || 'Проанализируй приложенные файлы.',parts:attachments,model}) };
         }
         const value = text(payload.text);
-        if (!value.trim()) throw new Error("Пустой запрос.");
+        if (!value.trim() && !attachments.length) throw new Error("Пустой запрос.");
         if (this.runtime.dispatcher.inFlight(record.id)) {
-          return { queued: true, queue: this.runtime.queue.enqueue(record.id, record.directory, { id: command.id, text: value, parts: [], model }) };
+          return { queued: true, queue: this.runtime.queue.enqueue(record.id, record.directory, { id: command.id, text: value.trim() || 'Проанализируй приложенные файлы.', parts: attachments, model }) };
         }
-        return { receipt: this.submit(command, "prompt", { parts: [{ type: "text", text: value }], model }) };
+        return { receipt: this.submit(command, "prompt", { parts: promptParts(value), model }) };
       }
       case "paste": {
         // Deliver text into the receiving chat without starting the agent: the

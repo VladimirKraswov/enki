@@ -10,11 +10,12 @@ const assets = new Map([['/remote', ['remote.html', 'text/html']], ['/remote.css
   ['/remote.js', ['remote.js', 'text/javascript']], ['/remote-sync.js', ['remote-sync.js', 'text/javascript']]]);
 const now = Date.now();
 const chat = (id, title, directory) => ({ id, title, directory, time: { updated: now } });
-const device = (id, name, sessions) => ({ id, name, online: true, updated: now, overview: { version: 'fixture-version', sessions,
+const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
+const device = (id, name, sessions) => ({ id, name, online: true, updated: now, overview: { version: 'fixture-version', sessions, capabilities: { liveChat: true, attachments: true },
   projects: [...new Set(sessions.map(s => s.directory))], settings: { defaultPolicy: 'ask' },
   statuses: {}, providers: { connected: ['fixture','deepseek'], all: [
     { id: 'fixture', models: { fixture: { name: 'Fixture' }, blocked: { name:'Недоступная', access:{state:'unavailable'} } } },
-    { id:'deepseek', auth:{configured:true}, models:{'deepseek-flash':{name:'DeepSeek Flash',access:{state:'unknown'}},'deepseek-v4-pro':{name:'DeepSeek Pro',access:{state:'unknown'}}} },
+    { id:'deepseek', auth:{configured:true}, models:{'deepseek-flash':{name:'DeepSeek Flash',access:{state:'unknown'},capabilities:{input:{image:true}}},'deepseek-v4-pro':{name:'DeepSeek Pro',access:{state:'unknown'}}} },
     { id:'not-connected', auth:{configured:false}, models:{fake:{name:'Не подключена',access:{state:'unknown'}}} }
   ] } } });
 const devices = [device('desktop-a', 'Ноутбук', [chat('shared', 'Чат А', '/workspace/Альфа'), chat('second', 'Чат Б', '/workspace/Бета')]),
@@ -159,12 +160,33 @@ try {
   await page.getByText('Компьютер принял команду',{exact:true}).waitFor();
   assert.equal(commands.at(-1).kind,'model.set');
   assert.deepEqual(commands.at(-1).payload.model,{providerID:'deepseek',modelID:'deepseek-flash'});
+  // Attachment-only send prepares image and text files in the browser.
+  await page.locator('#file-input').setInputFiles([
+    { name: 'screenshot.png', mimeType: 'image/png', buffer: Buffer.from(PNG, 'base64') },
+    { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('Проверка вложения') },
+  ]);
+  await page.locator('.attachment-chip').nth(1).waitFor();
+  assert.equal(await page.locator('.attachment-chip').count(), 2);
+  assert.equal(await prompt.inputValue(), '');
+  if (process.env.ENKI_ATTACH_SCREENSHOT) await page.screenshot({path:process.env.ENKI_ATTACH_SCREENSHOT});
+  await page.locator('.send-button').click();
+  await page.waitForFunction(() => document.querySelectorAll('.attachment-chip').length === 0);
+  const attachmentCommand = commands.at(-1);
+  assert.equal(attachmentCommand.kind, 'prompt');
+  assert.equal(attachmentCommand.payload.text, '');
+  assert.equal(attachmentCommand.payload.attachments.length, 2);
+  assert.equal(attachmentCommand.payload.attachments[0].filename, 'screenshot.jpg');
+  assert.equal(attachmentCommand.payload.attachments[0].mime, 'image/jpeg');
+  assert.match(attachmentCommand.payload.attachments[0].url, /^data:image\/jpeg;base64,/);
+  assert.equal(attachmentCommand.payload.attachments[1].filename, 'notes.txt');
+  assert.equal(attachmentCommand.payload.attachments[1].mime, 'text/plain');
+  assert.equal(Buffer.from(attachmentCommand.payload.attachments[1].url.split(',')[1], 'base64').toString('utf8'), 'Проверка вложения');
   await prompt.fill('Обычное задание'); await page.locator('.send-button').click();
   await page.waitForFunction(()=>!document.querySelector('#prompt').value);
   assert.equal(commands.at(-1).payload.text,'Обычное задание');
   assert.deepEqual(commands.at(-1).payload.model,{providerID:'deepseek',modelID:'deepseek-flash'});
   assert.equal(commands.at(-1).session,id);
-  devices[0].overview.capabilities = { liveChat:true };
+  devices[0].overview.capabilities = { liveChat:true, attachments:true };
   devices[0].overview.statuses[id] = {type:'busy'};
   preview = [
     '## Итог проверки', '**Проверяю** `файл` <img src=x>', '- Первый пункт', '- Второй пункт', '> Важное замечание',
@@ -196,8 +218,12 @@ try {
   assert(await page.evaluate(()=>window.firstRow===document.querySelector('#messages article')));
   assert.equal(await page.getByRole('button',{name:'Уточнить сейчас'}).count(),0);
   assert.equal(await page.getByRole('button',{name:'В очередь'}).count(),0);
-  await prompt.fill('Потом'); await page.locator('.send-button').click(); await page.waitForFunction(()=>!document.querySelector('#prompt').value);
+  await prompt.fill('Потом');
+  await page.locator('#file-input').setInputFiles({ name: 'later.txt', mimeType: 'text/plain', buffer: Buffer.from('в очередь') });
+  await page.locator('.attachment-chip').waitFor();
+  await page.locator('.send-button').click(); await page.waitForFunction(()=>!document.querySelector('#prompt').value);
   assert.equal(commands.at(-1).payload.queueText,'Потом');
+  assert.equal(commands.at(-1).payload.attachments[0].filename, 'later.txt');
   assert.equal(commands.at(-1).payload.turn,'active');
   devices[0].online=false; await sync();
   await page.locator('#connection[aria-label="Выбрать Enki: Нет связи с компьютером"]').waitFor();

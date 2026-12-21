@@ -7,6 +7,12 @@ import type { MessageDTO } from "../protocol.ts";
 
 function boundedMessages(messages: MessageDTO[], textLimit = 30_000): MessageDTO[] {
   return messages.map(message => ({ ...message, parts: message.parts.map(part => {
+    // Remote history shows an attachment's name/type, not another copy of its
+    // bytes inside every 1-second snapshot. The local transcript keeps the URL.
+    if (part.type === "file") {
+      const { url: _url, ...rest } = part;
+      return { ...rest, filename: part.filename || (part.mime?.startsWith("image/") ? "изображение" : "файл") };
+    }
     if ((part.type === "text" || part.type === "reasoning") && typeof part.text === "string" && part.text.length > textLimit)
       return { ...part, text: "[… начало сокращено для Remote …]\n" + part.text.slice(-textLimit) };
     return part.type === "tool" && part.state
@@ -41,7 +47,7 @@ export function remoteOverview(runtime: Runtime, updates: unknown): Record<strin
   return {
     version: runtime.config.version, instance: runtime.instance, startedAt: runtime.startedAt,
     host: runtime.config.host, hostId: runtime.hostId, platform: process.platform,
-    capabilities: { createProject: true, liveChat: true },
+    capabilities: { createProject: true, liveChat: true, attachments: true },
     sessions, statuses: runtime.statuses(null),
     providers: providers(runtime.modelRuntime, null, runtime.modelAccess?.snapshot()),
     settings, projects: runtime.catalog.directories(),

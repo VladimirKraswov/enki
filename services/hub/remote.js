@@ -9,6 +9,7 @@ const state = {
   sessionFilter: 'all', recorder: null, chunks: [], recordingTimer: null, toastTimer: null,
   selection: 0, syncing: false, syncAgain: false, syncTimer: null, installError: '',
   revision: 0, detailRevision: null, detailStale: false, longPoll: false, knownActive: new Set(),
+  pendingFiles: [], fileDrafts: new Map(), preparingFiles: false,
 };
 
 function el(tag, className, text) {
@@ -49,7 +50,8 @@ function renderAvailability() {
   const description = available ? 'Компьютер на связи' : state.connected ? 'Нет связи с компьютером' : 'Нет связи с Hub';
   indicator.classList.toggle('online', available); indicator.setAttribute('aria-label', 'Выбрать Enki: ' + description); indicator.title = 'Выбрать Enki · ' + description;
   $('new-nav').disabled = !state.connected || !state.devices.some(device => device.online && device.overview?.projects?.length);
-  for (const control of $('composer').querySelectorAll('button:not(#dictate),select')) control.disabled = !available;
+  for (const control of $('composer').querySelectorAll('button:not(#dictate),select')) control.disabled = !available || state.preparingFiles;
+  $('dictate').disabled = state.preparingFiles;
 }
 const draftKey = (device, session) => 'enki.remote.draft.v2.' + JSON.stringify([device, session]);
 function currentDevice() { return state.devices.find(device => device.id === state.deviceId); }
@@ -77,7 +79,8 @@ function availableModels(overview = state.overview) {
     for (const [id, model] of Object.entries(provider.models || {})) {
       if (model.access?.state && !['available', 'unknown'].includes(model.access.state)) continue;
       result.push({ providerID: provider.id, modelID: id, providerName: provider.name || provider.id,
-        name: model.name || id, access: model.access?.state || null, context: model.limit?.context || 0 });
+        name: model.name || id, access: model.access?.state || null, context: model.limit?.context || 0,
+        vision: !!model.capabilities?.input?.image });
     }
   }
   return result;
@@ -114,7 +117,7 @@ async function loadOverview(signal) {
     state.devices = data.devices.filter(device => device.alias || device.online || state.knownActive.has(device.id)); setConnection(true, 'Hub на связи');
     if (!currentDevice()) {
       state.deviceId = state.devices.find(device => device.online)?.id || state.devices[0]?.id || null;
-      state.sessionId = null; state.detail = null; state.detailRevision = null;
+      state.sessionId = null; state.detail = null; state.detailRevision = null; state.pendingFiles = [];
       clearConversation(); renderMessages([]);
     }
     const device = currentDevice(); state.overview = device?.overview || null;
@@ -176,11 +179,12 @@ function renderHeader() {
 function clearConversation() {
   $('alerts').replaceChildren(); $('queue').replaceChildren(); $('messages').replaceChildren();
   $('prompt').value = ''; $('dictation-status').textContent = '';
-  $('jump').hidden = true; state.openTools.clear(); state.sendMode = null; renderActivity();
+  $('jump').hidden = true; state.openTools.clear(); state.sendMode = null; renderAttachments(); renderActivity();
 }
 async function selectSession(id) {
   const selection = ++state.selection;
   state.sessionId = id; state.detail = null; state.nextModel = null;
+  state.pendingFiles = id ? [...(state.fileDrafts.get(draftKey(state.deviceId, id)) || [])] : [];
   state.detailRevision = null; state.detailStale = false;
   delete state.signatures.detail; delete state.signatures.interactions; delete state.signatures.queue;
   if (id) localStorage.setItem('enki.remote.session', id);
@@ -438,6 +442,16 @@ function renderMessages(messages) {
     item.append(el('div', 'message-role', message.info.role === 'user' ? 'Вы' : message.info.modelID || 'Enki'));
     const texts = (message.parts || []).filter(part => part.type === 'text' && part.text && !part.synthetic && !part.ignored);
     if (texts.length) item.append(bubble(texts.map(part => part.text).join('\n\n'), message.info.role === 'assistant'));
+    const files = (message.parts || []).filter(part => part.type === 'file');
+    if (files.length) {
+      const list = el('div', 'message-files');
+      for (const part of files) {
+        const chip = el('span', 'message-file');
+        chip.append(el('span', '', part.mime?.startsWith('image/') ? '🖼' : '📄'), el('span', '', part.filename || (part.mime?.startsWith('image/') ? 'изображение' : 'файл')));
+        list.append(chip);
+      }
+      item.append(list);
+    }
     for (const part of message.parts || []) {
       if (part.type === 'reasoning' && part.text && !part.synthetic) item.append(workDetails('Рассуждение', part.text, part.id));
       if (part.type === 'tool') item.append(toolDetails(part));
@@ -713,6 +727,126 @@ function renderSettings() {
   updates.append(updateButtons); root.append(updates);
 }
 
+const MAX_REMOTE_FILES = 6, MAX_IMAGE_BYTES = 25 * 1024 * 1024, MAX_TEXT_BYTES = 2 * 1024 * 1024;
+const REMOTE_PAYLOAD_BUDGET = 1400000;
+const REMOTE_TEXT_EXT = /\.(txt|md|markdown|json|jsonc|csv|tsv|log|yml|yaml|xml|html|css|js|jsx|ts|tsx|py|rs|go|sh|sql|toml|ini|conf|tex|rst|java|kt|c|cpp|h|hpp|swift|php|rb|cs|vue|svelte|diff|patch)$/i;
+function formatBytes(bytes) { return bytes < 1024 ? `${bytes} Б` : bytes < 1048576 ? `${Math.max(1, Math.round(bytes / 1024))} КБ` : `${(bytes / 1048576).toFixed(1).replace('.', ',')} МБ`; }
+function remoteFileKind(file) {
+  const mime = (file.type || '').split(';')[0].toLowerCase();
+  if (mime.startsWith('image/') || /\.(png|jpe?g|gif|webp|bmp|heic|heif)$/i.test(file.name)) return 'image';
+  if (mime.startsWith('text/') || ['application/json', 'application/xml', 'application/javascript'].includes(mime) || REMOTE_TEXT_EXT.test(file.name)) return 'text';
+  return 'unsupported';
+}
+function bytesBase64(bytes) {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(binary);
+}
+async function decodeImage(file) {
+  if (typeof createImageBitmap === 'function') return createImageBitmap(file);
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file), image = new Image();
+    image.onload = () => { URL.revokeObjectURL(url); resolve(image); };
+    image.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Формат изображения не поддерживается браузером.')); };
+    image.src = url;
+  });
+}
+async function encodeImage(image, maxSide, quality) {
+  const scale = Math.min(1, maxSide / Math.max(image.width, image.height));
+  const width = Math.max(1, Math.round(image.width * scale)), height = Math.max(1, Math.round(image.height * scale));
+  const canvas = document.createElement('canvas'); canvas.width = width; canvas.height = height;
+  const context = canvas.getContext('2d'); if (!context) throw new Error('Нет поддержки Canvas.');
+  context.fillStyle = '#ffffff'; context.fillRect(0, 0, width, height); context.drawImage(image, 0, 0, width, height);
+  const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', quality));
+  if (!blob) throw new Error('Не удалось обработать изображение.');
+  return 'data:image/jpeg;base64,' + bytesBase64(new Uint8Array(await blob.arrayBuffer()));
+}
+async function prepareRemoteImage(file) {
+  const image = await decodeImage(file);
+  try {
+    let best = '';
+    for (const [side, quality] of [[1600, .82], [1280, .78], [1024, .72], [800, .65]]) {
+      const dataUrl = await encodeImage(image, side, quality);
+      if (!best || dataUrl.length < best.length) best = dataUrl;
+      if (dataUrl.length <= 280000) break;
+    }
+    if (best.length > 420000) throw new Error('Изображение слишком большое после сжатия. Выберите меньшее.');
+    return { type: 'file', filename: file.name.replace(/\.[^.]+$/, '') + '.jpg', mime: 'image/jpeg', url: best };
+  } finally { image.close?.(); }
+}
+async function prepareRemoteText(file) {
+  if (file.size > MAX_TEXT_BYTES) throw new Error('Текстовый файл больше 2 МБ.');
+  const value = await file.text();
+  if (value.includes('\0')) throw new Error('Файл содержит двоичные данные.');
+  if (value.length > 120000) throw new Error('Текст слишком длинный для удалённой отправки (до 120 000 символов).');
+  return { type: 'file', filename: file.name, mime: 'text/plain', url: 'data:text/plain;base64,' + bytesBase64(new TextEncoder().encode(value)) };
+}
+async function prepareRemoteFiles(files, model) {
+  if (!state.overview?.capabilities?.attachments) throw new Error('Обновите Enki на этом компьютере: текущая версия не принимает вложения из Web.');
+  const info = availableModels().find(item => item.providerID === model.providerID && item.modelID === model.modelID);
+  if (files.some(file => remoteFileKind(file) === 'image') && !info?.vision)
+    throw new Error(`Модель ${info?.name || model.modelID} не принимает изображения. Выберите модель с поддержкой изображений.`);
+  const parts = []; let total = 0;
+  for (const file of files) {
+    const kind = remoteFileKind(file);
+    $('dictation-status').textContent = `Подготавливаю: ${file.name}`;
+    let part;
+    try { part = kind === 'image' ? await prepareRemoteImage(file) : await prepareRemoteText(file); }
+    catch (error) { throw new Error(`Не удалось подготовить «${file.name}»: ${error.message}`); }
+    total += part.url.length;
+    if (total > REMOTE_PAYLOAD_BUDGET) throw new Error('Вложения слишком большие для одной отправки. Уберите часть файлов.');
+    parts.push(part);
+  }
+  return parts;
+}
+function savePendingFiles() { const key = fileKey(); if (key) state.fileDrafts.set(key, state.pendingFiles); renderAttachments(); }
+function fileKey() { return state.sessionId ? draftKey(state.deviceId, state.sessionId) : null; }
+function addPendingFiles(fileList) {
+  if (!state.sessionId) return;
+  if (!state.overview?.capabilities?.attachments) return toast('Обновите Enki на этом компьютере: текущая версия не принимает вложения из Web.', true);
+  const existing = state.pendingFiles || [], accepted = [];
+  for (const file of fileList) {
+    const kind = remoteFileKind(file);
+    if (kind === 'unsupported') { toast(`Поддерживаются изображения и текстовые файлы; «${file.name}» не выбран.`, true); continue; }
+    if (kind === 'image' && file.size > MAX_IMAGE_BYTES) { toast(`Изображение «${file.name}» больше 25 МБ.`, true); continue; }
+    if (kind === 'text' && file.size > MAX_TEXT_BYTES) { toast(`Текстовый файл «${file.name}» больше 2 МБ.`, true); continue; }
+    if (existing.some(entry => entry.file.name === file.name && entry.file.size === file.size && entry.file.lastModified === file.lastModified)
+        || accepted.some(entry => entry.file.name === file.name && entry.file.size === file.size && entry.file.lastModified === file.lastModified)) continue;
+    if (existing.length + accepted.length >= MAX_REMOTE_FILES) { toast(`Можно прикрепить не больше ${MAX_REMOTE_FILES} файлов.`, true); break; }
+    accepted.push({ id: crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`, file, kind,
+      preview: kind === 'image' ? URL.createObjectURL(file) : null });
+  }
+  if (!accepted.length) return;
+  state.pendingFiles = [...existing, ...accepted]; savePendingFiles();
+}
+function removePendingFile(id) {
+  const entry = (state.pendingFiles || []).find(item => item.id === id);
+  if (entry?.preview) URL.revokeObjectURL(entry.preview);
+  state.pendingFiles = (state.pendingFiles || []).filter(item => item.id !== id); savePendingFiles();
+}
+function renderAttachments() {
+  const root = $('attachments'), list = state.pendingFiles || []; root.replaceChildren(); root.hidden = !list.length;
+  for (const entry of list) {
+    const chip = el('div', 'attachment-chip');
+    if (entry.preview) { const image = el('img'); image.alt = ''; image.src = entry.preview; chip.append(image); }
+    else chip.append(el('span', 'attachment-file-icon', entry.kind === 'image' ? '🖼' : 'T'));
+    chip.append(el('span', 'attachment-name', entry.file.name), el('span', 'attachment-size', formatBytes(entry.file.size)));
+    const remove = button('×', () => removePendingFile(entry.id)); remove.className = 'attachment-remove'; remove.setAttribute('aria-label', `Убрать ${entry.file.name}`);
+    chip.append(remove); root.append(chip);
+  }
+}
+
+$('attach').addEventListener('click', () => {
+  if (!state.sessionId) return;
+  if (!state.overview?.capabilities?.attachments) return toast('Обновите Enki на этом компьютере: текущая версия не принимает вложения из Web.', true);
+  $('file-input').click();
+});
+$('file-input').addEventListener('change', event => { addPendingFiles([...event.target.files || []]); event.target.value = ''; });
+$('prompt').addEventListener('paste', event => {
+  const images = [...(event.clipboardData?.files || [])].filter(file => file.type.startsWith('image/'));
+  if (!images.length) return; event.preventDefault(); addPendingFiles(images);
+});
+
 $('dictate').addEventListener('click', async () => {
   if (state.recorder?.state === 'recording') { state.recorder.stop(); return; }
   if (state.dictationPending || !state.sessionId) return;
@@ -763,14 +897,36 @@ $('composer').addEventListener('submit', async event => {
   event.preventDefault();
   const device = state.deviceId, session = state.sessionId, key = draftKey(device, session);
   const original = $('prompt').value, text = original.trim(), model = selectModel();
-  if (!text || !model) return toast(!model ? 'Нет доступной модели' : 'Введите задание', true);
+  const originalFiles = state.pendingFiles || [];
+  if ((!text && !originalFiles.length) || !model) return toast(!model ? 'Нет доступной модели' : 'Введите задание или прикрепите файл', true);
+  if (state.preparingFiles) return;
   if (state.sendMode && (state.detailStale || !state.connected || !currentDevice()?.online || !['busy','retry','waiting'].includes(statusFor(session)) || !state.overview?.capabilities?.liveChat || attention(session) || state.targetTurn !== state.detail?.preview?.turn)) {
     mode(null); return toast('Статус изменился. Проверьте чат перед отправкой нового задания.',true);
   }
+  let attachments = [];
+  if (originalFiles.length) {
+    state.preparingFiles = true; renderAvailability();
+    try { attachments = await prepareRemoteFiles(originalFiles.map(entry => entry.file), model); }
+    catch (error) {
+      state.preparingFiles = false; if ($('dictation-status').textContent.startsWith('Подготавливаю')) $('dictation-status').textContent = ''; renderAvailability();
+      return toast(error.message, true);
+    }
+    state.preparingFiles = false; if ($('dictation-status').textContent.startsWith('Подготавливаю')) $('dictation-status').textContent = ''; renderAvailability();
+    if (state.deviceId !== device || state.sessionId !== session) return toast('Чат изменён. Вложения не отправлены.', true);
+    if (state.sendMode && (state.detailStale || state.targetTurn !== state.detail?.preview?.turn)) {
+      mode(null); return toast('Статус изменился. Проверьте чат перед отправкой нового задания.', true);
+    }
+  }
   const field = state.sendMode === 'queue' ? 'queueText' : 'text';
-  const result = await command('prompt', { [field]:text, model, ...(state.sendMode ? {turn:state.targetTurn} : {}) }, session);
+  const result = await command('prompt', { [field]:text, ...(attachments.length ? { attachments } : {}), model, ...(state.sendMode ? {turn:state.targetTurn} : {}) }, session);
   if (result) {
-    if (state.deviceId === device && state.sessionId === session && $('prompt').value === original) { $('prompt').value = ''; mode(null); renderActivity(); resizeComposer(); }
+    if (state.deviceId === device && state.sessionId === session) {
+      if ($('prompt').value === original) { $('prompt').value = ''; mode(null); renderActivity(); resizeComposer(); }
+      if (state.pendingFiles === originalFiles) {
+        for (const entry of state.pendingFiles) if (entry.preview) URL.revokeObjectURL(entry.preview);
+        state.pendingFiles = []; state.fileDrafts.delete(key); renderAttachments();
+      }
+    }
     if (sessionStorage.getItem(key) === original) sessionStorage.removeItem(key);
   }
 });

@@ -45,6 +45,23 @@ it("remote detail preserves small history without a truncation warning", () => {
   assert.equal((detail.messages as MessageDTO[])[0].parts[0].text, "Обычный ответ");
 });
 
+it("remote history keeps attachment metadata without resending file bytes", () => {
+  const message = {
+    info: { id: "files", sessionID: "session", role: "user", time: { created: 1 } },
+    parts: [
+      { id: "p1", type: "file", mime: "image/png", filename: "screenshot.png", url: "data:image/png;base64," + "A".repeat(300_000) },
+      { id: "p2", type: "file", mime: "text/plain", filename: "notes.txt", url: "data:text/plain;base64,QQ==" },
+    ],
+  } as unknown as MessageDTO;
+  const detail = fitRemoteDetail({ session: "session", messages: [message] });
+  assert.equal(detail.historyError, undefined);
+  const parts = (detail.messages as MessageDTO[])[0].parts;
+  assert.deepEqual(parts.map(part => [part.type, part.filename, part.mime, part.url]), [
+    ["file", "screenshot.png", "image/png", undefined],
+    ["file", "notes.txt", "text/plain", undefined],
+  ]);
+});
+
 it("pathological history cannot block the live detail envelope", () => {
   const queue = { sessionID: "session", items: [{ id: "current", state: "ready" }] };
   const huge = message("huge", "x".repeat(8_000));

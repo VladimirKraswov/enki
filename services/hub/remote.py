@@ -224,7 +224,7 @@ class Remote:
         payload = data.get('payload', {})
         if not isinstance(payload, dict):
             raise self.Fault(400, 'Нужны параметры команды.')
-        payload_raw = self.encode_bounded(payload, 512 * 1024)
+        payload_raw = self.encode_bounded(payload, 1500 * 1024)
         now = int(time.time() * 1000)
         with self.lock, self.connection() as c:
             if not c.execute('SELECT 1 FROM devices WHERE id=? AND revoked=0', (device,)).fetchone():

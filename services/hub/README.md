@@ -15,6 +15,8 @@ HTTPS has two LAN listeners in one process: `8443` with the existing device cert
 
 The remote workspace keeps navigation in a left drawer; the header connection dot opens device selection. Named devices remain visible offline, as do devices seen online during the current visit; obsolete unnamed offline registrations are hidden, not deleted. Sending during a live turn queues the next task; no implicit steer is sent. Models from connected, configured providers with unknown access are selectable with an explicit uncertainty label, while unavailable models remain excluded.
 
+Remote composer supports prepared image/screenshot and UTF-8 text attachments (up to 6 per message): the browser resizes images, bounds their size and sends data URLs only through the normal Runtime prompt/queue path. History shows attachment names/types, not copies of file bytes. Other binary formats are refused with an explicit message; the device Runtime must advertise `capabilities.attachments`.
+
 Remote assistant messages render a safe text-only Markdown subset (headings, lists, quotes, tables, http(s) links, code blocks with copy) without raw HTML or automatic images. Tool cards expose input, result, error and duration; errors open by default.
 
 The remote question form keeps **Ответить** and **Отклонить** visible under a separately scrollable question on narrow screens. Static shell assets use network-first caching; an already-open page needs reload to run updated JavaScript. Sending and rejection remain explicit user actions.

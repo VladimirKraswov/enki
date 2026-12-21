@@ -57,6 +57,36 @@ it("LAN relay creates a session and runs its first prompt through the real Runti
   } finally { await h.stop(); }
 });
 
+it("LAN relay forwards prepared image and text attachments into the normal prompt pipeline", async () => {
+  const remote = remoteBroker(), h = await harness({ broker: remote.broker, remoteControl: true });
+  const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+  try {
+    const directory = h.project("remote-files");
+    const created = await h.request<{ id: string }>("POST", "/sessions", { directory, model: h.model() });
+    const sessionID = created.body.id;
+    let context = "";
+    h.scripted.setResponses([async (c) => { context = JSON.stringify(c.messages); return fauxAssistantMessage("Файлы получены"); }]);
+    remote.queue.push({ id: "remote-files-1", session: sessionID, kind: "prompt", payload: {
+      text: "Посмотри вложения", model: h.model(), attachments: [
+        { filename: "пиксель.png", mime: "image/png", url: `data:image/png;base64,${PNG}` },
+        { filename: "заметки.txt", mime: "text/plain", url: `data:text/plain;base64,${Buffer.from("проверка").toString("base64")}` },
+      ],
+    } });
+    expect((await h.waitReceipt("remote-files-1", ["completed", "failed", "rejected"])).state).toBe("completed");
+    expect(context).toContain(PNG);
+    expect(context).toContain("проверка");
+    const history = h.runtime.registry.historyPage(h.runtime.catalog.get(sessionID)!, 20).messages;
+    const user = history.find(message => message.info.role === "user")!;
+    expect(user.parts.filter(part => part.type === "file").map(part => part.mime)).toEqual(["text/plain", "image/png"]);
+    expect(user.parts.filter(part => part.type === "file").map(part => part.filename)).toEqual(["заметки.txt", "изображение"]);
+    remote.queue.push({ id: "remote-files-2", session: sessionID, kind: "prompt", payload: {
+      text: "", model: h.model(), attachments: Array.from({ length: 7 }, () => ({ filename: "x.txt", mime: "text/plain", url: "data:text/plain;base64,QQ==" })),
+    } });
+    await wait(() => remote.completed.some(c => c.id === "remote-files-2"));
+    expect(remote.completed.find(c => c.id === "remote-files-2")?.ok).toBe(false);
+  } finally { await h.stop(); }
+});
+
 it("LAN relay watches history and sends prompts, model changes and settings without another executor", async () => {
   const remote = remoteBroker(), h = await harness({ broker: remote.broker, remoteControl: true });
   try {

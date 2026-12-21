@@ -60,6 +60,17 @@ class RemoteAPI(unittest.TestCase):
         self.assertEqual(detail['detail']['messages'][0]['info']['role'],'user')
         self.assertEqual(detail['commands'][0]['state'],'done')
 
+    def test_prompt_with_prepared_attachment_fits_command_budget(self):
+        session = 'session-files'
+        payload = {'text': '', 'model': {'providerID': 'p', 'modelID': 'm'},
+            'attachments': [{'filename': 'image.jpg', 'mime': 'image/jpeg', 'url': 'data:image/jpeg;base64,' + 'A' * 600_000}]}
+        created = self.h.remote.command({'id': 'cmd-files', 'device': self.mac['id'], 'session': session, 'kind': 'prompt', 'payload': payload})
+        self.assertEqual(created['state'], 'queued')
+        with self.assertRaises(m.Fault) as too_large:
+            self.h.remote.command({'id': 'cmd-too-large', 'device': self.mac['id'], 'session': session, 'kind': 'prompt',
+                'payload': {'text': 'x' * (1500 * 1024)}})
+        self.assertEqual(too_large.exception.status, 413)
+
     def test_sync_encodes_each_snapshot_once(self):
         overview = {'version': 'fixture', 'sessions': []}
         detail = {'session': 'fixture', 'messages': [{'text': 'Результат'}]}
