@@ -1,4 +1,7 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import type { Broker } from "../../src/control/broker.ts";
 import { harness } from "../helpers.ts";
 import { fauxAssistantMessage } from "../../src/sdk/testing.ts";
@@ -32,6 +35,29 @@ const wait = async (condition: () => boolean, timeout = 15_000) => {
   const until = Date.now() + timeout;
   while (!condition()) { if (Date.now() > until) throw new Error("remote operation not observed"); await new Promise(r => setTimeout(r, 40)); }
 };
+
+it('LAN relay creates a new project with its first chat or an isolated projectless chat, without inference',async()=>{
+  const remote=remoteBroker(),h=await harness({broker:remote.broker,remoteControl:true});
+  const home=h.project('fixture-home'),mock=vi.spyOn(os,'homedir').mockReturnValue(home);
+  try{
+    remote.queue.push({id:'remote-new-project',session:null,kind:'session.create',payload:{projectName:'Новый проект',model:h.model()}});
+    await wait(()=>remote.completed.some(c=>c.id==='remote-new-project'));
+    const first=remote.completed.find(c=>c.id==='remote-new-project')!;expect(first.ok).toBe(true);
+    const project=(first.result as any).session;expect(project.directory).toBe(path.join(home,'enki-projects','Новый проект'));
+    expect(fs.statSync(project.directory).isDirectory()).toBe(true);
+    const outside={id:'remote-projectless-create',session:null,kind:'session.create',payload:{projectless:true,model:h.model()}};
+    remote.queue.push(outside);await wait(()=>remote.completed.some(c=>c.id===outside.id));
+    const result=remote.completed.find(c=>c.id===outside.id)!;expect(result.ok).toBe(true);
+    const session=(result.result as any).session;expect(session.directory.startsWith(h.runtime.paths.chats+path.sep)).toBe(true);
+    expect(session.id).not.toBe(project.id);expect(h.runtime.catalog.get(session.id)?.sessionFile).toBeNull();
+    remote.queue.push(outside);await wait(()=>remote.completed.filter(c=>c.id===outside.id).length===2);
+    expect(h.runtime.catalog.all()).toHaveLength(2);
+    await wait(()=>remote.snapshots.some(s=>{const o=s.overview as any;return o.sessions.length===2 && o.projects.includes(project.directory) && !o.projects.includes(session.directory);}));
+    remote.queue.push({id:'remote-project-collision',session:null,kind:'session.create',payload:{projectName:'Новый проект',model:h.model()}});
+    await wait(()=>remote.completed.some(c=>c.id==='remote-project-collision'));
+    expect(remote.completed.find(c=>c.id==='remote-project-collision')?.ok).toBe(false);expect(h.runtime.catalog.all()).toHaveLength(2);
+  }finally{mock.mockRestore();await h.stop();}
+});
 
 it("LAN relay creates a session and runs its first prompt through the real Runtime", async () => {
   const remote = remoteBroker(), h = await harness({ broker: remote.broker, remoteControl: true });

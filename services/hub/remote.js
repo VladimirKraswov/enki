@@ -10,6 +10,7 @@ import { compactWork, reasoningRuns } from '/remote-work.js';
 import { ImageViewer, loadRemoteImage } from '/remote-images.js';
 import { QueueUI } from '/remote-queue.js';
 import { SignalEvents, SignalPlayer } from '/remote-signals.js';
+import {ProjectForms,projectName as projectLabel,isProjectless,projectDirectories} from '/remote-projects.js';
 'use strict';
 
 const signalEvents=new SignalEvents();
@@ -40,6 +41,13 @@ const queueUI=new QueueUI({root:$('queue'),dialog:$('queue-edit-dialog'),el,butt
     busy:state.busy.has(JSON.stringify([state.deviceId,state.sessionId,false])) || state.busy.has(JSON.stringify([state.deviceId,state.sessionId,true])),
     canSteer:['busy','retry','waiting'].includes(statusFor(state.sessionId)) && !attention(state.sessionId) && !!state.detail?.preview?.canSteer,turn:state.detail?.preview?.turn}),
   apply:queue=>{if(state.detail){state.detail.queue=queue;state.signatures.queue=null;renderDetail();}}});
+const projectForms=new ProjectForms({$,state,currentSession,selectModel,fillModels,api,command,toast,
+  onCreated:async(session,device,selection)=>{state.deviceId=device;state.revision=0;await loadOverview();if(state.deviceId===device && state.selection===selection)await selectSession(session.id);},
+  onMoved:async(session,scope)=>{
+    state.overview.sessions=state.overview.sessions.map(s=>s.id===session.id?session:s);
+    if(!isProjectless(session.directory,state.overview))state.overview.projects=[...new Set([...(state.overview.projects || []),session.directory])];
+    $('project-filter').value='';renderHeader();renderRecent();state.detailRevision=null;state.revision=0;requestSync();
+  }});
 const recent = new RecentSessions(localStorage);
 const openDrawer = bindDrawers([[document.querySelector('.menu-toggle'), $('workspace-drawer')], [$('connection'), $('devices-dialog')]]);
 const swipes = new SwipeNavigation({
@@ -83,11 +91,18 @@ function renderAvailability() {
   $('device-name').textContent = currentDevice()?.name || 'Выберите Enki';
   $('device-status').textContent = available ? 'В сети' : description;
   $('device-status').classList.toggle('online', available);
-  $('new-nav').disabled = !state.connected || !state.devices.some(device => device.online && device.overview?.projects?.length);
+  $('new-nav').disabled = !state.connected || !state.devices.some(device => device.online);
+  $('new-project-nav').disabled=!state.connected || !state.devices.some(d=>d.online && d.overview?.capabilities?.createProject);
+  renderMoveAvailability();
   for (const control of $('composer').querySelectorAll('button:not(#dictate),select')) control.disabled = !available || state.preparingFiles;
   $('dictate').disabled = state.preparingFiles;
   for(const control of $('attachments').querySelectorAll('.attachment-preview'))control.disabled=false;
   renderComposerAction(); renderContextMeter(); renderQueue(state.detail?.queue);
+}
+function renderMoveAvailability() {
+  const session=currentSession(),available=state.connected && currentDevice()?.online;
+  $('move-nav').disabled=!available || !state.overview?.capabilities?.moveSession || !session || session.workshop || statusFor(session.id)!=='idle' || attention(session.id) || state.detailStale || state.detail?.session!==session.id || !!state.detail?.queue?.items?.length;
+  $('move-nav').title=state.overview?.capabilities?.moveSession?'Доступно для завершённого чата без очереди.':'Для переноса обновите Enki до 2.0.322.';
 }
 function renderContextMeter() {
   renderContext({button:$('context-meter'),arc:$('context-arc'),label:$('context-percent'),body:$('context-value'),
@@ -289,7 +304,7 @@ async function loadDetail(signal) {
 }
 function renderDetail() {
   const detail = state.detail; if (!detail) return;
-  renderActivity(); renderContextMeter();
+  renderActivity(); renderContextMeter();renderMoveAvailability();
   const messageSignature = JSON.stringify([state.deviceId, detail.session, state.detailRevision || detail.messages, detail.preview, state.detailStale, detail.historyError]);
   if (state.signatures.detail !== messageSignature) {
     state.signatures.detail = messageSignature;
@@ -643,12 +658,12 @@ function renderSessionResults() {
   const search = $('session-search').value.trim().toLowerCase();
   const picker = $('project-filter'), previousProject = picker.value;
   const sessions = state.overview?.sessions || [];
-  const directories = [...new Set([...(state.overview?.projects || []), ...sessions.map(s => s.directory)])];
+  const directories = [...new Set([...projectDirectories(state.overview), ...sessions.map(s => s.directory).filter(d=>!isProjectless(d,state.overview))])];
   if (picker.dataset.signature !== JSON.stringify(directories)) {
     picker.dataset.signature = JSON.stringify(directories);
-    picker.replaceChildren(new Option('Все проекты', ''));
+    picker.replaceChildren(new Option('Все проекты', ''),new Option('Вне проекта','@outside'));
     for (const directory of directories) picker.append(new Option(projectName(directory), directory));
-    picker.value = directories.includes(previousProject) ? previousProject : '';
+    picker.value = previousProject==='@outside' || directories.includes(previousProject) ? previousProject : '';
   }
   let count = 0;
   const groups = new Map();
@@ -658,11 +673,13 @@ function renderSessionResults() {
     if (state.sessionFilter === 'attention' && !needs && status !== 'waiting') continue;
     if (state.sessionFilter === 'workshop' && !session.workshop) continue;
     if (search && !(session.title + ' ' + session.directory).toLowerCase().includes(search)) continue;
-    if (picker.value && session.directory !== picker.value) continue;
-    if (!groups.has(session.directory)) {
+    const groupKey=isProjectless(session.directory,state.overview)?'@outside':session.directory;
+    if (picker.value && groupKey !== picker.value) continue;
+    if (!groups.has(groupKey)) {
       const group = el('section', 'project-group');
-      const title = el('h3', 'project-heading', projectName(session.directory)); title.title = session.directory;
-      group.append(title); groups.set(session.directory, group); root.append(group);
+      const title = el('h3', 'project-heading', groupKey==='@outside'?'Вне проекта':projectName(session.directory));
+      if(groupKey!=='@outside')title.title=session.directory;
+      group.append(title); groups.set(groupKey, group); root.append(group);
     }
     const item = el('button', 'session-option' + (session.id === state.sessionId ? ' current' : ''));
     const text = el('span', 'option-text'); text.append(el('strong', '', session.title || 'Новый чат'));
@@ -670,7 +687,7 @@ function renderSessionResults() {
     item.append(el('span', 'session-state' + (needs ? ' attention' : ''), needs ? 'Нужен ответ' : statusLabel(status)));
     item.addEventListener('click', async () => { $('sessions-dialog').close(); await selectSession(session.id); });
     if (session.id === state.sessionId) item.setAttribute('aria-current', 'true');
-    groups.get(session.directory).append(item); count++;
+    groups.get(groupKey).append(item); count++;
   }
   if (state.sessionFilter === 'all') for (const directory of directories) {
     if (groups.has(directory) || picker.value && picker.value !== directory) continue;
@@ -683,59 +700,9 @@ function renderSessionResults() {
   if (!count) root.append(el('p', 'muted', 'Ничего не найдено. Измените поиск или фильтр.'));
 }
 
-function projectName(directory) { return directory.split(/[\\/]+/).filter(Boolean).at(-1) || directory; }
+function projectName(directory) {return projectLabel(directory,state.overview);}
 
-function openNew() {
-  const devices = $('new-device'); devices.replaceChildren();
-  for (const device of state.devices.filter(device => device.online)) {
-    const option = el('option', '', device.name || 'Enki'); option.value = device.id; devices.append(option);
-  }
-  if (state.deviceId && state.devices.find(device => device.id === state.deviceId)?.online) devices.value = state.deviceId;
-  updateNewProject(); $('new-dialog').showModal();
-}
-function newOverview() { return state.devices.find(device => device.id === $('new-device').value)?.overview || null; }
-function updateNewProject() {
-  const overview = newOverview(), projects = $('new-project'); projects.replaceChildren();
-  for (const directory of overview?.projects || []) {
-    const option = new Option(projectName(directory), directory); option.title = directory; projects.append(option);
-  }
-  const preferred = $('project-filter').value || currentSession()?.directory;
-  if ($('new-device').value === state.deviceId && [...projects.options].some(option => option.value === preferred)) projects.value = preferred;
-  fillModels($('new-model'), overview, '');
-}
-$('new-device').addEventListener('change', updateNewProject);
-$('new-form').addEventListener('submit', async event => {
-  event.preventDefault();
-  const model = selectModel($('new-model')), prompt = $('new-prompt').value.trim();
-  const device = $('new-device').value, directory = $('new-project').value;
-  if (!device || !directory || (prompt && !model)) return toast('Выберите компьютер и проект; для первого сообщения нужна модель.', true);
-  const form = event.currentTarget;
-  if (form.dataset.pending) return;
-  const pending = crypto.randomUUID(); form.dataset.pending = pending;
-  const submit = form.querySelector('[type=submit]'); submit.disabled = true;
-  const selection = state.selection;
-  $('new-status').textContent = 'Жду подтверждения от компьютера…';
-  try {
-    const created = await api('command', { id: pending, device, session: null,
-      kind: 'session.create', payload: { directory, model, prompt } });
-    $('new-status').textContent = 'Hub принял запрос. Компьютер создаёт чат…';
-    const deadline = Date.now() + 30000;
-    while (Date.now() < deadline) {
-      await new Promise(resolve => setTimeout(resolve, 1000));
-      const status = await api('command?id=' + encodeURIComponent(created.id));
-      if (status.state === 'done' && status.result?.session?.id) {
-        if ($('new-dialog').open && selection === state.selection) {
-          $('new-dialog').close(); state.deviceId = device; state.revision = 0;
-          await loadOverview(); if (state.deviceId === device && state.selection === selection) await selectSession(status.result.session.id);
-        }
-        $('new-prompt').value = ''; toast('Чат создан.'); return;
-      }
-      if (status.state === 'error') throw new Error(status.result?.error || 'Не удалось создать сессию');
-    }
-    $('new-status').textContent = 'Нет подтверждения. Проверьте список чатов перед повтором.';
-  } catch (error) { $('new-status').textContent = error.message + ' Проверьте список чатов перед повтором.'; }
-  finally { delete form.dataset.pending; submit.disabled = false; }
-});
+function openNew(mode) {projectForms.openNew(mode);}
 
 function renderSettings() {
   if (!$('settings-dialog').open) return;
@@ -1034,10 +1001,13 @@ document.addEventListener('click', event => {
   if (action === 'open-menu') openDrawer($('workspace-drawer'));
   if (action === 'close-menu') $('workspace-drawer').close();
   if (action === 'refresh-app') void refreshApp();
-  if (['sessions', 'new', 'settings', 'signals'].includes(action) && $('workspace-drawer').open) $('workspace-drawer').close();
+  if (['sessions', 'new', 'new-project', 'move', 'settings', 'signals'].includes(action) && $('workspace-drawer').open) $('workspace-drawer').close();
   if (action === 'sessions') openSessions();
   if (action === 'close-sessions') $('sessions-dialog').close();
   if (action === 'new') openNew();
+  if (action === 'new-project') openNew('new');
+  if (action === 'move') projectForms.openMove();
+  if (action === 'close-move') $('move-dialog').close();
   if (action === 'close-new') $('new-dialog').close();
   if (action === 'install') { $('settings-dialog').close(); void installApp(); }
   if (action === 'close-install') $('install-dialog').close();
@@ -1054,7 +1024,7 @@ document.addEventListener('click', event => {
 
 $('workspace-drawer').addEventListener('close', () => document.querySelector('.menu-toggle').setAttribute('aria-expanded', 'false'));
 $('context-dialog').addEventListener('close',()=>$('context-meter').setAttribute('aria-expanded','false'));
-for (const id of ['sessions-dialog', 'new-dialog', 'settings-dialog', 'install-dialog', 'context-dialog', 'image-dialog', 'signals-dialog'])
+for (const id of ['sessions-dialog', 'new-dialog', 'settings-dialog', 'install-dialog', 'context-dialog', 'image-dialog', 'signals-dialog', 'move-dialog'])
   $(id).addEventListener('click', event => { if (event.target === $(id)) $(id).close(); });
 
 let installPrompt = null;

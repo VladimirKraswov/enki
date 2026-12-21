@@ -6,6 +6,7 @@ import { sessionDTO } from "../sessions/catalog.ts";
 import type { MessageDTO } from "../protocol.ts";
 import { budgetSettings } from '../context-budget.ts';
 import { createHash } from 'node:crypto';
+import {chatRoots,managedChat} from './projects.ts';
 
 function boundedMessages(messages: MessageDTO[], textLimit = 30_000): MessageDTO[] {
   return messages.map(message => ({ ...message, parts: message.parts.map(part => {
@@ -46,13 +47,14 @@ export function fitRemoteDetail(detail: Record<string, unknown>): Record<string,
 export function remoteOverview(runtime: Runtime, updates: unknown): Record<string, unknown> {
   const {harnessProfiles:_private,...settings}=runtime.settings();
   const sessions = runtime.catalog.recent({ archived: false, limit: 200 }).records.map(sessionDTO);
+  const roots=chatRoots(runtime.paths);
   return {
     version: runtime.config.version, instance: runtime.instance, startedAt: runtime.startedAt,
     host: runtime.config.host, hostId: runtime.hostId, platform: process.platform,
-    capabilities: { createProject: true, liveChat: true, attachments: true, remoteImages: true, queueActions: true },
+    capabilities: { createProject: true, liveChat: true, attachments: true, remoteImages: true, queueActions: true, projectlessChat:true, moveSession:true },
     sessions, statuses: runtime.statuses(null),
     providers: providers(runtime.modelRuntime, null, runtime.modelAccess?.snapshot(), undefined, budgetSettings(runtime.settings())),
-    settings, projects: runtime.catalog.directories(),
+    settings, chatRoots:roots, projects: runtime.catalog.directories().filter(directory=>!managedChat(directory,roots)),
     questions: runtime.interactions.pendingQuestions(), permissions: runtime.interactions.pendingPermissions(),
     activity: runtime.activity(), queues: runtime.queue.sessions(null), updates,
   };

@@ -144,6 +144,18 @@ dialog::backdrop { background: #000a; backdrop-filter: blur(4px); }
 .signal-toggle input { width:20px; height:20px; accent-color:var(--accent); }
 #signal-test { color:var(--text); background:var(--raised); border:1px solid var(--line); border-radius:10px; padding:8px 12px; }
 #signal-hint { font-size:.9rem; line-height:1.5; }
+#new-project-name, #move-project-name { display:block; width:100%; min-height:44px; margin-top:6px; padding:8px 10px; border:1px solid var(--line); border-radius:8px; background:var(--panel); color:var(--text); }
+#new-help { font-size:.85rem; line-height:1.45; }
+#new-dialog[open], #move-dialog[open] { display:flex; flex-direction:column; overflow:hidden; }
+#new-dialog > .sheet-head, #move-dialog > .sheet-head { flex:none; }
+#new-form, #move-form { display:flex; flex-direction:column; flex:1; min-height:0; }
+#new-form label, #move-form label { margin:8px 0; }
+.project-form-fields { flex:1; min-height:0; overflow-y:auto; overscroll-behavior:contain; padding:0 4px; }
+.project-form-actions { flex:none; padding-top:8px; }
+.project-form-actions p { margin:6px 0 0; max-height:4em; overflow:auto; }
+.project-form-actions p:empty { display:none; }
+.project-first summary { min-height:44px; padding:10px 0; color:var(--muted); cursor:pointer; }
+#new-prompt { width:100%; min-height:90px; padding:8px; border:1px solid var(--line); border-radius:8px; background:var(--panel); color:var(--text); }
 .small-sheet label { display: block; color: var(--muted); margin: 13px 0; }
 .small-sheet label select, .small-sheet label textarea { display: block; width: 100%; margin-top: 6px; color: var(--text); }
 .settings-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }

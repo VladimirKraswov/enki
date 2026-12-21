@@ -3,7 +3,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { newRemoteProject } from '../src/remote/project.ts';
+import {targetMode,managedChat} from '../src/remote/projects.ts';
 import { resolveHubRecipient, resolveHubTarget } from '../src/extensions/hub-exchange.ts';
+
+it('requires one explicit creation/move target and classifies only managed roots',()=>{
+ expect(targetMode({projectless:true})).toBe('outside');expect(targetMode({directory:'/work'})).toBe('project');expect(targetMode({projectName:'New'})).toBe('new');
+ for(const payload of [{},{projectless:'true'},{projectless:true,directory:'/work'},{projectless:true,projectName:'New'},{directory:'/work',projectName:'New'}])expect(()=>targetMode(payload)).toThrow();
+ expect(managedChat('/owned/chats/id',['/owned/chats'])).toBe(true);expect(managedChat('/owned/chats-other/id',['/owned/chats'])).toBe(false);
+});
 
 it('selects the supplied alias and exact named chat under the selected project, never a recent one',()=>{
  const device={id:'42',name:'Энки Ольга',alias:'Энки Ольга',technicalName:'Enki Mac',online:true,overview:{projects:['/dev/Литор','/dev/Other'],sessions:[

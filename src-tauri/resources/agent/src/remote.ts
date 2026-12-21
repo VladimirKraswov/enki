@@ -15,6 +15,8 @@ import { handoffModel, remoteTransferModel, transferModelPolicy } from "./remote
 import { newRemoteProject } from "./remote/project.ts";
 import { remoteQueueCommand } from './remote/queue.ts';
 import fs from "node:fs";
+import {randomUUID} from 'node:crypto';
+import {targetMode,moveRemoteSession} from './remote/projects.ts';
 export { fitRemoteDetail } from "./remote/snapshot.ts";
 
 function text(value: unknown, limit = 200_000): string {
@@ -151,10 +153,10 @@ export class RemoteControl {
         if (!this.runtime.interactions.replyPermission(payload.id, payload.reply as "once" | "always" | "reject")) throw new Error("Запрос уже закрыт.");
         return { answered: true };
       }
+      case 'session.move': return {session:sessionDTO(await moveRemoteSession(this.runtime,this.record(command).id,payload))};
       case "session.create": {
         if (command.session !== null && command.session !== undefined) throw new Error("Новая сессия не может ссылаться на существующий чат.");
-        const project = payload.projectName !== undefined;
-        if (project && payload.directory !== undefined) throw new Error("Укажите новое имя проекта или имеющуюся папку, не оба поля.");
+        const mode=targetMode(payload),project=mode==='new';
         const rawModel = payload.model;
         if (rawModel !== undefined && rawModel !== null && !isModelRef(rawModel)) throw new Error("Некорректная модель.");
         const useLocal = payload.modelPolicy === transferModelPolicy || !isModelRef(rawModel);
@@ -162,7 +164,7 @@ export class RemoteControl {
         if (useLocal) this.verifyTransferModel(model);
         const prompt = payload.prompt === undefined ? "" : text(payload.prompt);
         signal.throwIfAborted();
-        const directory = project ? newRemoteProject(payload.projectName) : text(payload.directory, 4096);
+        const directory = project ? newRemoteProject(payload.projectName) : mode==='outside' ? this.runtime.prepareChatWorkspace(randomUUID()).directory : text(payload.directory, 4096);
         if (!path.isAbsolute(directory) || !validDirectory(directory)) throw new Error("Папка проекта недоступна на этом компьютере.");
         let created: SessionRecord;
         try { created = this.runtime.registry.create({ directory, model, permission: [{ permission: "*", pattern: "*", action: "allow" }] }); }

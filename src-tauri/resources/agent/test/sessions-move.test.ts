@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, expect, it } from "vitest";
-import { moveSessionTranscript } from "../src/sessions/move.ts";
+import { moveSessionTranscript,stageSessionTranscript } from "../src/sessions/move.ts";
 import type { SessionRecord } from "../src/sessions/catalog.ts";
 
 const dirs: string[] = [];
@@ -27,6 +27,16 @@ it("moves the transcript into the target project shard without leaving a copy be
   expect(moveSessionTranscript({ id: "empty", sessionFile: null } as SessionRecord, f.from, f.to)).toBeNull();
 });
 
+it('keeps both links valid until metadata commits and rolls back without losing the source',()=>{
+  const f=fixture(),staged=stageSessionTranscript(f.record,f.from,f.to);
+  expect(fs.readFileSync(f.file,'utf8')).toBe(fs.readFileSync(staged.file!,'utf8'));
+  staged.rollback();expect(fs.existsSync(f.file)).toBe(true);expect(fs.existsSync(staged.file!)).toBe(false);
+});
+it('can resume a pre-commit link left by an interrupted move without overwriting another file',()=>{
+  const f=fixture(),first=stageSessionTranscript(f.record,f.from,f.to);
+  const retry=stageSessionTranscript(f.record,f.from,f.to);expect(retry.file).toBe(first.file);
+  retry.commit();expect(fs.existsSync(f.file)).toBe(false);expect(fs.readFileSync(retry.file!,'utf8')).toContain('message');
+});
 it("refuses to move a transcript that is outside the session's own shard", () => {
   const f = fixture();
   expect(() => moveSessionTranscript(f.record, path.join(f.root, "other"), f.to)).toThrow(/вне её каталога/);

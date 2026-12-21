@@ -8,7 +8,7 @@ import { createRequire } from 'node:module';
 const { chromium } = createRequire(import.meta.url)(process.env.ENKI_PLAYWRIGHT || 'playwright');
 const assets = new Map([['/remote', ['remote.html', 'text/html']], ['/remote.css', ['remote.css', 'text/css']],
   ['/remote.js', ['remote.js', 'text/javascript']], ['/remote-sync.js', ['remote-sync.js', 'text/javascript']],
-  ...['remote-core.js','remote-navigation.js','remote-activity.js','remote-mobile.css','remote-dictation.js','remote-composer.js','remote-context.js','remote-work.js','remote-images.js','remote-queue.js','remote-signals.js'].map(name => ['/'+name,[name,name.endsWith('.css')?'text/css':'text/javascript']])]);
+  ...['remote-core.js','remote-navigation.js','remote-activity.js','remote-mobile.css','remote-dictation.js','remote-composer.js','remote-context.js','remote-work.js','remote-images.js','remote-queue.js','remote-signals.js','remote-projects.js'].map(name => ['/'+name,[name,name.endsWith('.css')?'text/css':'text/javascript']])]);
 // Keep production image restrictions. Playwright's waitForFunction itself
 // requires eval; allow it only in this isolated fixture, never in production.
 const CSP = (await readFile(new URL('../server.py',import.meta.url),'utf8')).match(/\('Content-Security-Policy',"([^"]+)"\)/)[1].replace("script-src 'self'","script-src 'self' 'unsafe-eval'");
@@ -16,7 +16,7 @@ const now = Date.now();
 const chat = (id, title, directory) => ({ id, title, directory, time: { updated: now } });
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
 let previewPNG=PNG;
-const device = (id, name, sessions) => ({ id, name, online: true, updated: now, overview: { version: 'fixture-version', sessions, capabilities: { liveChat: true, attachments: true, remoteImages:true, queueActions:true },
+const device = (id, name, sessions) => ({ id, name, online: true, updated: now, overview: { version: 'fixture-version', sessions, capabilities: { liveChat: true, attachments: true, remoteImages:true, queueActions:true,createProject:true,projectlessChat:true,moveSession:true },
   projects: [...new Set(sessions.map(s => s.directory))], settings: { defaultPolicy: 'ask' },
   statuses: {}, providers: { connected: ['fixture','deepseek'], all: [
     { id: 'fixture', models: { fixture: { name: 'Fixture' }, blocked: { name:'Недоступная', access:{state:'unavailable'} } } },
@@ -27,7 +27,7 @@ const devices = [device('desktop-a', 'Ноутбук', [chat('shared', 'Чат �
   device('desktop-b', 'Компьютер', [chat('shared', 'Чат В', 'C:\\projects\\Гамма')]),
   {...device('obsolete', 'Старое устройство', []), online:false},
   {...device('named-offline', 'Именованный не в сети', []), alias:'Именованный не в сети', online:false}];
-const commands = [];
+const commands = [],projectResults=new Map();let createdCount=0;
 let queueItems=[];
 const queueResults=new Map();
 let offline = false, preview = '', backlog = [], questions = [], previewDetails = [], canSteer = true, activeTurn = 'active';
@@ -68,11 +68,23 @@ const server = createServer(async (req, res) => {
       if(['queue.remove','queue.steer'].includes(command.kind))queueItems=queueItems.filter(i=>i.id!==item.id);
       queueResults.set(command.id,command.kind==='queue.remove'?{removed:item.id}:command.kind==='queue.steer'?{receipt:{id:'queued-steer',state:'accepted'}}:structuredClone({itemId:item.id,item:queueItems.find(i=>i.id===item.id)}));
     }
-    if (command.kind === 'session.create') target.overview.sessions.push(chat('created', 'Новый тестовый чат', command.payload.directory));
+    if (command.kind === 'session.create') {
+      const id=createdCount++===0?'created':command.payload.projectless?'outside-created':'project-created';
+      const directory=command.payload.projectless?'/Users/fixture/.local/share/enki/workspaces/chats/11111111-2222-3333-4444-555555555555':command.payload.projectName?'/workspace/'+command.payload.projectName:command.payload.directory;
+      const session=chat(id,id==='created'?'Новый тестовый чат':command.payload.projectless?'Чат вне проекта':'Первый чат проекта',directory);
+      target.overview.sessions.push(session);if(!target.overview.projects.includes(directory))target.overview.projects.push(directory);
+      projectResults.set(command.id,{session});
+    }
+    if(command.kind==='session.move') {
+      const session=target.overview.sessions.find(s=>s.id===command.session);assert.equal(session.directory,command.payload.from);
+      session.directory=command.payload.projectless?'/Users/fixture/.local/share/enki/chats/22222222-3333-4444-5555-666666666666':command.payload.projectName?'/workspace/'+command.payload.projectName:command.payload.directory;
+      projectResults.set(command.id,{session:structuredClone(session)});
+    }
     return json({ id: command.id, state: 'queued' });
   }
   if (url.pathname === '/api/remote/command') {
     const command=commands.find(c=>c.id===url.searchParams.get('id'));
+    if(projectResults.has(command?.id))return json({id:command.id,state:'done',result:projectResults.get(command.id)});
     if(queueResults.has(command?.id))return json({id:command.id,state:'done',result:queueResults.get(command.id)});
     if(command?.kind==='image.read') {
       assert.equal(command.session,'created');assert.equal(command.payload.message,'image-message');assert.equal(command.payload.part,'image-part');
@@ -240,6 +252,45 @@ try {
   if (process.env.ENKI_REMOTE_SCREENSHOT) await page.screenshot({ path: process.env.ENKI_REMOTE_SCREENSHOT });
   await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
   assert.deepEqual(await body(), { width: 320, color: 'rgb(25, 24, 23)' });
+  // Project navigation hides only app-owned chat workspaces, not their chats.
+  const legacyChat=chat('legacy-outside','Отдельный старый чат','/Users/fixture/.local/share/enki/chats/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee');
+  devices[0].overview.sessions.push(legacyChat);devices[0].overview.projects.push(legacyChat.directory);await sync();
+  await prompt.fill('Черновик перед переносом');
+  await openMenu();await nav.getByRole('button',{name:'Переместить чат',exact:true}).click();
+  const moveDialog=page.getByRole('dialog',{name:'Переместить чат',exact:true});await moveDialog.waitFor();
+  await page.locator('#move-mode').selectOption('outside');
+  if(process.env.ENKI_MOVE_SCREENSHOT)await page.screenshot({path:process.env.ENKI_MOVE_SCREENSHOT});
+  await moveDialog.getByRole('button',{name:'Переместить',exact:true}).click();await moveDialog.waitFor({state:'hidden'});
+  assert.equal(commands.at(-1).kind,'session.move');assert.equal(commands.at(-1).payload.projectless,true);
+  assert.equal(await prompt.inputValue(),'Черновик перед переносом');
+  await openMenu();await nav.getByRole('button',{name:'Переместить чат',exact:true}).click();await moveDialog.waitFor();
+  await page.locator('#move-mode').selectOption('project');await page.locator('#move-project').selectOption('/workspace/Бета');
+  assert(!((await page.locator('#move-project option').allTextContents()).some(text=>text==='aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee')));
+  await moveDialog.getByRole('button',{name:'Переместить',exact:true}).click();await moveDialog.waitFor({state:'hidden'});
+  assert.equal(devices[0].overview.sessions.find(s=>s.id==='created').directory,'/workspace/Бета');
+  assert.equal(await prompt.inputValue(),'Черновик перед переносом');await prompt.fill('');
+  await openMenu();await nav.getByRole('button',{name:'Новый чат',exact:true}).click();
+  await page.locator('#new-mode').selectOption('outside');
+  assert.equal(await page.locator('#new-project-field').isVisible(),false);
+  if(process.env.ENKI_OUTSIDE_SCREENSHOT)await page.screenshot({path:process.env.ENKI_OUTSIDE_SCREENSHOT});
+  await page.getByRole('button',{name:'Создать чат',exact:true}).click();await page.getByText('История: Чат вне проекта',{exact:true}).waitFor();
+  assert.equal(commands.at(-1).payload.projectless,true);assert.equal(commands.at(-1).payload.directory,undefined);
+  await openMenu();await nav.getByRole('button',{name:'Новый проект',exact:true}).click();
+  assert.equal(await page.locator('#new-mode').inputValue(),'new');
+  await page.locator('#new-project-name').fill('Мобильный проект');
+  const projectSubmit=await page.locator('#new-submit').boundingBox();assert(projectSubmit.y>=0 && projectSubmit.y+projectSubmit.height<=page.viewportSize().height,'project submit must stay visible on mobile');
+  const firstPrompt=await page.locator('#new-first summary').boundingBox();assert(firstPrompt.y+firstPrompt.height<=projectSubmit.y,'optional prompt disclosure must not be clipped by the fixed action');
+  if(process.env.ENKI_NEW_PROJECT_SCREENSHOT)await page.screenshot({path:process.env.ENKI_NEW_PROJECT_SCREENSHOT});
+  await page.emulateMedia({colorScheme:'light'});if(process.env.ENKI_NEW_PROJECT_LIGHT_SCREENSHOT)await page.screenshot({path:process.env.ENKI_NEW_PROJECT_LIGHT_SCREENSHOT});await page.emulateMedia({colorScheme:'dark'});
+  await page.getByRole('button',{name:'Создать проект и чат',exact:true}).click();await page.getByText('История: Первый чат проекта',{exact:true}).waitFor();
+  assert.equal(commands.at(-1).payload.projectName,'Мобильный проект');assert.equal(commands.at(-1).payload.directory,undefined);
+  await openMenu();await nav.getByRole('button',{name:'Проекты и чаты',exact:true}).click();
+  await dialog.getByRole('combobox',{name:'Проект',exact:true}).selectOption('@outside');
+  assert.equal(await dialog.getByRole('heading',{name:'Вне проекта',exact:true}).count(),1);
+  await dialog.getByRole('button',{name:/Отдельный старый чат/}).waitFor();await dialog.getByRole('button',{name:/Чат вне проекта/}).waitFor();
+  assert(!((await page.locator('#project-filter option').allTextContents()).some(text=>text==='aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee')));
+  await dialog.getByRole('combobox',{name:'Проект',exact:true}).selectOption('');
+  await dialog.getByRole('button',{name:/Новый тестовый чат/}).click();await page.getByText('История: Новый тестовый чат').waitFor();
   const id = 'created';
   const modelPicker=page.getByRole('combobox',{name:'Модель',exact:true});
   assert.deepEqual(await modelPicker.locator('option').allTextContents(),['Fixture','DeepSeek Flash · доступность не проверена','DeepSeek Pro · доступность не проверена']);
@@ -295,7 +346,7 @@ try {
   await page.getByText('История: Новый тестовый чат').waitFor();
   assert.equal(await prompt.inputValue(),'Черновик после обновления');
   await prompt.fill('');
-  devices[0].overview.capabilities = { liveChat:true, attachments:true, remoteImages:true, queueActions:true };
+  devices[0].overview.capabilities = { liveChat:true, attachments:true, remoteImages:true, queueActions:true,createProject:true,projectlessChat:true,moveSession:true };
   devices[0].overview.statuses[id] = {type:'busy'};
   preview = [
     '## Итог проверки', '**Проверяю** `файл` <img src=x>', '- Первый пункт', '- Второй пункт', '> Важное замечание',

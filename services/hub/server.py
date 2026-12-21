@@ -744,7 +744,7 @@ class Handler(BaseHTTPRequestHandler):
     def console_asset(self, path):
         """LAN console and installable remote shell; no account login in LAN mode."""
         name = 'console.html' if path in ('/','/console','/console.html') else ('remote.html' if path == '/remote' else path.lstrip('/'))
-        if name in ('remote-core.js','remote-navigation.js','remote-activity.js','remote-mobile.css','remote-dictation.js','remote-composer.js','remote-context.js','remote-work.js','remote-images.js','remote-queue.js','remote-signals.js'):
+        if name in ('remote-core.js','remote-navigation.js','remote-activity.js','remote-mobile.css','remote-dictation.js','remote-composer.js','remote-context.js','remote-work.js','remote-images.js','remote-queue.js','remote-signals.js','remote-projects.js'):
             file = Path(__file__).resolve().parent / name
             if not file.is_file():raise Fault(404,'Страница не найдена.')
             kind = 'text/css; charset=utf-8' if name.endswith('.css') else 'text/javascript; charset=utf-8'
@@ -769,7 +769,7 @@ class Handler(BaseHTTPRequestHandler):
             if origin and urlsplit(origin).netloc != self.headers.get('Host'):
                 raise Fault(403,'Запрос с другого сайта отклонён.')
             if self.command=='GET' and path=='/health':return self.respond(200,{'service':'enki-hub','apiVersion':1})
-            if self.command=='GET' and path in ('/remote-core.js','/remote-navigation.js','/remote-activity.js','/remote-mobile.css','/remote-dictation.js','/remote-composer.js','/remote-context.js','/remote-work.js','/remote-images.js','/remote-queue.js','/remote-signals.js'):
+            if self.command=='GET' and path in ('/remote-core.js','/remote-navigation.js','/remote-activity.js','/remote-mobile.css','/remote-dictation.js','/remote-composer.js','/remote-context.js','/remote-work.js','/remote-images.js','/remote-queue.js','/remote-signals.js','/remote-projects.js'):
                 return self.console_asset(path)
             if self.command=='GET' and path in ('/','/console','/console.html','/console.js','/console.css','/remote','/remote.html','/remote.js','/remote-sync.js','/remote.css','/remote.webmanifest','/remote-sw.js','/remote-icon-192.png','/remote-icon-512.png','/remote-apple-touch-icon.png','/remote-certificate.crt'):
                 return self.console_asset(path)

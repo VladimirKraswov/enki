@@ -69,6 +69,8 @@
     <nav class="workspace-nav" aria-label="Рабочее пространство">
       <button data-action="sessions"><span aria-hidden="true">☰</span>Проекты и чаты</button>
       <button data-action="new" id="new-nav" disabled><span aria-hidden="true">＋</span>Новый чат</button>
+      <button data-action="new-project" id="new-project-nav" disabled><span aria-hidden="true">▣</span>Новый проект</button>
+      <button data-action="move" id="move-nav" disabled><span aria-hidden="true">↗</span>Переместить чат</button>
       <button data-action="settings"><span aria-hidden="true">⚙</span>Настройки</button>
       <button data-action="signals"><span aria-hidden="true">♫</span>Звук и вибрация</button>
       <button data-action="refresh-app"><span aria-hidden="true">↻</span>Обновить приложение</button>
@@ -135,14 +137,32 @@
   </dialog>
 
   <dialog id="new-dialog" class="sheet small-sheet">
+    <div class="sheet-head"><h2>Новый чат или проект</h2><button type="button" class="icon" data-action="close-new" aria-label="Закрыть">×</button></div>
     <form id="new-form">
-      <div class="sheet-head"><h2>Новый чат</h2><button type="button" class="icon" data-action="close-new" aria-label="Закрыть">×</button></div>
+      <div class="project-form-fields">
       <label>Компьютер<select id="new-device"></select></label>
-      <label>Проект<select id="new-project"></select></label>
+      <label>Размещение<select id="new-mode"><option value="outside">Вне проекта</option><option value="project">В существующем проекте</option><option value="new">Новый проект</option></select></label>
+      <label id="new-project-field">Проект<select id="new-project"></select></label>
+      <label id="new-name-field" hidden>Название нового проекта<input id="new-project-name" maxlength="120" autocomplete="off"></label>
+      <p id="new-help" class="muted"></p>
       <label>Модель<select id="new-model"></select></label>
-      <label>Первое сообщение (необязательно)<textarea id="new-prompt" rows="4" placeholder="Что нужно сделать?"></textarea></label>
-      <button class="primary wide" type="submit">Создать чат</button>
-      <p id="new-status" role="status"></p>
+      <details id="new-first" class="project-first"><summary>Первое сообщение</summary><textarea id="new-prompt" aria-label="Первое сообщение (необязательно)" rows="3" placeholder="Что нужно сделать?"></textarea></details>
+      </div>
+      <div class="project-form-actions"><button id="new-submit" class="primary wide" type="submit">Создать чат</button>
+      <p id="new-status" role="status"></p></div>
+    </form>
+  </dialog>
+
+  <dialog id="move-dialog" class="sheet small-sheet" aria-labelledby="move-heading">
+    <div class="sheet-head"><h2 id="move-heading">Переместить чат</h2><button class="icon" type="button" data-action="close-move" aria-label="Закрыть">×</button></div>
+    <form id="move-form">
+      <div class="project-form-fields">
+      <label>Размещение<select id="move-mode"><option value="outside">Вне проекта</option><option value="project">В существующий проект</option><option value="new">В новый проект</option></select></label>
+      <label id="move-project-field">Проект<select id="move-project"></select></label>
+      <label id="move-name-field" hidden>Название нового проекта<input id="move-project-name" maxlength="120" autocomplete="off"></label>
+      <p class="muted">История и идентификатор чата сохранятся. Файлы проекта не перемещаются; агент будет работать в новой папке. Работающий чат и чат с очередью переносить нельзя.</p>
+      </div>
+      <div class="project-form-actions"><button class="primary wide" type="submit">Переместить</button><p id="move-status" role="status"></p></div>
     </form>
   </dialog>
 

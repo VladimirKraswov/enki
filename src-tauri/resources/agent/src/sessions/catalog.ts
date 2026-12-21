@@ -199,10 +199,13 @@ export class SessionCatalog {
   rehome(id: string, directory: string, sessionFile: string | null): SessionRecord {
     const current = this.get(id);
     if (!current) throw new Error("Сессия не найдена.");
-    this.db.run("UPDATE sessions SET directory=?,session_file=?,updated=? WHERE id=?", directory, sessionFile, Date.now(), id);
-    const next: SessionRecord = { ...current, directory, sessionFile, updated: Date.now() };
-    this.journal.append(directory, id, { type: "session.updated", properties: { sessionID: id, info: sessionDTO(next) } });
-    return next;
+    return this.db.transaction(()=>{
+      const updated=Date.now();
+      this.db.run("UPDATE sessions SET directory=?,session_file=?,updated=? WHERE id=?", directory, sessionFile, updated, id);
+      const next: SessionRecord = { ...current, directory, sessionFile, updated };
+      this.journal.append(directory, id, { type: "session.updated", properties: { sessionID: id, info: sessionDTO(next) } });
+      return next;
+    });
   }
 
   /** Metadata tombstone; the transcript file is moved to trash by the caller. */

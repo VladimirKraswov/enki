@@ -14,7 +14,7 @@ import { appendColdReset, branchSessionFile, validateTranscript, listSessionFile
 import { entriesPage, entriesToMessages } from "../sdk/history.ts";
 import { SessionWorker, type WorkerDeps } from "./worker.ts";
 import { archivePage, rotateTranscript, RESET_NOTICE, ROTATE_BYTES } from './transcript-archive.ts';
-import { moveSessionTranscript } from "./move.ts";
+import { stageSessionTranscript } from "./move.ts";
 import type { SessionCatalog, SessionRecord } from "./catalog.ts";
 
 const IDLE_CLOSE_MS = 20 * 60_000;
@@ -37,6 +37,7 @@ export interface RegistryDeps extends WorkerDeps {
 export class SessionRegistry {
   private workers = new Map<string, SessionWorker>();
   private opening = new Map<string, Promise<SessionWorker>>();
+  private moving = new Set<string>();
   private closing = false;
   private admitting = true;
   private readonly evicting = new Map<string, Promise<void>>();
@@ -51,7 +52,7 @@ export class SessionRegistry {
     if (this.closing || !this.admitting) throw new Error("Runtime закрывается или выполняет обслуживание; новые операции приостановлены.");
   }
   activity(): { opening: number; closing: number; busy: number; ui: number } {
-    return { opening: this.opening.size, closing: this.evicting.size + (this.closing ? 1 : 0),
+    return { opening: this.opening.size, closing: new Set([...this.evicting.keys(),...this.moving]).size + (this.closing ? 1 : 0),
       busy: this.busyCount(), ui: [...this.workers.values()].reduce((count, worker) => count + worker.uiActivity(), 0) };
   }
   idle(): boolean { return Object.values(this.activity()).every(count => count === 0); }
@@ -95,6 +96,7 @@ export class SessionRegistry {
 
   async worker(id: string): Promise<SessionWorker> {
     this.assertAdmission();
+    if(this.moving.has(id))throw new Error('Чат переносится. Дождитесь завершения переноса.');
     const eviction = this.evicting.get(id);
     if (eviction) { await eviction; return this.worker(id); }
     const pending = this.opening.get(id);
@@ -205,6 +207,7 @@ export class SessionRegistry {
 
   async remove(id: string): Promise<void> {
     this.assertAdmission();
+    if(this.moving.has(id))throw new Error('Чат переносится. Дождитесь завершения переноса.');
     if (this.opening.has(id)) throw new Error("Сессия ещё открывается. Дождитесь подключения или остановите runtime.");
     // An idle eviction may still be closing this worker (SDK shutdown flushes
     // its transcript): finish it before the file is moved to trash.
@@ -289,14 +292,27 @@ export class SessionRegistry {
    * A busy or retained session is never moved; the next use reopens the worker
    * in the new directory. */
   async moveToDirectory(id: string, directory: string): Promise<SessionRecord> {
+    this.assertAdmission();
     const record = this.catalog.get(id);
     if (!record) throw new Error("Сессия не найдена.");
+    if (this.moving.has(id) || this.opening.has(id) || this.evicting.has(id))throw new Error('Чат открывается, закрывается или переносится. Дождитесь завершения.');
     if (record.directory === directory) return record;
     const worker = this.workers.get(id);
-    if (worker && (!worker.idle() || this.deps.retained(id))) throw new Error("Дождитесь завершения работы этой сессии, затем перенесите её.");
-    if (worker) await this.recycle(id, worker);
-    const sessionFile = moveSessionTranscript(record, this.deps.sessionDir(record.directory), this.deps.sessionDir(directory));
-    return this.catalog.rehome(id, directory, sessionFile);
+    if (this.deps.retained(id) || worker && !worker.idle()) throw new Error("Дождитесь завершения работы этой сессии, затем перенесите её.");
+    this.moving.add(id);
+    try {
+      if (worker) await this.recycle(id, worker);
+      this.assertAdmission();
+      if(this.deps.retained(id))throw new Error('В чате началась работа. Перенос отменён.');
+      const staged = stageSessionTranscript(record, this.deps.sessionDir(record.directory), this.deps.sessionDir(directory));
+      let moved:SessionRecord;
+      try {moved=this.catalog.rehome(id,directory,staged.file);}
+      catch(error){staged.rollback();throw error;}
+      // Catalog now points at the durable target. A failed old-link cleanup
+      // must not make the acknowledged directory/history look rolled back.
+      try {staged.commit();}catch{/* The durable target remains authoritative. */}
+      return moved;
+    } finally {this.moving.delete(id);}
   }
 
   /** Close one idle worker exactly like the idle sweep; the next use reopens it. */

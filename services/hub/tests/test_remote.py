@@ -60,6 +60,16 @@ class RemoteAPI(unittest.TestCase):
         self.assertEqual(detail['detail']['messages'][0]['info']['role'],'user')
         self.assertEqual(detail['commands'][0]['state'],'done')
 
+    def test_projectless_and_move_payloads_keep_exact_target_and_reject_mixed_modes(self):
+        self.h.remote.command({'id':'outside-create','device':self.mac['id'],'kind':'session.create','payload':{'projectless':True}})
+        self.h.remote.command({'id':'move-chat','device':self.mac['id'],'session':'chat','kind':'session.move','payload':{'from':'/old','directory':'/new'}})
+        for payload in ({'projectless':True,'directory':'/old'},{'projectless':True,'projectName':'New'},{'projectless':'true'}):
+            with self.assertRaises(m.Fault):
+                self.h.remote.command({'id':'bad-target','device':self.mac['id'],'kind':'session.create','payload':payload})
+        commands=self.h.remote.sync(self.mac,{'overview':{}})['commands']
+        self.assertEqual(commands[0]['payload'],{'projectless':True})
+        self.assertEqual(commands[1]['session'],'chat');self.assertEqual(commands[1]['payload'],{'from':'/old','directory':'/new'})
+
     def test_queue_actions_relay_exact_session_and_item_without_execution_on_hub(self):
         for kind in ('queue.hold','queue.edit','queue.release','queue.remove','queue.steer'):
             payload={'item':'queued-item','expected':['text',{'providerID':'p','modelID':'m'},[]],'turn':'turn'}
@@ -201,7 +211,7 @@ class RemoteHTTP(HTTP):
             self.assertEqual(headers['Content-Type'],'image/png')
             self.assertEqual(icon[:8],b'\x89PNG\r\n\x1a\n')
             self.assertEqual(struct.unpack('>II',icon[16:24]),(size,size))
-        for asset in ('remote-core.js','remote-navigation.js','remote-activity.js','remote-mobile.css','remote-dictation.js','remote-composer.js','remote-context.js','remote-work.js','remote-images.js','remote-queue.js','remote-signals.js'):
+        for asset in ('remote-core.js','remote-navigation.js','remote-activity.js','remote-mobile.css','remote-dictation.js','remote-composer.js','remote-context.js','remote-work.js','remote-images.js','remote-queue.js','remote-signals.js','remote-projects.js'):
             code, headers, raw = self.req('/' + asset)
             self.assertEqual(code, 200)
             self.assertTrue(raw)
