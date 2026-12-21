@@ -170,7 +170,7 @@ class RemoteHTTP(HTTP):
             self.assertEqual(headers['Content-Type'],'image/png')
             self.assertEqual(icon[:8],b'\x89PNG\r\n\x1a\n')
             self.assertEqual(struct.unpack('>II',icon[16:24]),(size,size))
-        for asset in ('remote-core.js','remote-navigation.js','remote-activity.js','remote-mobile.css','remote-dictation.js'):
+        for asset in ('remote-core.js','remote-navigation.js','remote-activity.js','remote-mobile.css','remote-dictation.js','remote-composer.js'):
             code, headers, raw = self.req('/' + asset)
             self.assertEqual(code, 200)
             self.assertTrue(raw)

@@ -12,6 +12,7 @@ warm light/dark palette, existing DOM/CSS stack, no external assets or framework
 - `remote-core.js`: shared browser state, safe DOM primitives and scoped identity.
 - `remote-navigation.js`: recent-session ring, two modal drawers, touch gestures.
 - `remote-activity.js`: pure read-only projection of live/durable work evidence.
+- `remote-composer.js`: pure primary action and correction policy; no command dispatch.
 - `remote-sync.js`: the existing sole synchronization scheduler.
 - `remote.js`: command/forms integration and message rendering.
 - `remote-mobile.css`: mobile layout and motion on the existing palette.
@@ -40,6 +41,14 @@ complete arguments, partial output and times, never partial model arguments or
 thinking text. Durable entry revision invalidates Remote's history cache before
 a whole turn settles, so intermediate messages appear during work. An older
 Runtime falls back honestly to tool names until updated.
+
+The composer has a single primary button: idle sends, a running chat with an empty
+trimmed draft stops, and text or attachments turn it into queue submission.
+Clearing both restores stop. Correction is a contextual text button only with a
+draft and current `canSteer` evidence, matching desktop semantics. Dictation and
+file preparation block submission. Pointer-down action identity and the live turn
+are checked again before dispatch; a changed action/turn preserves the draft and
+requires a deliberate new click. No rendering path emits a command.
 
 ## Acceptance
 

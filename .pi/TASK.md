@@ -1,3 +1,7 @@
+# TASK — 2.0.317
+
+Remote: одна primary send/stop/queue-кнопка по чистой composerPresentation; исправление текущего хода только контекстно при черновике и canSteer. Удалён дублирующий stop и старое изменяемое sendMode. Защита pointerdown/click и async file preparation по device/session/action/turn. Browser Chromium проверяет набор/очистку/пробелы/вложение/удаление, коррекцию, очередь, stop и гонку смены хода; 4 unit-теста политики. Изменение только Web, десктопный Composer не менялся; физический телефон не проверялся.
+
 # TASK — 2.0.316
 
 Web-only dictation вынесена в remote-dictation.js: реальная waveform по Web Audio, PCM 16kHz rolling preview (до 6 с, один запрос + последнее окно), отдельный предварительный текст; финал через прежний полный MediaRecorder и scoped черновик. Проверены тишина/сигнал/preview/ручная правка/смена чата и настоящие AudioContext+MediaRecorder на синтетическом тоне. Hub proxy asr-preview ограничен 210000 байт; preview CT201 допущен только для дополнительного IP Hub, старый desktop IP сохранён, основной ASR не менялся. 186 Hub/23 ASR tests; физический Android/iOS не проверен.

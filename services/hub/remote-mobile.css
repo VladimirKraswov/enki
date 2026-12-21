@@ -29,6 +29,10 @@
 #activity { flex:none; overflow:visible; white-space:normal; padding:var(--space-2) var(--space-3); border-top:1px solid var(--line); background:var(--panel); }
 .activity-title { display:block; font-size:.85rem; font-weight:600; color:var(--accent); }
 .activity-detail { display:block; font: .78rem ui-monospace,monospace; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-top:var(--space-1); }
+.send-button[data-mode=stop] { background:var(--raised); color:var(--bad); border:1px solid var(--edge); font-size:1rem; }
+.send-button[data-mode=queue] { font-size:1.6rem; }
+.composer-correct { display:block; margin-left:auto; min-height:44px; border:0; border-radius:10px; background:transparent; color:var(--accent); padding:6px 8px; font-size:.8rem; }
+.composer-correct:hover { background:var(--accent-soft); }
 .dictation-view { padding:4px 4px 0; }
 .dictation-wave { display:block; width:100%; height:24px; color:var(--accent); }
 .dictation-preview { color:#7954b3; font-size:.9rem; line-height:1.4; max-height:4.2em; overflow:auto; white-space:pre-wrap; margin:4px 0 6px; }

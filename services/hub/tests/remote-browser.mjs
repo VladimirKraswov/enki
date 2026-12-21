@@ -8,7 +8,7 @@ import { createRequire } from 'node:module';
 const { chromium } = createRequire(import.meta.url)(process.env.ENKI_PLAYWRIGHT || 'playwright');
 const assets = new Map([['/remote', ['remote.html', 'text/html']], ['/remote.css', ['remote.css', 'text/css']],
   ['/remote.js', ['remote.js', 'text/javascript']], ['/remote-sync.js', ['remote-sync.js', 'text/javascript']],
-  ...['remote-core.js','remote-navigation.js','remote-activity.js','remote-mobile.css','remote-dictation.js'].map(name => ['/'+name,[name,name.endsWith('.css')?'text/css':'text/javascript']])]);
+  ...['remote-core.js','remote-navigation.js','remote-activity.js','remote-mobile.css','remote-dictation.js','remote-composer.js'].map(name => ['/'+name,[name,name.endsWith('.css')?'text/css':'text/javascript']])]);
 const now = Date.now();
 const chat = (id, title, directory) => ({ id, title, directory, time: { updated: now } });
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
@@ -24,7 +24,7 @@ const devices = [device('desktop-a', 'Ноутбук', [chat('shared', 'Чат �
   {...device('obsolete', 'Старое устройство', []), online:false},
   {...device('named-offline', 'Именованный не в сети', []), alias:'Именованный не в сети', online:false}];
 const commands = [];
-let offline = false, preview = '', backlog = [], questions = [], previewDetails = [];
+let offline = false, preview = '', backlog = [], questions = [], previewDetails = [], canSteer = true, activeTurn = 'active';
 let answerDictation;
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
@@ -39,7 +39,7 @@ const server = createServer(async (req, res) => {
   if (url.pathname === '/api/remote/session') {
     const id = url.searchParams.get('session'), deviceId = url.searchParams.get('device');
     const fixture = devices.find(d => d.id === deviceId)?.overview.sessions.find(s => s.id === id);
-    return json({ detail: fixture && { session: id, questions, preview:{turn:'active',canSteer:true,text:preview,tools:preview ? ['read'] : [],toolDetails:previewDetails}, messages: [...backlog,{ info: { role: 'assistant' }, parts: [{ type: 'text', text: 'История: ' + fixture.title }] }] }, updated: Date.now() });
+    return json({ detail: fixture && { session: id, questions, preview:{turn:activeTurn,canSteer,text:preview,tools:preview ? ['read'] : [],toolDetails:previewDetails}, messages: [...backlog,{ info: { role: 'assistant' }, parts: [{ type: 'text', text: 'История: ' + fixture.title }] }] }, updated: Date.now() });
   }
   if (url.pathname === '/api/remote/asr-preview') {
     for await (const _chunk of req) { /* synthetic PCM only */ }
@@ -296,6 +296,38 @@ try {
   assert(await page.evaluate(()=>window.firstRow===document.querySelector('#messages article')));
   assert.equal(await page.getByRole('button',{name:'Уточнить сейчас'}).count(),0);
   assert.equal(await page.getByRole('button',{name:'В очередь'}).count(),0);
+  const primary=page.locator('#primary-action');
+  assert.equal(await page.locator('.stop-button').count(),0);
+  assert.equal(await primary.getAttribute('aria-label'),'Остановить сессию');
+  await prompt.fill('   ');assert.equal(await primary.getAttribute('aria-label'),'Остановить сессию');
+  await prompt.fill('Следующее задание');
+  assert.equal(await primary.getAttribute('aria-label'),'Добавить в очередь');
+  await page.getByRole('button',{name:'Скорректировать сейчас',exact:true}).waitFor();
+  if(process.env.ENKI_COMPOSER_DRAFT_SCREENSHOT)await page.screenshot({path:process.env.ENKI_COMPOSER_DRAFT_SCREENSHOT});
+  await prompt.fill('');assert.equal(await primary.getAttribute('aria-label'),'Остановить сессию');
+  assert.equal(await page.locator('#correct-now').isVisible(),false);
+  if(process.env.ENKI_COMPOSER_STOP_SCREENSHOT)await page.screenshot({path:process.env.ENKI_COMPOSER_STOP_SCREENSHOT});
+  await page.locator('#file-input').setInputFiles({name:'only.txt',mimeType:'text/plain',buffer:Buffer.from('файл')});
+  await page.getByRole('button',{name:'Убрать only.txt'}).waitFor();
+  assert.equal(await primary.getAttribute('aria-label'),'Добавить в очередь');
+  await page.getByRole('button',{name:'Убрать only.txt'}).click();
+  assert.equal(await primary.getAttribute('aria-label'),'Остановить сессию');
+  await prompt.fill('Уточнение текущего задания');
+  await page.getByRole('button',{name:'Скорректировать сейчас',exact:true}).click();
+  await page.waitForFunction(()=>!document.querySelector('#prompt').value);
+  assert.equal(commands.at(-1).payload.steerText,'Уточнение текущего задания');
+  assert.equal(commands.at(-1).payload.queueText,undefined);
+  assert.equal(commands.at(-1).payload.turn,'active');
+  assert.equal(await primary.getAttribute('aria-label'),'Остановить сессию');
+  // A pointer-down cannot turn into a different command after a new live turn.
+  const beforeRace=commands.length;
+  await primary.dispatchEvent('pointerdown');activeTurn='changed-turn';await sync();
+  await page.waitForFunction(async()=>{const {state}=await import('/remote-core.js');return state.detail?.preview?.turn==='changed-turn';});
+  await primary.evaluate(node=>node.click());
+  await page.getByText('Действие изменилось. Проверьте кнопку перед повторным нажатием.').waitFor();
+  assert.equal(commands.length,beforeRace);
+  activeTurn='active';await sync();
+  await page.waitForFunction(async()=>{const {state}=await import('/remote-core.js');return state.detail?.preview?.turn==='active';});
   await prompt.fill('Потом');
   await page.locator('#file-input').setInputFiles({ name: 'later.txt', mimeType: 'text/plain', buffer: Buffer.from('в очередь') });
   await page.locator('.attachment-chip').waitFor();
@@ -306,7 +338,7 @@ try {
   devices[0].online=false; await sync();
   await page.locator('#connection[aria-label="Панель Enki: Нет связи с компьютером"]').waitFor();
   assert.equal(await page.locator('#session-title').textContent(),'Новый тестовый чат');
-  assert.equal(await page.getByRole('button',{name:'Отправить'}).isDisabled(),true);
+  assert.equal(await primary.isDisabled(),true);
   devices[0].online=true; await sync(); await page.locator('#connection.online').waitFor();
   backlog = [
     { info: { id: 'tool-demo', role: 'assistant' }, parts: [
@@ -341,11 +373,11 @@ try {
   assert.equal(await page.locator('#messages').evaluate(n=>n.scrollTop),430);
   await page.locator('#jump').click();
   assert(await page.locator('#messages').evaluate(n=>n.scrollHeight-n.scrollTop-n.clientHeight<2));
-  await page.locator('.stop-button').click(); await page.waitForTimeout(500); assert.equal(commands.at(-1).kind,'stop');
+  await primary.click(); await page.getByText('Компьютер принял команду',{exact:true}).waitFor(); assert.equal(commands.at(-1).kind,'stop');
   offline = true;
   await sync();
   await page.locator('#connection[aria-label="Панель Enki: Нет связи с Hub"]').waitFor();
-  assert.equal(await page.getByRole('button', { name: 'Отправить' }).isDisabled(), true);
+  assert.equal(await primary.isDisabled(), true);
   assert.match(await page.locator('#snapshot-status').textContent(), /Нет связи с компьютером.*сохранённые данные/);
   await openMenu(); await nav.getByRole('button',{name:'Обновить приложение'}).click();
   await page.getByText('Не удалось связаться с Hub. Приложение не обновлено.').waitFor();

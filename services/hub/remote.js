@@ -4,6 +4,7 @@ import { $, state, el, button, toast, draftKey, currentDevice, currentSession } 
 import { RecentSessions, SwipeNavigation, bindDrawers } from '/remote-navigation.js';
 import { activityPresentation, previewMessages } from '/remote-activity.js';
 import { WebDictation } from '/remote-dictation.js';
+import { composerPresentation, sameComposerIntent } from '/remote-composer.js';
 'use strict';
 
 const recent = new RecentSessions(localStorage);
@@ -51,7 +52,26 @@ function renderAvailability() {
   $('new-nav').disabled = !state.connected || !state.devices.some(device => device.online && device.overview?.projects?.length);
   for (const control of $('composer').querySelectorAll('button:not(#dictate),select')) control.disabled = !available || state.preparingFiles;
   $('dictate').disabled = state.preparingFiles;
-  if (state.dictationPending) $('composer').querySelector('.send-button').disabled = true;
+  renderComposerAction();
+}
+function composerState() {
+  const running=['busy','retry','waiting'].includes(statusFor(state.sessionId));
+  const hasDraft=!!$('prompt').value.trim() || !!state.pendingFiles?.length;
+  const canQueue=!!state.overview?.capabilities?.liveChat && !!state.detail?.preview?.turn;
+  return composerPresentation({running,hasDraft,online:state.connected && !!currentDevice()?.online,
+    stale:state.detailStale,canQueue,canSteer:canQueue && !attention(state.sessionId) && !!state.detail?.preview?.canSteer,
+    blocked:state.preparingFiles || state.dictationPending || state.busy.has(JSON.stringify([state.deviceId,state.sessionId,false])) || state.busy.has(JSON.stringify([state.deviceId,state.sessionId,true])),
+    hasModel:!!selectModel()});
+}
+function composerIntent(action=composerState().action) {
+  return {device:state.deviceId,session:state.sessionId,action,turn:state.detail?.preview?.turn || null};
+}
+function renderComposerAction() {
+  const presentation=composerState(), primary=$('primary-action'), correct=$('correct-now');
+  primary.dataset.mode=presentation.action;primary.textContent=presentation.icon;
+  primary.setAttribute('aria-label',presentation.label);primary.title=presentation.label;primary.disabled=presentation.disabled;
+  correct.hidden=!presentation.correction;correct.disabled=presentation.correctionDisabled;
+  $('prompt').placeholder=presentation.action==='send'?'Сообщение агенту…':'Следующее задание…';
 }
 function statusFor(id) { return state.overview?.statuses?.[id]?.type || 'idle'; }
 function statusLabel(status) {
@@ -165,19 +185,17 @@ function renderHeader() {
   $('composer').hidden = !session; const empty = $('empty'); if (empty) empty.hidden = !!session;
   $('session-title').textContent = session?.title || 'Выберите чат';
   renderFreshness();
-  const status = session ? statusFor(session.id) : null;
   renderActivity();
-  const offline = !!session && (!state.connected || !currentDevice()?.online);
-  document.querySelector('.stop-button').hidden = offline || !['busy', 'retry', 'waiting'].includes(status);
   if (session) {
     const selected = session.model ? session.model.providerID + '\n' + session.model.id : '';
     fillModels($('model'), state.overview, state.nextModel || selected);
   }
+  renderComposerAction();
 }
 function clearConversation() {
   $('alerts').replaceChildren(); $('queue').replaceChildren(); $('messages').replaceChildren();
   $('prompt').value = ''; $('dictation-status').textContent = '';
-  $('jump').hidden = true; state.openTools.clear(); state.sendMode = null; renderAttachments(); renderActivity();
+  $('jump').hidden = true; state.openTools.clear(); renderAttachments(); renderActivity();
 }
 async function selectSession(id, options = {}) {
   swipes.remember(); swipes.cancel();
@@ -242,18 +260,10 @@ function renderDetail() {
   const queueSignature = JSON.stringify([detail.session, detail.queue, state.detailStale]);
   if (state.signatures.queue !== queueSignature) { state.signatures.queue = queueSignature; renderQueue(detail.queue); }
 }
-function mode(value) {
-  state.sendMode = value;
-  state.targetTurn = value ? state.detail?.preview?.turn : null;
-  $('prompt').placeholder = value ? 'Следующее задание…' : 'Сообщение агенту…';
-}
 function renderActivity() {
   const session = currentSession(), status = state.overview?.statuses?.[session?.id];
   const online = session && state.connected && currentDevice()?.online && !state.detailStale;
   const active = online && ['busy','retry','waiting'].includes(status?.type);
-  const canChoose = active && state.overview?.capabilities?.liveChat && state.detail?.preview?.turn && !attention(session.id);
-  if (canChoose && (!state.sendMode || (!$('prompt').value && state.targetTurn !== state.detail.preview.turn))) mode('queue');
-  if (!canChoose && !$('prompt').value) mode(null);
   const presentation = activityPresentation({status, preview:state.detail?.preview, active, attention:session && attention(session.id), stale:state.detailStale});
   const signature = JSON.stringify(presentation);
   if ($('activity').dataset.signature !== signature) {
@@ -263,6 +273,7 @@ function renderActivity() {
   }
   $('activity').hidden = !presentation.title;
   $('alerts').hidden = $('queue').hidden = !online;
+  renderComposerAction();
 }
 function jumpState() {
   const list = $('messages');
@@ -543,7 +554,7 @@ async function command(kind, payload, session = state.sessionId) {
   if (!state.connected || !currentDevice()?.online) { toast('Нет связи с компьютером. Команда не отправлена.', true); return null; }
   const id = crypto.randomUUID(), device = state.deviceId, selection = state.selection;
   const notify = (message, error=false) => { if (selection === state.selection && device === state.deviceId) toast(message,error); };
-  state.busy.add(lock);
+  state.busy.add(lock); renderComposerAction();
   try {
     const signal = AbortSignal.timeout(15000);
     const result = await api('command', { id, device, session, kind, payload },signal);
@@ -562,7 +573,7 @@ async function command(kind, payload, session = state.sessionId) {
       }
     }
   } catch { /* never replay a mutation after an ambiguous response */ }
-  finally { state.busy.delete(lock); }
+  finally { state.busy.delete(lock); renderComposerAction(); }
   notify('Нет подтверждения. Проверьте историю и очередь перед повтором.',true);
   return null;
 }
@@ -836,6 +847,7 @@ function renderAttachments() {
     const remove = button('×', () => removePendingFile(entry.id)); remove.className = 'attachment-remove'; remove.setAttribute('aria-label', `Убрать ${entry.file.name}`);
     chip.append(remove); root.append(chip);
   }
+  renderComposerAction();
 }
 
 $('attach').addEventListener('click', () => {
@@ -857,16 +869,29 @@ const dictation = new WebDictation({
   onBusy:(busy,recorder) => { state.dictationPending=busy;state.recorder=recorder;renderAvailability(); }, notify:toast,
 });
 
-$('composer').addEventListener('submit', async event => {
-  event.preventDefault();
+let primaryIntent=null;
+$('primary-action').addEventListener('pointerdown',()=>{primaryIntent=composerIntent();});
+$('primary-action').addEventListener('pointercancel',()=>{primaryIntent=null;});
+$('primary-action').addEventListener('keydown',event=>{if(event.key==='Enter' || event.key===' ')primaryIntent=composerIntent();});
+$('composer').addEventListener('submit',event=>{event.preventDefault();const intent=primaryIntent;primaryIntent=null;void submitDraft('primary',intent);});
+let correctionIntent=null;
+$('correct-now').addEventListener('pointerdown',()=>{correctionIntent=composerIntent('steer');});
+$('correct-now').addEventListener('pointercancel',()=>{correctionIntent=null;});
+$('correct-now').addEventListener('keydown',event=>{if(event.key==='Enter' || event.key===' ')correctionIntent=composerIntent('steer');});
+$('correct-now').addEventListener('click',()=>{const intent=correctionIntent;correctionIntent=null;void submitDraft('steer',intent);});
+$('prompt').addEventListener('keydown',event=>{
+  if(event.key==='Enter' && (event.ctrlKey || event.metaKey) && !event.isComposing){event.preventDefault();void submitDraft('steer');}
+});
+async function submitDraft(requested, expected) {
+  const view=composerState(), action=requested==='steer'?'steer':view.action;
+  const intent=composerIntent(action);
+  if(expected && !sameComposerIntent(expected,intent))return toast('Действие изменилось. Проверьте кнопку перед повторным нажатием.',true);
+  if(view.disabled || action==='steer' && (!view.correction || view.correctionDisabled))return;
   const device = state.deviceId, session = state.sessionId, key = draftKey(device, session);
+  if(action==='stop'){await command('stop',{},session);return;}
   const original = $('prompt').value, text = original.trim(), model = selectModel();
   const originalFiles = state.pendingFiles || [];
   if ((!text && !originalFiles.length) || !model) return toast(!model ? 'Нет доступной модели' : 'Введите задание или прикрепите файл', true);
-  if (state.preparingFiles || state.dictationPending) return;
-  if (state.sendMode && (state.detailStale || !state.connected || !currentDevice()?.online || !['busy','retry','waiting'].includes(statusFor(session)) || !state.overview?.capabilities?.liveChat || attention(session) || state.targetTurn !== state.detail?.preview?.turn)) {
-    mode(null); return toast('Статус изменился. Проверьте чат перед отправкой нового задания.',true);
-  }
   let attachments = [];
   if (originalFiles.length) {
     state.preparingFiles = true; renderAvailability();
@@ -877,15 +902,16 @@ $('composer').addEventListener('submit', async event => {
     }
     state.preparingFiles = false; if ($('dictation-status').textContent.startsWith('Подготавливаю')) $('dictation-status').textContent = ''; renderAvailability();
     if (state.deviceId !== device || state.sessionId !== session) return toast('Чат изменён. Вложения не отправлены.', true);
-    if (state.sendMode && (state.detailStale || state.targetTurn !== state.detail?.preview?.turn)) {
-      mode(null); return toast('Статус изменился. Проверьте чат перед отправкой нового задания.', true);
+    const now=composerState();
+    if (!sameComposerIntent(intent,composerIntent(action==='steer'?'steer':now.action)) || now.disabled || action==='steer' && (!now.correction || now.correctionDisabled)) {
+      return toast('Статус изменился. Черновик сохранён — проверьте чат перед отправкой.', true);
     }
   }
-  const field = state.sendMode === 'queue' ? 'queueText' : 'text';
-  const result = await command('prompt', { [field]:text, ...(attachments.length ? { attachments } : {}), model, ...(state.sendMode ? {turn:state.targetTurn} : {}) }, session);
+  const field = action==='steer'?'steerText':action==='queue'?'queueText':'text';
+  const result = await command('prompt', { [field]:text, ...(attachments.length ? { attachments } : {}), model, ...(action!=='send' ? {turn:intent.turn} : {}) }, session);
   if (result) {
     if (state.deviceId === device && state.sessionId === session) {
-      if ($('prompt').value === original) { $('prompt').value = ''; mode(null); renderActivity(); resizeComposer(); }
+      if ($('prompt').value === original) { $('prompt').value = ''; renderActivity(); resizeComposer(); }
       if (state.pendingFiles === originalFiles) {
         for (const entry of state.pendingFiles) if (entry.preview) URL.revokeObjectURL(entry.preview);
         state.pendingFiles = []; state.fileDrafts.delete(key); renderAttachments();
@@ -893,7 +919,7 @@ $('composer').addEventListener('submit', async event => {
     }
     if (sessionStorage.getItem(key) === original) sessionStorage.removeItem(key);
   }
-});
+}
 $('model').addEventListener('change', async () => {
   const model = selectModel(), selection = state.selection;
   if (!model || !state.sessionId) return;
@@ -905,7 +931,7 @@ $('model').addEventListener('change', async () => {
     if (!result) renderHeader();
   }
 });
-function resizeComposer() { const area = $('prompt'); area.style.height = 'auto'; area.style.height = Math.min(180, area.scrollHeight) + 'px'; }
+function resizeComposer() { const area = $('prompt'); area.style.height = 'auto'; area.style.height = Math.min(180, area.scrollHeight) + 'px'; renderComposerAction(); }
 $('prompt').addEventListener('input', () => { if (state.sessionId) sessionStorage.setItem(draftKey(state.deviceId, state.sessionId), $('prompt').value); resizeComposer(); });
 $('project-filter').addEventListener('change', renderSessionResults);
 $('device-select').addEventListener('change', () => void chooseDevice($('device-select').value));
