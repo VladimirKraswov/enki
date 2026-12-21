@@ -32,6 +32,7 @@ const server = createServer(async (req, res) => {
     res.writeHead(200, { 'Content-Type': type }); res.end(await readFile(new URL('../' + file, import.meta.url))); return;
   }
   const json = (data, status = 200) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(data)); };
+  if (url.pathname === '/health') return offline ? json({ error: 'fixture offline' }, 503) : json({service:'enki-hub',apiVersion:1});
   if (url.pathname === '/api/remote/overview') return offline ? json({ error: 'fixture offline' }, 503) : json({ devices });
   if (url.pathname === '/api/remote/watch') return json({});
   if (url.pathname === '/api/remote/session') {
@@ -167,6 +168,11 @@ try {
   ]);
   await page.locator('.attachment-chip').nth(1).waitFor();
   assert.equal(await page.locator('.attachment-chip').count(), 2);
+  await openMenu();
+  page.once('dialog', dialog => dialog.dismiss());
+  await nav.getByRole('button', {name:'Обновить приложение'}).click();
+  assert.equal(await page.locator('.attachment-chip').count(), 2);
+  await page.getByRole('button',{name:'Закрыть меню'}).click();
   assert.equal(await prompt.inputValue(), '');
   if (process.env.ENKI_ATTACH_SCREENSHOT) await page.screenshot({path:process.env.ENKI_ATTACH_SCREENSHOT});
   await page.locator('.send-button').click();
@@ -186,6 +192,14 @@ try {
   assert.equal(commands.at(-1).payload.text,'Обычное задание');
   assert.deepEqual(commands.at(-1).payload.model,{providerID:'deepseek',modelID:'deepseek-flash'});
   assert.equal(commands.at(-1).session,id);
+  await prompt.fill('Черновик после обновления');
+  await openMenu();
+  const refreshed=page.waitForEvent('load');
+  await nav.getByRole('button',{name:'Обновить приложение'}).click();
+  await refreshed;
+  await page.getByText('История: Новый тестовый чат').waitFor();
+  assert.equal(await prompt.inputValue(),'Черновик после обновления');
+  await prompt.fill('');
   devices[0].overview.capabilities = { liveChat:true, attachments:true };
   devices[0].overview.statuses[id] = {type:'busy'};
   preview = [
@@ -269,6 +283,8 @@ try {
   await page.locator('#connection[aria-label="Выбрать Enki: Нет связи с Hub"]').waitFor();
   assert.equal(await page.getByRole('button', { name: 'Отправить' }).isDisabled(), true);
   assert.match(await page.locator('#snapshot-status').textContent(), /Нет связи с компьютером.*сохранённые данные/);
+  await openMenu(); await nav.getByRole('button',{name:'Обновить приложение'}).click();
+  await page.getByText('Не удалось связаться с Hub. Приложение не обновлено.').waitFor();
   assert.deepEqual(errors, []);
   console.log('Remote UI: projects, scoped history/drafts/ASR, confirmed empty chat, 320px light/dark, offline');
 } finally {

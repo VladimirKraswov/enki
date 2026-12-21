@@ -947,6 +947,24 @@ $('project-filter').addEventListener('change', renderSessionResults);
 $('device-select').addEventListener('change', () => void chooseDevice($('device-select').value));
 $('session-search').addEventListener('input', renderSessionResults);
 
+async function refreshApp() {
+  if (state.preparingFiles || state.dictationPending || state.recorder || state.busy.size) {
+    toast('Дождитесь завершения записи, подготовки или отправки.', true); return;
+  }
+  const hasFiles = [...state.fileDrafts.values()].some(files => files.length);
+  const hasQuestionInput = [...$('alerts').querySelectorAll('textarea, input')].some(input => input.type === 'checkbox' || input.type === 'radio' ? input.checked : !!input.value.trim());
+  if ((hasFiles || hasQuestionInput) && !confirm('При обновлении несохранённые вложения и незавершённый ответ на вопрос будут потеряны. Продолжить?')) return;
+  try {
+    const response = await fetch('/health', { cache: 'no-store', signal: AbortSignal.timeout(8000) });
+    if (!response.ok || (await response.json()).service !== 'enki-hub') throw Error('offline');
+    if ('serviceWorker' in navigator) {
+      const registration = await navigator.serviceWorker.getRegistration();
+      if (registration) await registration.update();
+    }
+    location.reload();
+  } catch { toast('Не удалось связаться с Hub. Приложение не обновлено.', true); }
+}
+
 document.addEventListener('click', event => {
   const target = event.target.closest('[data-action],[data-filter]');
   if (target?.dataset.filter) {
@@ -959,6 +977,7 @@ document.addEventListener('click', event => {
   if (action === 'close-devices') $('devices-dialog').close();
   if (action === 'open-menu') { $('workspace-drawer').showModal(); document.querySelector('.menu-toggle').setAttribute('aria-expanded', 'true'); }
   if (action === 'close-menu') $('workspace-drawer').close();
+  if (action === 'refresh-app') void refreshApp();
   if (['sessions', 'new', 'settings'].includes(action) && $('workspace-drawer').open) $('workspace-drawer').close();
   if (action === 'sessions') openSessions();
   if (action === 'close-sessions') $('sessions-dialog').close();
