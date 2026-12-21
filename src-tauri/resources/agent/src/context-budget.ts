@@ -3,9 +3,14 @@
 export function compactionBudget(model: { contextWindow: number; maxTokens: number }, settings: { reserveTokens?: number; keepRecentTokens?: number; triggerRatio?: number } = {}) {
   const window = Math.max(2, Math.floor(model.contextWindow));
   const output = Math.max(1, Math.min(model.maxTokens > 0 ? model.maxTokens : Math.floor(window / 4), Math.floor(window / 2)));
-  // Pi 0.85.1 buildBaseOptions reserves 4096 tokens when clamping output.
-  // Match that margin here so auto-compaction precedes answer truncation.
+  // Pi 1.8 clamps long responses against input + a 15% tokenizer margin.
+  // Its 32k fallback only drops that ratio for short responses. Keep an extra
+  // 4096-token buffer for the next boundary/projection, not just the old fixed
+  // margin: otherwise a 128k response was clamped to ~92k BEFORE compaction.
   const margin = 4096;
+  const responseReserve = output > 32768
+    ? Math.max(output + margin, window - Math.floor((window - output - margin) / 1.15))
+    : output + margin;
   const requested = Number.isFinite(settings.reserveTokens) && settings.reserveTokens! >= 0 ? settings.reserveTokens! : 0;
   // Small local models lose the thread long before the window is full: compact
   // at a fraction of the window instead of at the last possible moment.
@@ -16,7 +21,7 @@ export function compactionBudget(model: { contextWindow: number; maxTokens: numb
   // example 8192/4096) left a trigger point of one token: every turn compacted
   // again and the summary kept a single token of history. An explicit request
   // or ratio is an owner decision and is not capped this way.
-  const answer = Math.min(output + margin, Math.floor(window / 2));
+  const answer = Math.min(responseReserve, Math.floor(window / 2));
   const reserveTokens = Math.min(window - 1, Math.max(answer, requested, byRatio));
   const recent = Number.isFinite(settings.keepRecentTokens) && settings.keepRecentTokens! >= 0 ? Math.floor(settings.keepRecentTokens!) : 20_000;
   const keepRecentTokens = Math.min(recent, Math.max(1, Math.floor((window - reserveTokens) / 3)));

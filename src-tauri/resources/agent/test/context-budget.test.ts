@@ -1,5 +1,8 @@
 import { expect, it } from "vitest";
 import { modelBudget, compactionBudget, isLocalProvider, LOCAL_COMPACTION_TRIGGER_RATIO } from "../src/context-budget.ts";
+import {normalizeContext} from '@earendil-works/pi-ai';
+import {clampMaxTokensToContext} from '@earendil-works/pi-ai/api/simple-options';
+import {fauxAssistantMessage} from '../src/sdk/testing.ts';
 
 const QWEN = { contextWindow: 262_144, maxTokens: 16_384 };
 
@@ -51,7 +54,16 @@ it("compacts a Codex-sized window on its own limits, not on the SDK fallback", (
   const fallback = compactionBudget({ contextWindow: 128_000, maxTokens: 16_384 });
   expect([fallback.reserveTokens, fallback.triggerTokens]).toEqual([20_480, 107_520]);
   const declared = compactionBudget({ contextWindow: 400_000, maxTokens: 128_000 });
-  expect([declared.reserveTokens, declared.triggerTokens]).toEqual([132_096, 267_904]);
+  expect([declared.reserveTokens, declared.triggerTokens]).toEqual([167_040, 232_960]);
+});
+
+it('preserves the SDK response ceiling for a long high-reasoning answer at the compaction trigger',()=>{
+  for(const limits of [{contextWindow:400000,maxTokens:128000},{contextWindow:262144,maxTokens:65536}]){
+    const b=compactionBudget(limits),message=fauxAssistantMessage('Previous answer');
+    message.usage.input=b.triggerTokens;message.usage.output=0;message.usage.cacheRead=0;message.usage.cacheWrite=0;message.usage.totalTokens=b.triggerTokens;
+    expect(clampMaxTokensToContext(limits as never,normalizeContext({messages:[message]}),limits.maxTokens)).toBe(limits.maxTokens);
+    expect(clampMaxTokensToContext(limits as never,normalizeContext({messages:[message,{role:'user',content:'m'.repeat(12000),timestamp:message.timestamp+1}]}),limits.maxTokens)).toBe(limits.maxTokens);
+  }
 });
 
 it("ignores an invalid ratio and detects only owner-configured local providers", () => {

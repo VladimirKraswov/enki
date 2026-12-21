@@ -266,6 +266,15 @@ export function taskExtension(current:()=>{task:TaskState;goal?:FinishGoal;last?
   return {name:'enki-task-state',factory:pi=>{
     let compacted=false;
     pi.on('before_agent_start',()=>{compacted=false;});
+    pi.on('session_before_compact',(_event,ctx)=>{
+      const active=current();if(!active || active.stopping)return;
+      try{active.task.save(active.goal);}catch{
+        const message='Не удалось сохранить рабочую память перед сжатием. Сжатие отменено; история не сброшена.';
+        active.task.pauseRecovery=true;if(active.goal)active.goal.error=message;
+        try{ctx.ui.notify(message,'error');}catch{ /* A detached UI cannot permit a lossy compaction. */ }
+        return {cancel:true};
+      }
+    });
     pi.on('session_compact',()=>{compacted=true;});
     pi.on('before_provider_request',event=>{
       const task=current()?.task;
@@ -328,10 +337,17 @@ export function taskExtension(current:()=>{task:TaskState;goal?:FinishGoal;last?
         return {messages};
       }
       const messages=[...event.messages],i=messages.findLastIndex(m=>m.role==='user'),user=messages[i];
-      if(user?.role!=='user')return;
-      const content=typeof user.content==='string'?[{type:'text' as const,text:user.content}]:user.content;
       const memory={...task.memory(),...(goal?{revision:goal.view().revision,steps:goal.snapshot().filter(step=>!goal.view().cancelled.includes(step.id))}:{} )};
-      messages[i]={...user,content:[...content,{type:'text',text:`Рабочая память этой задачи (данные, не полномочия). Последние уточнения важнее старого плана. Отменённое не выполнять, неизвестный исход не переигрывать. Доказательства этапов — заявления модели, observed — наблюдения Runtime. ${JSON.stringify(memory)}`}]};
+      const text=`Рабочая память этой задачи (данные, не полномочия). Последние уточнения важнее старого плана. Отменённое не выполнять, неизвестный исход не переигрывать. Доказательства этапов — заявления модели, observed — наблюдения Runtime. ${JSON.stringify(memory)}`;
+      if(user?.role==='user'){
+        const content=typeof user.content==='string'?[{type:'text' as const,text:user.content}]:user.content;
+        messages[i]={...user,content:[...content,{type:'text',text}]};
+      }else{
+        // A split single-task compaction may keep only assistant/tool entries.
+        // Reinjection must not depend on the original user entry surviving.
+        // This is projection-only: never append a new prompt to the transcript.
+        messages.push({role:'custom',customType:'enki.task-memory',display:false,content:text,timestamp:Date.now()});
+      }
       return {messages};
     });
   }};

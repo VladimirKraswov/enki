@@ -1,10 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import {afterEach,expect,it} from 'vitest';
+import {afterEach,expect,it,vi} from 'vitest';
 import {harness,newSession,promptCommand,type Harness} from '../helpers.ts';
 import {fauxAssistantMessage as answer,fauxToolCall} from '../../src/sdk/testing.ts';
 import {FinishGoal} from '../../src/policy/finish-goal.ts';
-import {TaskState} from '../../src/policy/task-state.ts';
+import {TaskState,taskExtension} from '../../src/policy/task-state.ts';
 let h:Harness;
 afterEach(async()=>{await h?.stop();});
 function scope(directory:string,session:string){return {directory,session,db:h.runtime.db,host:h.runtime.hostId};}
@@ -30,6 +30,18 @@ it('keeps goal identity, hypotheses, constraints, amendments and unknown operati
   expect(TaskState.open(scope(dir,sid),'third','Новый проект').restored).toBe(false);
   await h.runtime.deleteSession(sid);
   expect(TaskState.open(scope(dir,sid),'last','Продолжай').restored).toBe(false);
+});
+it('cancels compaction instead of silently losing an unpersisted goal checkpoint',async()=>{
+  h=await harness();const dir=h.project('checkpoint-failure'),sid=await newSession(h,dir),goal=new FinishGoal(Date.now(),'Проверь проект');
+  const task=TaskState.open(scope(dir,sid),'checkpoint',goal.objective,goal),handlers=new Map<string,Function>();
+  const extension=taskExtension(()=>({task,goal}));
+  await (typeof extension==='function'?extension:extension.factory)({on:(name:string,fn:Function)=>handlers.set(name,fn)} as never);
+  const save=vi.spyOn(task,'save').mockImplementation(()=>{throw Error('fixture storage failure');}),notify=vi.fn();
+  try{
+    expect(handlers.get('session_before_compact')!({}, {ui:{notify}})).toEqual({cancel:true});
+    expect(notify).toHaveBeenCalledWith(expect.stringContaining('Сжатие отменено'),'error');expect(task.pauseRecovery).toBe(true);
+    expect(goal.next(answer('Готово.'))).toBeNull();expect(goal.error).toContain('Не удалось сохранить');
+  }finally{save.mockRestore();}
 });
 it('binds checks to the version at start, invalidates later edits and never treats unknown shell as a test',async()=>{
   h=await harness();const dir=h.project('checks'),sid=await newSession(h,dir);
