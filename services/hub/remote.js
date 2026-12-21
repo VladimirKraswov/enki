@@ -8,6 +8,7 @@ import { composerPresentation, sameComposerIntent } from '/remote-composer.js';
 import { renderContext } from '/remote-context.js';
 import { compactWork, reasoningRuns } from '/remote-work.js';
 import { ImageViewer, loadRemoteImage } from '/remote-images.js';
+import { QueueUI } from '/remote-queue.js';
 'use strict';
 
 const imageViewer=new ImageViewer({dialog:$('image-dialog'),image:$('image-full'),status:$('image-status'),title:$('image-title')});
@@ -16,6 +17,12 @@ $('image-zoom').addEventListener('click',()=>{
   $('image-zoom').setAttribute('aria-pressed',String(zoomed));
   $('image-zoom').textContent=zoomed?'Вписать в экран':'Масштаб 100%';
 });
+const queueUI=new QueueUI({root:$('queue'),dialog:$('queue-edit-dialog'),el,button,toast,command,model:selectModel,
+  context:()=>({device:state.deviceId,session:state.sessionId,selection:state.selection,connected:state.connected,online:!!currentDevice()?.online,
+    capable:!!state.overview?.capabilities?.queueActions,stale:state.detailStale,
+    busy:state.busy.has(JSON.stringify([state.deviceId,state.sessionId,false])) || state.busy.has(JSON.stringify([state.deviceId,state.sessionId,true])),
+    canSteer:['busy','retry','waiting'].includes(statusFor(state.sessionId)) && !attention(state.sessionId) && !!state.detail?.preview?.canSteer,turn:state.detail?.preview?.turn}),
+  apply:queue=>{if(state.detail){state.detail.queue=queue;state.signatures.queue=null;renderDetail();}}});
 const recent = new RecentSessions(localStorage);
 const openDrawer = bindDrawers([[document.querySelector('.menu-toggle'), $('workspace-drawer')], [$('connection'), $('devices-dialog')]]);
 const swipes = new SwipeNavigation({
@@ -62,7 +69,7 @@ function renderAvailability() {
   for (const control of $('composer').querySelectorAll('button:not(#dictate),select')) control.disabled = !available || state.preparingFiles;
   $('dictate').disabled = state.preparingFiles;
   for(const control of $('attachments').querySelectorAll('.attachment-preview'))control.disabled=false;
-  renderComposerAction(); renderContextMeter();
+  renderComposerAction(); renderContextMeter(); renderQueue(state.detail?.queue);
 }
 function renderContextMeter() {
   renderContext({button:$('context-meter'),arc:$('context-arc'),label:$('context-percent'),body:$('context-value'),
@@ -213,7 +220,7 @@ function clearConversation() {
   $('jump').hidden = true; state.openTools.clear(); renderAttachments(); renderActivity();
 }
 async function selectSession(id, options = {}) {
-  imageViewer.close();
+  imageViewer.close();queueUI.close();
   swipes.remember(); swipes.cancel();
   recent.setDevice(state.deviceId); recent.visit(id, options.swipe); renderRecent();
   const selection = ++state.selection;
@@ -273,7 +280,7 @@ function renderDetail() {
   if (state.signatures.interactions !== interactionSignature) {
     state.signatures.interactions = interactionSignature; renderInteractions();
   }
-  const queueSignature = JSON.stringify([detail.session, detail.queue, state.detailStale]);
+  const queueSignature = JSON.stringify([state.deviceId,detail.session,detail.queue,state.detailStale,state.connected,currentDevice()?.online,detail.preview?.turn,detail.preview?.canSteer,statusFor(state.sessionId)]);
   if (state.signatures.queue !== queueSignature) { state.signatures.queue = queueSignature; renderQueue(detail.queue); }
 }
 function renderActivity() {
@@ -571,14 +578,7 @@ function renderInteractions() {
     card.append(row); root.append(card);
   }
 }
-function renderQueue(queue) {
-  const root = $('queue'); root.replaceChildren();
-  if (state.detailStale) return;
-  if (queue?.items?.length && !queue.pausedReason && queue.armed) root.append(button('Приостановить очередь', () => void command('queue.pause', {})));
-  for (const item of queue?.items || []) root.append(el('div', 'queue-item', `В очереди: ${item.text}`));
-  for (const item of queue?.corrections || []) root.append(el('div', 'queue-item', `Уточнение: ${item.text} · ${item.state}`));
-  if (queue?.pausedReason || (queue?.items?.length && queue.armed === false)) root.append(button('Возобновить очередь', () => void command('queue.resume', { model: selectModel() })));
-}
+function renderQueue(queue) {queueUI.render(queue);}
 
 async function command(kind, payload, session = state.sessionId) {
   const lock = JSON.stringify([state.deviceId,session,kind === 'stop']);
@@ -588,7 +588,7 @@ async function command(kind, payload, session = state.sessionId) {
   if (!state.connected || !currentDevice()?.online) { toast('Нет связи с компьютером. Команда не отправлена.', true); return null; }
   const id = crypto.randomUUID(), device = state.deviceId, selection = state.selection;
   const notify = (message, error=false) => { if (selection === state.selection && device === state.deviceId) toast(message,error); };
-  state.busy.add(lock); renderComposerAction();
+  state.busy.add(lock); renderComposerAction(); renderQueue(state.detail?.queue);
   try {
     const signal = AbortSignal.timeout(15000);
     const result = await api('command', { id, device, session, kind, payload },signal);
@@ -603,11 +603,11 @@ async function command(kind, payload, session = state.sessionId) {
       }
       if (ack.state === 'done') {
         notify(ack.result?.queued ? 'Добавлено в очередь' : 'Компьютер принял команду');
-        requestSync(); return result;
+        requestSync(); return {...result,result:ack.result};
       }
     }
   } catch { /* never replay a mutation after an ambiguous response */ }
-  finally { state.busy.delete(lock); renderComposerAction(); }
+  finally { state.busy.delete(lock); renderComposerAction(); renderQueue(state.detail?.queue); }
   notify('Нет подтверждения. Проверьте историю и очередь перед повтором.',true);
   return null;
 }

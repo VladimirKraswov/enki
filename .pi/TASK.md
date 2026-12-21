@@ -1,3 +1,7 @@
+# TASK — 2.0.320
+
+Mobile queue actions via existing Runtime Queue: steer/remove/hold/edit/release. Dedicated editor leaves normal composer untouched, holds item/files in place; cancel releases unchanged, save edits text only. Recovery of held item requires explicit confirmation. Device/session/item + optimistic text/model/attachment version; steer requires exact active turn, no idle fallback. Selected-item replies bounded to 220k JSON, not whole queue; oversized editor rejected before hold. Browser 320px checks steer/delete/edit/cancel/draft/files; Runtime unit and real stored-file scripted dispatch regression, Hub relay test. Physical phones untested; requires Runtime 2.0.320.
+
 # TASK — 2.0.319
 
 Remote compactWork/read-only image viewer. Reproduced broken pending thumbnail under production image CSP; allowed blob: only for img-src, no script/connect relaxation. Work-only assistant entries merge across tool steps without crossing model/user/final/error boundaries; render-only, no transcript mutation. Pending File blobs viewable; sent raster image fetched by exact device/session/message/part IDs in <=192KiB chunks with digest/offset guards, no paths/network/model calls; 32M URL cap, cancel on close/session change, 100% zoom. Hub image receipts omitted from snapshots and cleaned after 10min. Unit/Runtime/Hub + 320px Chromium with visible synthetic image checked; physical phones untested. Sent viewing requires Runtime 2.0.319.

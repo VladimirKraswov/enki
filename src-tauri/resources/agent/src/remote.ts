@@ -13,6 +13,7 @@ import { RemoteSyncTransport, type RemoteCommand } from "./remote/sync.ts";
 import { hubRequest } from "./remote/hub.ts";
 import { handoffModel, remoteTransferModel, transferModelPolicy } from "./remote/transfer-model.ts";
 import { newRemoteProject } from "./remote/project.ts";
+import { remoteQueueCommand } from './remote/queue.ts';
 import fs from "node:fs";
 export { fitRemoteDetail } from "./remote/snapshot.ts";
 
@@ -187,6 +188,8 @@ export class RemoteControl {
         const {harnessProfiles:_private,...settings}=this.runtime.saveSettings(next);
         return {settings};
       }
+      case 'queue.remove': case 'queue.hold': case 'queue.edit': case 'queue.release': case 'queue.steer':
+        return remoteQueueCommand(this.runtime,command);
       case "queue.pause": {
         const record = this.record(command); this.runtime.queue.pause(record.id, null); return this.runtime.queue.state(record.id);
       }

@@ -179,7 +179,19 @@ body #device-select { grid-column:2; grid-row:1; border:0; background:transparen
 #activity { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:.875rem; padding:6px 12px; color:var(--accent); }
 .jump-wrap { position:relative; }
 #jump { position:absolute; bottom:8px; right:16px; border:1px solid var(--edge); background:var(--panel); color:var(--text); border-radius:24px; padding:0 14px; }
-.queue { max-height:16dvh; overflow:auto; overflow-wrap:anywhere; }
+.queue { max-height:28dvh; overflow:auto; overflow-wrap:anywhere; }
+.queue-item-state, .queue-help { color:var(--muted); font-size:.75rem; }
+.queue-item-head { background:var(--bg); }
+.queue-text { color:var(--text); white-space:pre-wrap; max-height:2.6em; overflow:auto; margin:4px 0; }
+.queue .queue-help { margin:4px 0; max-height:2.6em; overflow:auto; }
+.queue-item-actions, .queue-editor-actions { display:flex; flex-wrap:wrap; gap:4px; }
+.queue-item-actions button, .queue-editor-actions button { color:var(--text); background:var(--raised); border:1px solid var(--line); border-radius:8px; padding:4px 8px; font-size:.75rem; }
+.queue-editor[open] { display:flex; flex-direction:column; gap:8px; }
+.queue-editor textarea { width:100%; min-height:100px; flex:1; resize:vertical; background:var(--panel); color:var(--text); padding:10px; border:1px solid var(--line); border-radius:10px; }
+.queue-editor .queue-edit-files, .queue-editor [role=status] { margin:0; font-size:.85rem; overflow-wrap:anywhere; }
+.queue-editor .queue-edit-files { max-height:4em; overflow:auto; }
+.queue-editor .sheet-head { flex:none; margin:0; }
+.queue-editor-actions { flex:none; }
 .composer { padding-block:4px 8px; }
 .composer-box { border-radius:20px; }
 .composer textarea { min-height:40px; max-height:min(18dvh,140px); }

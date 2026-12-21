@@ -97,6 +97,15 @@
     <div id="session-results" class="session-results"></div>
   </dialog>
 
+  <dialog id="queue-edit-dialog" class="sheet queue-editor" aria-labelledby="queue-edit-title">
+    <div class="sheet-head"><h2 id="queue-edit-title">Доработка запроса</h2><button class="icon" type="button" data-queue-cancel aria-label="Закрыть редактор очереди">×</button></div>
+    <p class="queue-edit-files"></p>
+    <label for="queue-edit-text">Текст запроса</label>
+    <textarea id="queue-edit-text" rows="8" maxlength="200000"></textarea>
+    <p role="status"></p>
+    <div class="queue-editor-actions"><button type="button" data-queue-save>Сохранить в очередь</button><button type="button" data-queue-steer>Скорректировать сейчас</button><button type="button" data-queue-cancel>Отмена</button></div>
+  </dialog>
+
   <dialog id="image-dialog" class="sheet image-viewer" aria-labelledby="image-title">
     <div class="sheet-head"><h2 id="image-title">Изображение</h2><button class="icon" data-action="close-image" aria-label="Закрыть изображение">×</button></div>
     <button id="image-zoom" type="button" aria-pressed="false">Масштаб 100%</button>

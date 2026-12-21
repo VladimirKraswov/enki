@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 ID = re.compile(r'^[A-Za-z0-9_.:-]{1,160}$')
 COMMANDS = {'image.read', 'prompt', 'paste', 'stop', 'model.set', 'compact', 'question.reply', 'question.reject',
             'permission.reply', 'session.create', 'settings.update', 'queue.pause', 'queue.resume',
+            'queue.remove', 'queue.hold', 'queue.edit', 'queue.release', 'queue.steer',
             'providers.refresh', 'update.check', 'update.prepare', 'update.apply'}
 ASR_URL = 'http://192.168.31.59:8080/api/asr/v1/audio/transcriptions'
 MAX_ASR = 25 * 1024 * 1024

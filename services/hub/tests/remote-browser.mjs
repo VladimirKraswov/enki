@@ -8,7 +8,7 @@ import { createRequire } from 'node:module';
 const { chromium } = createRequire(import.meta.url)(process.env.ENKI_PLAYWRIGHT || 'playwright');
 const assets = new Map([['/remote', ['remote.html', 'text/html']], ['/remote.css', ['remote.css', 'text/css']],
   ['/remote.js', ['remote.js', 'text/javascript']], ['/remote-sync.js', ['remote-sync.js', 'text/javascript']],
-  ...['remote-core.js','remote-navigation.js','remote-activity.js','remote-mobile.css','remote-dictation.js','remote-composer.js','remote-context.js','remote-work.js','remote-images.js'].map(name => ['/'+name,[name,name.endsWith('.css')?'text/css':'text/javascript']])]);
+  ...['remote-core.js','remote-navigation.js','remote-activity.js','remote-mobile.css','remote-dictation.js','remote-composer.js','remote-context.js','remote-work.js','remote-images.js','remote-queue.js'].map(name => ['/'+name,[name,name.endsWith('.css')?'text/css':'text/javascript']])]);
 // Keep production image restrictions. Playwright's waitForFunction itself
 // requires eval; allow it only in this isolated fixture, never in production.
 const CSP = (await readFile(new URL('../server.py',import.meta.url),'utf8')).match(/\('Content-Security-Policy',"([^"]+)"\)/)[1].replace("script-src 'self'","script-src 'self' 'unsafe-eval'");
@@ -16,7 +16,7 @@ const now = Date.now();
 const chat = (id, title, directory) => ({ id, title, directory, time: { updated: now } });
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
 let previewPNG=PNG;
-const device = (id, name, sessions) => ({ id, name, online: true, updated: now, overview: { version: 'fixture-version', sessions, capabilities: { liveChat: true, attachments: true, remoteImages:true },
+const device = (id, name, sessions) => ({ id, name, online: true, updated: now, overview: { version: 'fixture-version', sessions, capabilities: { liveChat: true, attachments: true, remoteImages:true, queueActions:true },
   projects: [...new Set(sessions.map(s => s.directory))], settings: { defaultPolicy: 'ask' },
   statuses: {}, providers: { connected: ['fixture','deepseek'], all: [
     { id: 'fixture', models: { fixture: { name: 'Fixture' }, blocked: { name:'Недоступная', access:{state:'unavailable'} } } },
@@ -28,6 +28,8 @@ const devices = [device('desktop-a', 'Ноутбук', [chat('shared', 'Чат �
   {...device('obsolete', 'Старое устройство', []), online:false},
   {...device('named-offline', 'Именованный не в сети', []), alias:'Именованный не в сети', online:false}];
 const commands = [];
+let queueItems=[];
+const queueResults=new Map();
 let offline = false, preview = '', backlog = [], questions = [], previewDetails = [], canSteer = true, activeTurn = 'active';
 let answerDictation;
 const server = createServer(async (req, res) => {
@@ -43,7 +45,7 @@ const server = createServer(async (req, res) => {
   if (url.pathname === '/api/remote/session') {
     const id = url.searchParams.get('session'), deviceId = url.searchParams.get('device');
     const fixture = devices.find(d => d.id === deviceId)?.overview.sessions.find(s => s.id === id);
-    return json({ detail: fixture && { session: id, context:{tokens:32768,contextWindow:131072}, questions, preview:{turn:activeTurn,canSteer,text:preview,tools:preview ? ['read'] : [],toolDetails:previewDetails}, messages: [...backlog,{ info: { role: 'assistant' }, parts: [{ type: 'text', text: 'История: ' + fixture.title }] }] }, updated: Date.now() });
+    return json({ detail: fixture && { session: id, context:{tokens:32768,contextWindow:131072}, queue:{sessionID:id,items:queueItems,armed:false,corrections:[]}, questions, preview:{turn:activeTurn,canSteer,text:preview,tools:preview ? ['read'] : [],toolDetails:previewDetails}, messages: [...backlog,{ info: { role: 'assistant' }, parts: [{ type: 'text', text: 'История: ' + fixture.title }] }] }, updated: Date.now() });
   }
   if (url.pathname === '/api/remote/asr-preview') {
     for await (const _chunk of req) { /* synthetic PCM only */ }
@@ -57,11 +59,21 @@ const server = createServer(async (req, res) => {
     let raw = ''; for await (const chunk of req) raw += chunk;
     const command = JSON.parse(raw); commands.push(command);
     const target = devices.find(d => d.id === command.device);
+    if(['queue.hold','queue.release','queue.edit','queue.steer','queue.remove'].includes(command.kind)) {
+      assert.equal(command.session,'created');
+      const item=queueItems.find(i=>i.id===command.payload.item);assert(item);
+      if(command.kind==='queue.hold')item.held=true;
+      if(command.kind==='queue.release')delete item.held;
+      if(command.kind==='queue.edit'){item.text=command.payload.text;delete item.held;}
+      if(['queue.remove','queue.steer'].includes(command.kind))queueItems=queueItems.filter(i=>i.id!==item.id);
+      queueResults.set(command.id,command.kind==='queue.remove'?{removed:item.id}:command.kind==='queue.steer'?{receipt:{id:'queued-steer',state:'accepted'}}:structuredClone({itemId:item.id,item:queueItems.find(i=>i.id===item.id)}));
+    }
     if (command.kind === 'session.create') target.overview.sessions.push(chat('created', 'Новый тестовый чат', command.payload.directory));
     return json({ id: command.id, state: 'queued' });
   }
   if (url.pathname === '/api/remote/command') {
     const command=commands.find(c=>c.id===url.searchParams.get('id'));
+    if(queueResults.has(command?.id))return json({id:command.id,state:'done',result:queueResults.get(command.id)});
     if(command?.kind==='image.read') {
       assert.equal(command.session,'created');assert.equal(command.payload.message,'image-message');assert.equal(command.payload.part,'image-part');
       const url='data:image/png;base64,'+previewPNG,offset=command.payload.offset,next=Math.min(url.length,offset+192*1024);
@@ -280,7 +292,7 @@ try {
   await page.getByText('История: Новый тестовый чат').waitFor();
   assert.equal(await prompt.inputValue(),'Черновик после обновления');
   await prompt.fill('');
-  devices[0].overview.capabilities = { liveChat:true, attachments:true, remoteImages:true };
+  devices[0].overview.capabilities = { liveChat:true, attachments:true, remoteImages:true, queueActions:true };
   devices[0].overview.statuses[id] = {type:'busy'};
   preview = [
     '## Итог проверки', '**Проверяю** `файл` <img src=x>', '- Первый пункт', '- Второй пункт', '> Важное замечание',
@@ -413,6 +425,34 @@ try {
   assert.equal(commands.filter(c=>c.kind==='image.read').length,imageReadCount+1);
   if(process.env.ENKI_IMAGE_SCREENSHOT)await page.screenshot({path:process.env.ENKI_IMAGE_SCREENSHOT});
   await page.getByRole('button',{name:'Закрыть изображение',exact:true}).click();
+  // Queue mutations preserve the normal composer and server-owned attachments.
+  queueItems=['Для корректировки','Редактируемый запрос','Удаляемый запрос'].map((text,i)=>({id:'queue-'+i,text,state:'ready',model:{providerID:'fixture',modelID:'fixture'},attachments:i===1?[{id:'stored-image',name:'photo.png',mime:'image/png',size:123}]:[]}));
+  await prompt.fill('Мой несохранённый черновик');
+  await sync();await page.getByText('Редактируемый запрос',{exact:true}).waitFor();
+  await page.locator('#queue .queue-item').filter({hasText:'Для корректировки'}).getByRole('button',{name:'Скорректировать сейчас',exact:true}).click();
+  await page.waitForFunction(()=>!document.querySelector('#queue').textContent.includes('Для корректировки'));
+  assert.equal(commands.at(-1).kind,'queue.steer');assert.equal(commands.at(-1).payload.turn,activeTurn);
+  await page.locator('#queue .queue-item').filter({hasText:'Редактируемый запрос'}).getByRole('button',{name:'Вернуть на доработку'}).click();
+  const queueDialog=page.getByRole('dialog',{name:'Доработка запроса'});await queueDialog.waitFor();
+  assert.equal(await page.locator('#queue-edit-text').inputValue(),'Редактируемый запрос');
+  assert.match(await queueDialog.textContent(),/photo.png/);
+  assert.equal(await prompt.inputValue(),'Мой несохранённый черновик');
+  await page.locator('#queue-edit-text').fill('Доработанный запрос');
+  if(process.env.ENKI_QUEUE_EDIT_SCREENSHOT)await page.screenshot({path:process.env.ENKI_QUEUE_EDIT_SCREENSHOT});
+  await queueDialog.getByRole('button',{name:'Сохранить в очередь'}).click();await queueDialog.waitFor({state:'hidden'});
+  assert.equal(queueItems.find(i=>i.id==='queue-1').text,'Доработанный запрос');
+  assert.equal(queueItems.find(i=>i.id==='queue-1').attachments[0].id,'stored-image');
+  assert.equal(await prompt.inputValue(),'Мой несохранённый черновик');
+  page.once('dialog',dialog=>dialog.accept());
+  await page.locator('#queue .queue-item').filter({hasText:'Удаляемый запрос'}).getByRole('button',{name:'Удалить',exact:true}).click();
+  await page.waitForFunction(()=>!document.querySelector('#queue').textContent.includes('Удаляемый запрос'));
+  assert.equal(commands.at(-1).kind,'queue.remove');
+  await page.locator('#queue .queue-item').filter({hasText:'Доработанный запрос'}).getByRole('button',{name:'Вернуть на доработку'}).click();await queueDialog.waitFor();
+  await page.locator('#queue-edit-text').fill('Отменённая правка');
+  page.once('dialog',dialog=>dialog.accept());await queueDialog.getByRole('button',{name:'Отмена',exact:true}).click();await queueDialog.waitFor({state:'hidden'});
+  assert.equal(queueItems[0].text,'Доработанный запрос');assert.equal(queueItems[0].held,undefined);
+  if(process.env.ENKI_QUEUE_SCREENSHOT)await page.screenshot({path:process.env.ENKI_QUEUE_SCREENSHOT});
+  await prompt.fill('');queueItems=[];await sync();await page.waitForFunction(()=>!document.querySelector('#queue').textContent);
   for (const width of [320,390,768,1280,1920]) {
     await page.setViewportSize({width,height:720}); assert.equal((await body()).width,width);
     assert(await page.locator('#messages').evaluate(n=>n.clientHeight>200));
