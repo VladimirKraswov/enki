@@ -60,6 +60,23 @@ class RemoteAPI(unittest.TestCase):
         self.assertEqual(detail['detail']['messages'][0]['info']['role'],'user')
         self.assertEqual(detail['commands'][0]['state'],'done')
 
+    def test_image_receipts_are_scoped_temporary_and_never_in_session_snapshots(self):
+        request = {'id':'read-image','device':self.mac['id'],'session':'images','kind':'image.read','payload':{'message':'m','part':'p','offset':0}}
+        self.h.remote.command(request)
+        with self.assertRaises(m.Fault):
+            self.h.remote.complete(self.win, {'id':'read-image','ok':True,'result':{}})
+        chunk = {'data':'A'*(192*1024),'offset':0,'next':192*1024,'total':300000,'digest':'test'}
+        self.h.remote.complete(self.mac, {'id':'read-image','ok':True,'result':chunk})
+        receipt = self.h.remote.api('GET','command',{'id':['read-image']},self.mac,None)
+        self.assertEqual(receipt['result'],chunk)
+        snapshot = self.h.remote.session({'device':[self.mac['id']],'session':['images']})
+        self.assertEqual(snapshot['commands'],[])
+        with self.h.connection() as c:
+            c.execute('UPDATE remote_commands SET updated=0 WHERE id=?',('read-image',))
+        self.h.remote.sync(self.mac,{'overview':{}})
+        with self.assertRaises(m.Fault):
+            self.h.remote.api('GET','command',{'id':['read-image']},self.mac,None)
+
     def test_prompt_with_prepared_attachment_fits_command_budget(self):
         session = 'session-files'
         payload = {'text': '', 'model': {'providerID': 'p', 'modelID': 'm'},
@@ -170,7 +187,7 @@ class RemoteHTTP(HTTP):
             self.assertEqual(headers['Content-Type'],'image/png')
             self.assertEqual(icon[:8],b'\x89PNG\r\n\x1a\n')
             self.assertEqual(struct.unpack('>II',icon[16:24]),(size,size))
-        for asset in ('remote-core.js','remote-navigation.js','remote-activity.js','remote-mobile.css','remote-dictation.js','remote-composer.js','remote-context.js'):
+        for asset in ('remote-core.js','remote-navigation.js','remote-activity.js','remote-mobile.css','remote-dictation.js','remote-composer.js','remote-context.js','remote-work.js','remote-images.js'):
             code, headers, raw = self.req('/' + asset)
             self.assertEqual(code, 200)
             self.assertTrue(raw)

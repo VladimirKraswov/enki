@@ -13,7 +13,7 @@ import uuid
 from urllib.parse import urlsplit
 
 ID = re.compile(r'^[A-Za-z0-9_.:-]{1,160}$')
-COMMANDS = {'prompt', 'paste', 'stop', 'model.set', 'compact', 'question.reply', 'question.reject',
+COMMANDS = {'image.read', 'prompt', 'paste', 'stop', 'model.set', 'compact', 'question.reply', 'question.reject',
             'permission.reply', 'session.create', 'settings.update', 'queue.pause', 'queue.resume',
             'providers.refresh', 'update.check', 'update.prepare', 'update.apply'}
 ASR_URL = 'http://192.168.31.59:8080/api/asr/v1/audio/transcriptions'
@@ -84,6 +84,8 @@ class Remote:
         now = int(time.time() * 1000)
         changed = False
         with self.lock, self.connection() as c:
+            # Read-only image receipts are temporary, never session snapshots.
+            c.execute("DELETE FROM remote_commands WHERE device=? AND kind='image.read' AND state IN ('done','error') AND updated<?",(actor['id'],now-600_000))
             old = c.execute('SELECT payload,revision,detail_revision FROM remote_state WHERE device=?',(actor['id'],)).fetchone()
             revision = old['revision'] if old else 0
             detail_revision = old['detail_revision'] if old else 0
@@ -179,7 +181,7 @@ class Remote:
         with self.connection() as c:
             row = c.execute('SELECT payload,updated,revision FROM remote_detail WHERE device=? AND session=?',
                             (device, session)).fetchone()
-            commands = c.execute('SELECT id,kind,state,result,created,updated FROM remote_commands WHERE device=? AND session=? ORDER BY created DESC LIMIT 30',
+            commands = c.execute('SELECT id,kind,state,result,created,updated FROM remote_commands WHERE device=? AND session=? AND kind!=\'image.read\' ORDER BY created DESC LIMIT 30',
                                  (device, session)).fetchall()
         result = []
         for command in commands:

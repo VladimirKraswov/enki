@@ -5,6 +5,7 @@ import { providers } from "../models/catalog.ts";
 import { sessionDTO } from "../sessions/catalog.ts";
 import type { MessageDTO } from "../protocol.ts";
 import { budgetSettings } from '../context-budget.ts';
+import { createHash } from 'node:crypto';
 
 function boundedMessages(messages: MessageDTO[], textLimit = 30_000): MessageDTO[] {
   return messages.map(message => ({ ...message, parts: message.parts.map(part => {
@@ -48,7 +49,7 @@ export function remoteOverview(runtime: Runtime, updates: unknown): Record<strin
   return {
     version: runtime.config.version, instance: runtime.instance, startedAt: runtime.startedAt,
     host: runtime.config.host, hostId: runtime.hostId, platform: process.platform,
-    capabilities: { createProject: true, liveChat: true, attachments: true },
+    capabilities: { createProject: true, liveChat: true, attachments: true, remoteImages: true },
     sessions, statuses: runtime.statuses(null),
     providers: providers(runtime.modelRuntime, null, runtime.modelAccess?.snapshot(), undefined, budgetSettings(runtime.settings())),
     settings, projects: runtime.catalog.directories(),
@@ -87,3 +88,23 @@ export function remoteDetail(runtime: Runtime, sessionID: string): Record<string
 }
 
 const historyCache = new WeakMap<Runtime, { session: string; stamp: string; messages: MessageDTO[] }>();
+
+/** Read only an exact image part from this session's visible history. No arbitrary
+ * filesystem paths, network URLs or model calls can be requested by a browser.
+ * Chunks fit the existing 256 KiB command receipt; snapshots remain byte-free. */
+export function readRemoteImage(runtime: Runtime, sessionID: string, payload: Record<string, unknown>): Record<string, unknown> {
+  const record=runtime.catalog.get(sessionID);
+  if(!record || typeof payload.message!=='string' || typeof payload.part!=='string' || payload.message.length>512 || payload.part.length>512)
+    throw Error('Изображение не найдено в этом чате.');
+  const messages=runtime.registry.historyPage(record,100).messages;
+  const part=messages.find(m=>m.info.id===payload.message)?.parts.find(p=>p.id===payload.part);
+  const url=part?.type==='file' ? part.url : undefined;
+  if(typeof url!=='string' || url.length>32_000_000 || !/^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/]+={0,2}$/.test(url))
+    throw Error('Изображение недоступно или слишком велико для удалённого просмотра.');
+  const offset=payload.offset ?? 0;
+  if(typeof offset!=='number' || !Number.isSafeInteger(offset) || offset<0 || offset>=url.length)
+    throw Error('Некорректный фрагмент изображения.');
+  const next=Math.min(url.length,offset+192*1024);
+  return {data:url.slice(offset,next),offset,next,total:url.length,
+    digest:createHash('sha256').update(url).digest('hex'),filename:part!.filename || 'изображение'};
+}

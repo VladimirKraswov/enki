@@ -6,8 +6,16 @@ import { activityPresentation, previewMessages } from '/remote-activity.js';
 import { WebDictation } from '/remote-dictation.js';
 import { composerPresentation, sameComposerIntent } from '/remote-composer.js';
 import { renderContext } from '/remote-context.js';
+import { compactWork, reasoningRuns } from '/remote-work.js';
+import { ImageViewer, loadRemoteImage } from '/remote-images.js';
 'use strict';
 
+const imageViewer=new ImageViewer({dialog:$('image-dialog'),image:$('image-full'),status:$('image-status'),title:$('image-title')});
+$('image-zoom').addEventListener('click',()=>{
+  const zoomed=$('image-dialog').classList.toggle('zoomed');
+  $('image-zoom').setAttribute('aria-pressed',String(zoomed));
+  $('image-zoom').textContent=zoomed?'Вписать в экран':'Масштаб 100%';
+});
 const recent = new RecentSessions(localStorage);
 const openDrawer = bindDrawers([[document.querySelector('.menu-toggle'), $('workspace-drawer')], [$('connection'), $('devices-dialog')]]);
 const swipes = new SwipeNavigation({
@@ -53,6 +61,7 @@ function renderAvailability() {
   $('new-nav').disabled = !state.connected || !state.devices.some(device => device.online && device.overview?.projects?.length);
   for (const control of $('composer').querySelectorAll('button:not(#dictate),select')) control.disabled = !available || state.preparingFiles;
   $('dictate').disabled = state.preparingFiles;
+  for(const control of $('attachments').querySelectorAll('.attachment-preview'))control.disabled=false;
   renderComposerAction(); renderContextMeter();
 }
 function renderContextMeter() {
@@ -204,6 +213,7 @@ function clearConversation() {
   $('jump').hidden = true; state.openTools.clear(); renderAttachments(); renderActivity();
 }
 async function selectSession(id, options = {}) {
+  imageViewer.close();
   swipes.remember(); swipes.cancel();
   recent.setDevice(state.deviceId); recent.visit(id, options.swipe); renderRecent();
   const selection = ++state.selection;
@@ -454,7 +464,7 @@ function renderMessages(messages) {
   }
   const old = new Map([...root.querySelectorAll('article')].map(item=>[item.dataset.key,item]));
   const rows = warning ? [el('div','queue-item',warning)] : [];
-  for (const [index,message] of messages.entries()) {
+  for (const [index,message] of compactWork(messages).entries()) {
     const key = String(message.info.id ?? index), cached = old.get(key), signature = JSON.stringify(message);
     if (cached && cached.signature === signature) { rows.push(cached); continue; }
     const item = el('article', `message ${message.info.role}${message.info.error ? ' error' : ''}`);
@@ -465,18 +475,36 @@ function renderMessages(messages) {
     if (files.length) {
       const list = el('div', 'message-files');
       for (const part of files) {
-        const chip = el('span', 'message-file');
-        chip.append(el('span', '', part.mime?.startsWith('image/') ? '🖼' : '📄'), el('span', '', part.filename || (part.mime?.startsWith('image/') ? 'изображение' : 'файл')));
+        const isImage=part.mime?.startsWith('image/');
+        const chip = isImage?button('',()=>openHistoryImage(message.info.id,part)):el('span','message-file');
+        chip.className='message-file';
+        if(isImage)chip.setAttribute('aria-label',`Открыть изображение: ${part.filename || 'изображение'}`);
+        chip.append(el('span', '', isImage ? '🖼' : '📄'), el('span', '', part.filename || (isImage ? 'изображение' : 'файл')));
         list.append(chip);
       }
       item.append(list);
     }
-    for (const part of message.parts || []) {
-      if (part.type === 'reasoning' && part.text && !part.synthetic) item.append(workDetails('Рассуждение', part.text, part.id));
-      if (part.type === 'tool') item.append(toolDetails(part));
+    const workParts=reasoningRuns(message.parts);
+    const reasoningCount=(message.parts || []).filter(p=>p.type==='reasoning' && p.text && !p.synthetic && !p.ignored).length;
+    const toolCount=workParts.filter(p=>p.type==='tool').length;
+    let workRoot=item;
+    if(message.remoteWork && reasoningCount+toolCount>1) {
+      const group=el('details','work work-thread'),id='work:'+key;
+      const failed=workParts.some(p=>p.type==='tool' && p.state?.status==='error');
+      group.open=state.openTools.has(id) || failed;
+      group.addEventListener('toggle',()=>group.open?state.openTools.add(id):state.openTools.delete(id));
+      group.append(el('summary',failed?'tool-error':'',`${reasoningCount?`Рассуждения: ${reasoningCount}`:'Действия'}${toolCount?`${reasoningCount?' · действия: ':': '}${toolCount}`:''}${failed?' · ошибка':''}`));
+      workRoot=el('div','work-group-body');group.append(workRoot);item.append(group);
+    }
+    for (const part of workParts) {
+      if (part.type === 'reasoning') {
+        if(workRoot!==item)workRoot.append(el('pre','work-reasoning',part.text));
+        else workRoot.append(workDetails(part.count>1?`Рассуждения · ${part.count}`:'Рассуждение',part.text,part.id));
+      }
+      if (part.type === 'tool') workRoot.append(toolDetails(part));
     }
     const steps = [...item.querySelectorAll('details.tool-work')];
-    if (steps.length > 2) {
+    if (steps.length > 2 && workRoot===item) {
       const failed = steps.filter(step => step.querySelector('summary.tool-error')).length;
       const group = el('details','work tool-group'); group.open = failed > 0;
       group.append(el('summary', failed ? 'tool-error' : '', `Действия · ${steps.length}${failed ? ` · ошибок ${failed}` : ''}`));
@@ -818,6 +846,12 @@ async function prepareRemoteFiles(files, model) {
   }
   return parts;
 }
+function openHistoryImage(message,part) {
+  if(!state.overview?.capabilities?.remoteImages)return toast('Для просмотра отправленных изображений обновите Enki на компьютере до 2.0.319 или новее.',true);
+  if(!state.connected || !currentDevice()?.online)return toast('Для загрузки изображения компьютер должен быть на связи.',true);
+  const scope={device:state.deviceId,session:state.sessionId,message,part:part.id};
+  void imageViewer.open(part.filename,signal=>loadRemoteImage(api,scope,signal));
+}
 function savePendingFiles() { const key = fileKey(); if (key) state.fileDrafts.set(key, state.pendingFiles); renderAttachments(); }
 function fileKey() { return state.sessionId ? draftKey(state.deviceId, state.sessionId) : null; }
 function addPendingFiles(fileList) {
@@ -847,9 +881,14 @@ function renderAttachments() {
   const root = $('attachments'), list = state.pendingFiles || []; root.replaceChildren(); root.hidden = !list.length;
   for (const entry of list) {
     const chip = el('div', 'attachment-chip');
-    if (entry.preview) { const image = el('img'); image.alt = ''; image.src = entry.preview; chip.append(image); }
-    else chip.append(el('span', 'attachment-file-icon', entry.kind === 'image' ? '🖼' : 'T'));
-    chip.append(el('span', 'attachment-name', entry.file.name), el('span', 'attachment-size', formatBytes(entry.file.size)));
+    const content=entry.preview?button('',()=>void imageViewer.open(entry.file.name,entry.preview)):el('span');
+    content.className=entry.preview?'attachment-preview':'attachment-description';
+    if(entry.preview) {
+      content.setAttribute('aria-label',`Открыть вложение: ${entry.file.name}`);
+      const image=el('img');image.alt='';image.src=entry.preview;content.append(image);
+    } else content.append(el('span','attachment-file-icon',entry.kind==='image'?'🖼':'T'));
+    content.append(el('span', 'attachment-name', entry.file.name), el('span', 'attachment-size', formatBytes(entry.file.size)));
+    chip.append(content);
     const remove = button('×', () => removePendingFile(entry.id)); remove.className = 'attachment-remove'; remove.setAttribute('aria-label', `Убрать ${entry.file.name}`);
     chip.append(remove); root.append(chip);
   }
@@ -986,12 +1025,13 @@ document.addEventListener('click', event => {
   if (action === 'close-settings') $('settings-dialog').close();
   if (action === 'context') {renderContextMeter();$('context-dialog').showModal();$('context-meter').setAttribute('aria-expanded','true');}
   if (action === 'close-context') $('context-dialog').close();
+  if (action === 'close-image') imageViewer.close();
   if (action === 'stop') void command('stop', {});
 });
 
 $('workspace-drawer').addEventListener('close', () => document.querySelector('.menu-toggle').setAttribute('aria-expanded', 'false'));
 $('context-dialog').addEventListener('close',()=>$('context-meter').setAttribute('aria-expanded','false'));
-for (const id of ['sessions-dialog', 'new-dialog', 'settings-dialog', 'install-dialog', 'context-dialog'])
+for (const id of ['sessions-dialog', 'new-dialog', 'settings-dialog', 'install-dialog', 'context-dialog', 'image-dialog'])
   $(id).addEventListener('click', event => { if (event.target === $(id)) $(id).close(); });
 
 let installPrompt = null;

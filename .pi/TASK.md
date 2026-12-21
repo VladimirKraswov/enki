@@ -1,3 +1,7 @@
+# TASK — 2.0.319
+
+Remote compactWork/read-only image viewer. Reproduced broken pending thumbnail under production image CSP; allowed blob: only for img-src, no script/connect relaxation. Work-only assistant entries merge across tool steps without crossing model/user/final/error boundaries; render-only, no transcript mutation. Pending File blobs viewable; sent raster image fetched by exact device/session/message/part IDs in <=192KiB chunks with digest/offset guards, no paths/network/model calls; 32M URL cap, cancel on close/session change, 100% zoom. Hub image receipts omitted from snapshots and cleaned after 10min. Unit/Runtime/Hub + 320px Chromium with visible synthetic image checked; physical phones untested. Sent viewing requires Runtime 2.0.319.
+
 # TASK — 2.0.318
 
 Remote context ring около выбора модели, read-only popup токенов и окна. Runtime отдаёт usage уже открытой сессии и policy budget в каталоге. Fallback — последний измеренный ответ той же модели, не сумма; summary/смена модели/null usage дают unknown. 4 unit-теста, browser 320px и popup; физический телефон не проверялся, inference не вызывался.

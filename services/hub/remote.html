@@ -97,6 +97,13 @@
     <div id="session-results" class="session-results"></div>
   </dialog>
 
+  <dialog id="image-dialog" class="sheet image-viewer" aria-labelledby="image-title">
+    <div class="sheet-head"><h2 id="image-title">Изображение</h2><button class="icon" data-action="close-image" aria-label="Закрыть изображение">×</button></div>
+    <button id="image-zoom" type="button" aria-pressed="false">Масштаб 100%</button>
+    <p id="image-status" role="status"></p>
+    <div class="image-stage"><img id="image-full" alt="" hidden></div>
+  </dialog>
+
   <dialog id="context-dialog" class="sheet small-sheet" aria-labelledby="context-heading">
     <div class="sheet-head"><h2 id="context-heading">Контекст диалога</h2><button class="icon" data-action="close-context" aria-label="Закрыть">×</button></div>
     <p id="context-value" class="context-value"></p>

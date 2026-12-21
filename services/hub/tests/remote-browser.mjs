@@ -8,11 +8,15 @@ import { createRequire } from 'node:module';
 const { chromium } = createRequire(import.meta.url)(process.env.ENKI_PLAYWRIGHT || 'playwright');
 const assets = new Map([['/remote', ['remote.html', 'text/html']], ['/remote.css', ['remote.css', 'text/css']],
   ['/remote.js', ['remote.js', 'text/javascript']], ['/remote-sync.js', ['remote-sync.js', 'text/javascript']],
-  ...['remote-core.js','remote-navigation.js','remote-activity.js','remote-mobile.css','remote-dictation.js','remote-composer.js','remote-context.js'].map(name => ['/'+name,[name,name.endsWith('.css')?'text/css':'text/javascript']])]);
+  ...['remote-core.js','remote-navigation.js','remote-activity.js','remote-mobile.css','remote-dictation.js','remote-composer.js','remote-context.js','remote-work.js','remote-images.js'].map(name => ['/'+name,[name,name.endsWith('.css')?'text/css':'text/javascript']])]);
+// Keep production image restrictions. Playwright's waitForFunction itself
+// requires eval; allow it only in this isolated fixture, never in production.
+const CSP = (await readFile(new URL('../server.py',import.meta.url),'utf8')).match(/\('Content-Security-Policy',"([^"]+)"\)/)[1].replace("script-src 'self'","script-src 'self' 'unsafe-eval'");
 const now = Date.now();
 const chat = (id, title, directory) => ({ id, title, directory, time: { updated: now } });
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
-const device = (id, name, sessions) => ({ id, name, online: true, updated: now, overview: { version: 'fixture-version', sessions, capabilities: { liveChat: true, attachments: true },
+let previewPNG=PNG;
+const device = (id, name, sessions) => ({ id, name, online: true, updated: now, overview: { version: 'fixture-version', sessions, capabilities: { liveChat: true, attachments: true, remoteImages:true },
   projects: [...new Set(sessions.map(s => s.directory))], settings: { defaultPolicy: 'ask' },
   statuses: {}, providers: { connected: ['fixture','deepseek'], all: [
     { id: 'fixture', models: { fixture: { name: 'Fixture' }, blocked: { name:'Недоступная', access:{state:'unavailable'} } } },
@@ -30,7 +34,7 @@ const server = createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
   if (assets.has(url.pathname)) {
     const [file, type] = assets.get(url.pathname);
-    res.writeHead(200, { 'Content-Type': type }); res.end(await readFile(new URL('../' + file, import.meta.url))); return;
+    res.writeHead(200, { 'Content-Type': type, 'Content-Security-Policy':CSP }); res.end(await readFile(new URL('../' + file, import.meta.url))); return;
   }
   const json = (data, status = 200) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(data)); };
   if (url.pathname === '/health') return offline ? json({ error: 'fixture offline' }, 503) : json({service:'enki-hub',apiVersion:1});
@@ -56,7 +60,15 @@ const server = createServer(async (req, res) => {
     if (command.kind === 'session.create') target.overview.sessions.push(chat('created', 'Новый тестовый чат', command.payload.directory));
     return json({ id: command.id, state: 'queued' });
   }
-  if (url.pathname === '/api/remote/command') return json({ state: 'done', result: { session: { id: 'created' } } });
+  if (url.pathname === '/api/remote/command') {
+    const command=commands.find(c=>c.id===url.searchParams.get('id'));
+    if(command?.kind==='image.read') {
+      assert.equal(command.session,'created');assert.equal(command.payload.message,'image-message');assert.equal(command.payload.part,'image-part');
+      const url='data:image/png;base64,'+previewPNG,offset=command.payload.offset,next=Math.min(url.length,offset+192*1024);
+      return json({id:command.id,state:'done',result:{data:url.slice(offset,next),offset,next,total:url.length,digest:'fixture'}});
+    }
+    return json({ state: 'done', result: { session: { id: 'created' } } });
+  }
   json({ error: 'not found' }, 404);
 });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -220,13 +232,22 @@ try {
   await page.getByText('Компьютер принял команду',{exact:true}).waitFor();
   assert.equal(commands.at(-1).kind,'model.set');
   assert.deepEqual(commands.at(-1).payload.model,{providerID:'deepseek',modelID:'deepseek-flash'});
+  // Visible synthetic screenshot, not a physical phone photo or private file.
+  previewPNG=await page.evaluate(()=>{const canvas=document.createElement('canvas');canvas.width=320;canvas.height=180;const ctx=canvas.getContext('2d');ctx.fillStyle='#365875';ctx.fillRect(0,0,320,180);ctx.fillStyle='#fff';ctx.font='20px sans-serif';ctx.fillText('Проверка изображения',24,90);return canvas.toDataURL('image/png').split(',')[1];});
   // Attachment-only send prepares image and text files in the browser.
   await page.locator('#file-input').setInputFiles([
-    { name: 'screenshot.png', mimeType: 'image/png', buffer: Buffer.from(PNG, 'base64') },
+    { name: 'screenshot.png', mimeType: 'image/png', buffer: Buffer.from(previewPNG, 'base64') },
     { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('Проверка вложения') },
   ]);
   await page.locator('.attachment-chip').nth(1).waitFor();
   assert.equal(await page.locator('.attachment-chip').count(), 2);
+  assert.equal(await page.locator('.attachment-chip img').evaluate(image=>image.decode().then(()=>image.naturalWidth>0,()=>false)),true,'pending thumbnail must load under production CSP');
+  await page.getByRole('button',{name:'Открыть вложение: screenshot.png',exact:true}).click();
+  await page.locator('#image-full').waitFor({state:'visible'});
+  assert.equal(await page.locator('#image-full').evaluate(image=>image.naturalWidth),320);
+  await page.getByRole('button',{name:'Масштаб 100%',exact:true}).click();
+  assert.equal(await page.locator('#image-zoom').getAttribute('aria-pressed'),'true');
+  await page.getByRole('button',{name:'Закрыть изображение',exact:true}).click();
   await openMenu();
   page.once('dialog', dialog => dialog.dismiss());
   await nav.getByRole('button', {name:'Обновить приложение'}).click();
@@ -259,7 +280,7 @@ try {
   await page.getByText('История: Новый тестовый чат').waitFor();
   assert.equal(await prompt.inputValue(),'Черновик после обновления');
   await prompt.fill('');
-  devices[0].overview.capabilities = { liveChat:true, attachments:true };
+  devices[0].overview.capabilities = { liveChat:true, attachments:true, remoteImages:true };
   devices[0].overview.statuses[id] = {type:'busy'};
   preview = [
     '## Итог проверки', '**Проверяю** `файл` <img src=x>', '- Первый пункт', '- Второй пункт', '> Важное замечание',
@@ -358,9 +379,9 @@ try {
     { info: { id: 'error-demo', role: 'assistant', error: { name: 'Error', message: 'Понятная ошибка' } }, parts: [] },
   ];
   await sync(); await page.getByText('Понятная ошибка', { exact: true }).waitFor();
-  assert.equal(await page.locator('.tool-group .tool-work').count(), 3);
-  assert.equal(await page.locator('details.reasoning-work').count(), 1);
-  assert.equal(await page.locator('.tool-group').evaluate(node => node.open), true);
+  assert.equal(await page.locator('.work-thread .tool-work').count(), 3);
+  assert.equal(await page.locator('.work-thread .work-reasoning').textContent(),'Проверяю данные');
+  assert.equal(await page.locator('.work-thread').evaluate(node => node.open), true);
   assert.equal(await page.locator('.tool-work').first().evaluate(node => node.open), true);
   assert.match(await page.locator('.tool-work summary').first().textContent(), /Ошибка.*1,2 с/);
   assert.deepEqual(await page.locator('.tool-work').first().locator('.work-label').allTextContents(), ['Запрос', 'Ошибка']);
@@ -369,6 +390,29 @@ try {
   await page.locator('.tool-work').nth(1).locator('summary').click();
   assert.deepEqual(await page.locator('.tool-work').nth(1).locator('.work-label').allTextContents(), ['Запрос', 'Результат']);
   assert.match(await page.locator('.tool-work').nth(1).textContent(), /ok/);
+  // Multiple adjacent reasoning/tool-only messages become one collapsed row.
+  backlog=[
+    {info:{id:'image-message',role:'user'},parts:[{id:'image-part',type:'file',mime:'image/png',filename:'Отправленная.png'}]},
+    ...['Первое рассуждение','Второе рассуждение','Третье рассуждение'].map((text,i)=>({info:{id:'compact-'+i,role:'assistant',modelID:'fixture'},parts:[{id:'thinking-'+i,type:'reasoning',text}]})),
+    {info:{id:'compact-tool',role:'assistant',modelID:'fixture'},parts:[{id:'compact-call',type:'tool',tool:'read',state:{status:'completed',output:'Готово'}}]},
+  ];
+  await sync();await page.getByText('Рассуждения: 3 · действия: 1',{exact:true}).waitFor();
+  assert.equal(await page.locator('.work-thread').count(),1);
+  assert.equal(await page.locator('.work-thread').evaluate(n=>n.open),false);
+  assert.match(await page.locator('.work-thread > summary').textContent(),/Рассуждения: 3 · действия: 1/);
+  assert.equal(await page.locator('article.assistant .message-role').filter({hasText:/^fixture$/}).count(),1); // no repeated model headings for work
+  await page.locator('.work-thread > summary').click();
+  assert.match(await page.locator('.work-reasoning').textContent(),/Первое рассуждение\n\nВторое рассуждение\n\nТретье рассуждение/);
+  await sync();assert.equal(await page.locator('.work-thread').evaluate(n=>n.open),true);
+  await page.locator('.work-thread > summary').click();
+  if(process.env.ENKI_COMPACT_SCREENSHOT)await page.screenshot({path:process.env.ENKI_COMPACT_SCREENSHOT});
+  const imageReadCount=commands.filter(c=>c.kind==='image.read').length;
+  await page.getByRole('button',{name:'Открыть изображение: Отправленная.png',exact:true}).click();
+  await page.locator('#image-full').waitFor({state:'visible'});
+  assert.equal(await page.locator('#image-full').evaluate(image=>image.naturalWidth),320);
+  assert.equal(commands.filter(c=>c.kind==='image.read').length,imageReadCount+1);
+  if(process.env.ENKI_IMAGE_SCREENSHOT)await page.screenshot({path:process.env.ENKI_IMAGE_SCREENSHOT});
+  await page.getByRole('button',{name:'Закрыть изображение',exact:true}).click();
   for (const width of [320,390,768,1280,1920]) {
     await page.setViewportSize({width,height:720}); assert.equal((await body()).width,width);
     assert(await page.locator('#messages').evaluate(n=>n.clientHeight>200));

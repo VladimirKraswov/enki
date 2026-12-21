@@ -8,7 +8,7 @@ import { sessionDTO, type SessionRecord } from "./sessions/catalog.ts";
 import path from "node:path";
 import { validDirectory } from "./platform/paths.ts";
 import { isModelRef, isReadOnlyOrigin, type CommandRequest, type ModelRef, type PromptPart } from "./protocol.ts";
-import { remoteOverview, remoteDetail } from "./remote/snapshot.ts";
+import { remoteOverview, remoteDetail, readRemoteImage } from "./remote/snapshot.ts";
 import { RemoteSyncTransport, type RemoteCommand } from "./remote/sync.ts";
 import { hubRequest } from "./remote/hub.ts";
 import { handoffModel, remoteTransferModel, transferModelPolicy } from "./remote/transfer-model.ts";
@@ -84,6 +84,7 @@ export class RemoteControl {
   private async execute(command: RemoteCommand, signal: AbortSignal): Promise<unknown> {
     const payload = command.payload;
     switch (command.kind) {
+      case 'image.read': return readRemoteImage(this.runtime,this.record(command).id,payload);
       case "prompt": {
         const record = this.record(command);
         if (isReadOnlyOrigin(record.origin)) throw new Error("Архив доступен только для чтения.");
