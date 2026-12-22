@@ -18,7 +18,7 @@ export type { AppState, UiState, ConnectionState, ConnectionPhase } from './type
 import {taskFailure} from '../diagnostics/incidents';
 import { chooseModel, legacyModelChoice, parseModelId, type ModelChoice } from './modelChoice';
 import {invalidateCapabilities} from "../capabilities/integration";
-import { modelServices, type ModelService } from "../models/services";
+import { isSwitching, modelServices, type ModelService } from "../models/services";
 import type { HubModelServices } from "../models/hub";
 import { hubModelsState, type HubModelsPrefs } from "../models/catalog";
 import { applyCatalog, CatalogBusyAbort, fetchCatalog } from "../hub/modelCatalog";
@@ -2537,7 +2537,11 @@ class Store {
     if (!health.healthy) throw new Error("Нет связи со средой выполнения Enki. Повтори через несколько секунд; если повторяется каждый раз — перезапусти Enki.");
     if (!modelServices.manages(providerID, modelID) && !this.state.connectedProviderIds.includes(providerID))
       throw new Error("Провайдер сейчас недоступен. Проверьте его настройки подключения; пока можно выбрать другую модель.");
-    // New chat / draft or read-only archive: nothing to transition yet.
+    // Only a blank draft has no SDK context to fit first. Never preempt source compaction.
+    if (!session) {
+      await modelServices.warmDraft(providerID,modelID,this.engineIdFor(),signal);
+      if (!current()) return false;
+    }
     if (!session || !directory || this.isLegacySession(session)) { this.commitModelChoice(providerID, modelID, variant); return true; }
     if (this.isRunning(session) || this.queueBusy(session) || this.state.ui.sending) {
       this.commitModelChoice(providerID, modelID, variant);
@@ -2913,6 +2917,8 @@ class Store {
   // its own preflight); the UI only lists and edits them through `taskScheduler()`.
 
   async sendPrompt(text: string, attachments: DraftAttachment[] = [], onProgress: (label: string) => void = () => {}): Promise<boolean> {
+    const routeChoice=this.getModelChoice();
+    if(routeChoice && isSwitching(modelServices.statusFor(routeChoice.providerID,routeChoice.modelID,this.state.activeSessionId??`@draft:${this.state.directory}`,this.engineIdFor()))) return false;
     if (
       !this.engineReady() ||
       !!this.state.connection.statusError ||
@@ -3867,7 +3873,21 @@ class Store {
     }
   }
 
+  private rates = new Map<string,{tps:number;estimated:boolean;at:number}>();
+  decodeRate(session:string,provider:string,id:string){
+    const rate=this.rates.get(JSON.stringify([this.state.prefs.endpoint,this.state.directory,session,provider,id]));
+    return rate && Date.now()-rate.at<(rate.estimated?5000:600000)?rate:undefined;
+  }
   private handleEvent(event: ServerEvent): void {
+    if(event.type==='session.decode'){
+      const p=event.properties;
+      if(typeof p?.sessionID!=='string'||typeof p.providerID!=='string'||typeof p.modelID!=='string'||typeof p.tps!=='number'||!Number.isFinite(p.tps)||p.tps<=0||typeof p.estimated!=='boolean')return;
+      const key=JSON.stringify([this.state.prefs.endpoint,this.state.directory,p.sessionID,p.providerID,p.modelID]);
+      this.rates.delete(key);this.rates.set(key,{tps:p.tps,estimated:p.estimated,at:Date.now()});
+      if(this.rates.size>128)this.rates.delete(this.rates.keys().next().value!);
+      if(p.sessionID===this.state.activeSessionId)this.mutate({ui:{...this.state.ui}});
+      return;
+    }
     if (event.type === "provider.catalog.updated") return; // Global stream owns the catalogue snapshot.
     // An event too large for the wire (e.g. a big attachment in a part) was
     // replaced by a stub: that chat's history is authoritative and re-read.

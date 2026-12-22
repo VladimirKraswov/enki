@@ -1,6 +1,7 @@
 import {AttachmentChip} from "./AttachmentChip";
 import { typingAttributes } from "../input/typing";
 import { RuntimeStartupStatus } from './RuntimeStartupStatus';
+import { localEfforts } from '../state/modelChoice';
 import { modelServices, isSwitching } from "../models/services";
 import { compactModelName } from "../models/display";
 import { availablePickerModels, withCurrentSelection } from "../models/picker";
@@ -261,7 +262,7 @@ export function Composer() {
     setSelection({ providerID, modelID, label, pending: true, error: "" });
     try {
       const variants = store.modelInfo(providerID, modelID)?.variants;
-      await store.selectModel(providerID, modelID, variants?.medium ? "medium" : null, undefined, progress => {
+      await store.selectModel(providerID, modelID, providerID==='local-glimmer'&&variants?.high ? 'high' : variants?.medium ? "medium" : null, undefined, progress => {
         if (selectionScopeRef.current === expected && ticket === selectionTicket.current) setSelection(value => value ? {...value, progress} : value);
       }, resetContext);
       if (selectionScopeRef.current === expected && ticket === selectionTicket.current) setSelection(null);
@@ -274,7 +275,9 @@ export function Composer() {
     }
   };
 
-  const variantOptions = store.effortOptions();
+  const profile=choice&&localEfforts(choice.providerID,choice.modelID);
+  const variantOptions = store.effortOptions().filter(v=>!profile||profile.levels.includes(v));
+  const invalidEffort=!!(profile && choice?.variant && !profile.levels.includes(choice.variant));
 
   useEffect(() => {
     const el = textareaRef.current;
@@ -292,6 +295,7 @@ export function Composer() {
     });
   };
   const send = () => {
+    if (switching || selection?.pending || invalidEffort) return;
     if (zipPending) return;
     if (archive) return;
     const text = store.getDraft();
@@ -349,9 +353,10 @@ export function Composer() {
         </div>
       )}
       {attachmentError && <div className="composer-error" role="alert">{attachmentError}</div>}
-      {switchState && (switching || switchState.error) && <ModelSwitchStatus state={switchState}
+      {!selection?.pending && switchState && (switching || switchState.error) && <ModelSwitchStatus state={switchState}
         modelName={modelList.find(m => m.modelID === (switchState.target_model ?? switchState.active_model))?.label
           ?? compactModelName(switchState.target_model ?? switchState.active_model ?? "Модель")}/>}
+      {invalidEffort && <div className="composer-error" role="alert">Выберите доступный уровень рассуждения для этой модели.</div>}
       {switchError && !switchState?.error && <div className="composer-error" role="alert">{switchError}</div>}
       {attachmentProgress && <div className="workspace-progress" role="status">{attachmentProgress}</div>}
       <PendingCorrections items={pendingCorrections}
@@ -391,7 +396,7 @@ export function Composer() {
           placeholder="Работайте с Enki"
           {...typingAttributes(s.prefs?.typing)}
           value={draft}
-          disabled={s.ui.workspacePreparing}
+          disabled={s.ui.workspacePreparing || switching || !!selection?.pending}
           onChange={(e) => store.setDraft(e.target.value)}
           // An IME composition is never sent to (or overwritten by) the shared plugin draft.
           onCompositionStart={() => activePluginUi.setComposing(true)}
@@ -428,7 +433,7 @@ export function Composer() {
               addFiles(Array.from(event.currentTarget.files ?? []), chooserScope.current ?? scope);
               chooserScope.current = null; event.currentTarget.value = "";
             }}/>
-            <button className="composer-plus" type="button" disabled={s.ui.sending} aria-label="Приложить файлы" title="Приложить файлы" onClick={openChooser}><Icon name="file" size={18}/></button>
+            <button className="composer-plus" type="button" disabled={s.ui.sending || switching || !!selection?.pending} aria-label="Приложить файлы" title="Приложить файлы" onClick={openChooser}><Icon name="file" size={18}/></button>
             <button className="btn small composer-finish-goal" type="button" aria-pressed={finishEnabled}
               title="Агент составит план и продолжит по нему без таймера. Действует только для этого сообщения."
               disabled={s.ui.sending || s.ui.workspacePreparing}
@@ -485,12 +490,13 @@ export function Composer() {
             <SelectMenu
               label="Усилие рассуждения"
               className="composer-effort-picker"
-              value={choice?.variant ?? ""}
+              disabled={switching || !!selection?.pending}
+              value={choice?.variant ?? profile?.initial ?? ""}
               options={[
-                { value: "", label: "По умолчанию" },
+                ...(profile?[]:[{ value: "", label: "По умолчанию" }]),
                 ...variantOptions.map((v) => ({
                   value: v,
-                  label: v.charAt(0).toUpperCase() + v.slice(1),
+                  label: v==='xhigh'?'XHigh':v.charAt(0).toUpperCase() + v.slice(1),
                 })),
               ]}
               onChange={(v) =>
@@ -505,7 +511,7 @@ export function Composer() {
           )}
           </div>
           <div className="composer-actions">
-          <VoiceInput disabled={!connected || s.ui.workspacePreparing} onActiveChange={setVoiceActive} />
+          <VoiceInput disabled={!connected || switching || !!selection?.pending || s.ui.workspacePreparing} onActiveChange={setVoiceActive} />
           {((running && session) || s.ui.sending) && (
             <button
               className="stop-btn"
@@ -521,7 +527,7 @@ export function Composer() {
             aria-label={queueEdit ? "Применить изменения" : running ? "Добавить в очередь" : "Send prompt"}
             title={queueEdit ? "Применить изменения к запросу в очереди" : undefined}
             disabled={
-              archive ||
+              archive || switching || !!selection?.pending || invalidEffort ||
               (!queueEdit && !connected) ||
               zipPending || finishWithoutGoal || (!draft.trim() && !attachments.length && !kept.length) ||
               s.ui.sending ||
@@ -558,7 +564,7 @@ export function Composer() {
             ? "Без проекта"
             : s.directory ? pathBasename(s.directory) : undefined}
         </span>
-        <ContextMeter />
+        <ContextMeter blocked={switching || !!selection?.pending}/>
         {s.activeSessionId && <button className="browser-task-toggle" aria-label="Браузерная задача" aria-pressed={store.browserTaskActive()} disabled={running || s.ui.sending}
           title="Отдельный профиль: меньше рассуждений для обычных действий; усилие можно изменить вручную. Разрешения агента сохраняются."
           onClick={() => store.setBrowserTask(!store.browserTaskActive())}><Icon name="browser" size={13}/>{store.browserTaskActive() ? "Браузер · профиль" : "Браузерная задача"}</button>}

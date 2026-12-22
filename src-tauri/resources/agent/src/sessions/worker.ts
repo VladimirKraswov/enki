@@ -535,7 +535,7 @@ export class SessionWorker {
         // The SDK can settle more than once within an Enki command. The
         // command publishes idle after any recovery and its final outcome.
         if (out.type === "session.idle" && this.activeCommand) continue;
-        const transient = out.type === "message.part.delta" || out.type === "session.sdk_queue"
+        const transient = out.type === 'session.decode' || out.type === "message.part.delta" || out.type === "session.sdk_queue"
           || (out.type === "message.part.updated" && (out.properties.part as { type?: string; state?: { status?: string } } | undefined)?.type === "reasoning")
           || event.type === "tool_execution_update";
         publish(out, transient);
@@ -590,6 +590,8 @@ export class SessionWorker {
   /** Apply the command's exact model and effort before the SDK sees the prompt. */
   private async select(model: ModelRef, epoch = this.operationEpoch): Promise<void> {
     const current = this.session.model;
+    if (!model.variant && model.providerID==='local-glimmer' && model.modelID==='muse-glimmer-1.5-30b-nvfp4') model={...model,variant:'high'};
+    if (!model.variant && model.providerID==='local-qwen' && model.modelID==='qwen38-flash-next') model={...model,variant:'medium'};
     if (current?.provider !== model.providerID || current?.id !== model.modelID) {
       const target = findModel(this.deps.modelRuntime, model.providerID, model.modelID);
       if (!target) throw new Error(`Модель ${model.providerID}/${model.modelID} не найдена в каталоге Pi.`);
@@ -1023,6 +1025,9 @@ export class SessionWorker {
       throw new ContextTransitionError("cancelled", `${note}Подготовка отменена; модель не переключена, запрос не отправлен.`, [], result.compacted);
     };
     const original = { providerID: target.providerID, modelID: target.modelID };
+    const levels=target.providerID==='local-glimmer'&&target.modelID==='muse-glimmer-1.5-30b-nvfp4'?['low','medium','high','xhigh']:
+      target.providerID==='local-qwen'&&target.modelID==='qwen38-flash-next'?['low','medium','xhigh']:null;
+    if(levels&&target.variant&&!levels.includes(target.variant))throw new ContextTransitionError('variant_unavailable','Выберите доступный уровень рассуждения для этой модели. Запрос не отправлен.');
     // A detached browser startup can register tools AFTER before_agent_start
     // captured the system prompt. The first turn then has an old preamble,
     // the next a new one: the entire KV prefix is lost. Finish discovery here,

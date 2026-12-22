@@ -20,7 +20,7 @@ function fixture(goal?: FinishGoal) {
 it('submits a new project with no existing folder or session; a conflicting request never sends',async()=>{
  const f=fixture();
  await f.tool.execute('new',{ action:'create-project', recipient:'mac2', projectName:'Литор', text:'fixture' });
- expect(f.requests.at(-1)).toMatchObject({path:'remote/command',body:{id:'new',device:'mac2',session:null,kind:'session.create',payload:{projectName:'Литор',prompt:'fixture',model:{providerID:'local-qwen',modelID:'qwen38-flash-next',variant:'medium'}}}});
+ expect(f.requests.at(-1)).toMatchObject({path:'remote/command',body:{id:'new',device:'mac2',session:null,kind:'session.create',payload:{projectName:'Литор',prompt:'fixture',model:{providerID:'local-glimmer',modelID:'muse-glimmer-1.5-30b-nvfp4',variant:'high'}}}});
  await expect(f.tool.execute('wrong',{action:'create-project',recipient:'mac2',recipientSession:'old',projectName:'Литор',text:'fixture'})).rejects.toThrow('не допускаются');
  await expect(f.tool.execute('wrong',{action:'prompt',recipient:'mac2',recipientSession:'old',projectName:'Литор',text:'fixture'})).rejects.toThrow('только для');
  expect(f.requests.filter(r=>r.path==='remote/command')).toHaveLength(1);
@@ -114,7 +114,7 @@ it("routes session.create and prompt through the receiving Runtime dispatcher, n
   await f.tool.execute("c1", { action: "create-session", recipient: "mac2", directory: "/proj", text: "Привет" });
   const create = f.requests.find(p => p.path === "remote/command");
   expect(create?.body).toMatchObject({ device: "mac2", session: null, kind: "session.create",
-    payload: { directory: "/proj", prompt: "Привет", model: {providerID:"local-qwen",modelID:"qwen38-flash-next",variant:"medium"} } });
+    payload: { directory: "/proj", prompt: "Привет", model: {providerID:"local-glimmer",modelID:"muse-glimmer-1.5-30b-nvfp4",variant:"high"} } });
   await f.tool.execute("c2", { action: "prompt", recipient: "mac2", recipientSession: "sess", text: "Продолжи",
     model: JSON.stringify({ providerID: "sender", modelID: "paid" }) });
   const prompt = f.requests.filter(p => p.path === "remote/command")[1];
@@ -126,7 +126,7 @@ it("falls back only to the free route when the exact target chat has no model", 
   const f = fixture();
   await f.tool.execute("c", { action: "prompt", recipient: "mac2", recipientSession: "unset", text: "Без модели" });
   const prompt = f.requests.find(p => p.path === "remote/command");
-  expect(prompt?.body).toMatchObject({ kind: "prompt", payload: { text: "Без модели", model: {providerID:"local-qwen",modelID:"qwen38-flash-next"} } });
+  expect(prompt?.body).toMatchObject({ kind: "prompt", payload: { text: "Без модели", model: {providerID:"local-glimmer",modelID:"muse-glimmer-1.5-30b-nvfp4",variant:"high"} } });
   await expect(f.tool.execute("missing", {action:"prompt", recipient:"mac2", recipientSession:"missing", text:"Не отправлять"})).rejects.toThrow("Ничего не отправлено");
   expect(f.requests.filter(p => p.path === "remote/command")).toHaveLength(1);
 });

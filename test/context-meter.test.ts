@@ -14,6 +14,7 @@ vi.mock("../src/state/store", () => ({
     engineIdFor: () => "pi", isRunning: () => fake.running,
     conversation: () => ({ capabilities: { compaction: true } }),
     compactSession: fake.compact,
+    decodeRate: () => ({tps:79.5,estimated:true}),
     contextInfo: () => ({ limit: 262144, threshold: 229376, used: 1000, percent: 0, auto: false, compacting: false }),
     getModelChoice: () => fake.provider,
     modelInfo: () => fake.model,
@@ -29,6 +30,15 @@ import { ModelContextSettings } from "../src/components/ModelContextSettings";
 function showSettings() { act(() => root.render(createElement(ModelContextSettings))); }
 let root: Root;
 afterEach(() => { if (root) act(() => root.unmount()); document.body.innerHTML = ""; vi.unstubAllGlobals(); fake.running = false; fake.provider = null; fake.limit = undefined; fake.windows = null; fake.quota = null; vi.clearAllMocks(); });
+it('shows estimated tokens per second and locks compaction while switching',()=>{
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  fake.provider={providerID:'local-glimmer',modelID:'muse-glimmer-1.5-30b-nvfp4'};
+  root=createRoot(document.body.appendChild(document.createElement('div')));
+  act(()=>root.render(createElement(ContextMeter,{blocked:true})));
+  expect(document.querySelector('.decode-rate')?.textContent).toBe('≈79,5 ток/с');
+  act(()=>document.querySelector<HTMLButtonElement>('.context-trigger')!.click());
+  expect([...document.querySelectorAll('button')].find(b=>b.textContent==='Сжать сейчас')?.disabled).toBe(true);
+});
 it("offers native compaction for an idle Pi chat and keeps it disabled while running", () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });

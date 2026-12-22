@@ -60,7 +60,7 @@ it("preserves the existing chat's current model and variant even if the sender s
   expect(f.create).not.toHaveBeenCalled();
 });
 
-it("uses only Flash Next when the existing chat has no model and preserves explicit direct remote-control selection", async () => {
+it("uses only Glimmer when the existing chat has no model and preserves explicit direct remote-control selection", async () => {
   const f = fixture(null);
   await f.execute({id:"prompt", kind:"prompt", session:"existing", payload:{text:"task", modelPolicy:policy}});
   await f.execute({id:"direct", kind:"prompt", session:"existing", payload:{text:"task", model:paid}});

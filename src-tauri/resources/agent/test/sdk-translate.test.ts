@@ -3,6 +3,18 @@
 // durable ids, tool results completing their call, error/abort/retry status,
 // reasoning, non-text tool output and unknown events. Written, NOT RUN.
 import { describe, expect, it, vi } from "vitest";
+it('measures decode from the first assistant delta, excluding prefill and tool gaps',()=>{
+ const t=new StreamTranslator('rate');const clock=vi.spyOn(performance,'now').mockReturnValue(0);
+ const msg={role:'assistant',model:'m',provider:'p',content:[],usage:{output:201},stopReason:'stop'};
+ const delta=()=>t.translate({type:'message_update',assistantMessageEvent:{type:'thinking_delta',delta:'a'.repeat(400),contentIndex:0}} as never);
+ try{
+  t.translate({type:'message_start',message:msg} as never);clock.mockReturnValue(10000);delta();clock.mockReturnValue(11500);
+  expect(delta()).toContainEqual(expect.objectContaining({type:'session.decode',properties:expect.objectContaining({estimated:true})}));
+  clock.mockReturnValue(12000);expect(t.translate({type:'message_end',message:msg} as never)).toContainEqual({type:'session.decode',properties:{sessionID:'rate',modelID:'m',providerID:'p',tps:100,estimated:false}});
+  clock.mockReturnValue(42000);t.translate({type:'message_start',message:msg} as never);
+  expect(t.translate({type:'message_end',message:msg} as never).some(e=>e.type==='session.decode')).toBe(false);
+ }finally{clock.mockRestore();}
+});
 import type { MessagePartDTO, ServerEventDTO } from "../src/protocol.ts";
 import type { SdkEntry } from "../src/sdk/adapter.ts";
 import { boundedDetails, entriesPage, entriesToMessages, pageMessages, toolOutputText } from "../src/sdk/history.ts";

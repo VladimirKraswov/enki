@@ -46,6 +46,15 @@ export class StreamTranslator {
   private historyRevision = 0;
   private liveAssistant: string | null = null;
   private preview = '';
+  private decodeStart: number | null = null;
+  private decodeChars = 0;
+  private decodeReported = 0;
+  private decodeModel?: {providerID:string;modelID:string};
+  private rate(now:number, tokens:number, estimated:boolean):ServerEventDTO[] {
+    if(!this.decodeModel || this.decodeStart===null || now-this.decodeStart<250 || !(tokens>1))return [];
+    const tps=Math.round((tokens-1)*10000/(now-this.decodeStart))/10;
+    return Number.isFinite(tps)&&tps>0?[{type:'session.decode',properties:{sessionID:this.sessionID,...this.decodeModel,tps,estimated}}]:[];
+  }
   private running = new Map<string,string>();
   // Bounded evidence for the same LAN owner UI as desktop. Never include
   // partial model arguments, thinking text, attachments or tool metadata.
@@ -104,8 +113,17 @@ export class StreamTranslator {
         return [{ type: "session.idle", properties: { sessionID: this.sessionID } }];
       case "message_start":
         return this.onMessageStart(event.message);
-      case "message_update":
-        return this.onDelta(event.assistantMessageEvent);
+      case "message_update": {
+        const d=event.assistantMessageEvent, events=this.onDelta(d);
+        if(this.liveAssistant && (d.type==='text_delta'||d.type==='thinking_delta'||d.type==='toolcall_delta')&&d.delta){
+          const now=performance.now();this.decodeStart??=now;
+          this.decodeChars+=d.delta.length;
+          if(now-this.decodeStart>=1000&&now-this.decodeReported>=1200){
+            this.decodeReported=now;events.push(...this.rate(now,this.decodeChars/4,true));
+          }
+        }
+        return events;
+      }
       case "message_end":
         return this.onMessageEnd(event.message);
       case "entry_appended":
@@ -167,6 +185,8 @@ export class StreamTranslator {
     this.liveAssistant = id;
     this.thinking.clear();
     const assistant = message as SdkAssistantMessage;
+    this.decodeStart=null;this.decodeChars=this.decodeReported=0;
+    this.decodeModel={providerID:assistant.provider,modelID:assistant.model};
     return [{ type: "message.updated", properties: { info: { id, sessionID: this.sessionID, role: "assistant",
       time: { created: Date.now() }, providerID: assistant.provider, modelID: assistant.model } } }];
   }
@@ -219,6 +239,8 @@ export class StreamTranslator {
       providerID: assistant.provider, modelID: assistant.model, tokens: tokensOf(assistant.usage), cost: assistant.usage?.cost?.total,
       finish: finishOf(assistant), ...(assistant.stopReason === "error" ? { error: { name: "ProviderError", message: assistant.errorMessage || "Модель завершила ответ ошибкой." } } : {}),
     } } }];
+    events.push(...this.rate(performance.now(),assistant.usage?.output??0,false));
+    this.decodeStart=null;
     if (assistant.stopReason === "error") this.hooks.onError?.(assistant.errorMessage || "Модель завершила ответ ошибкой.");
     return events;
   }

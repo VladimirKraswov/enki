@@ -20,7 +20,8 @@ const CACHE = "arvela.model-coordinator.v1";
 /**
  * Display + explicit probes of the Hub model catalog. The Enki Runtime owns
  * Hub readiness and the WHOLE-TURN reservation (runtime models/hub.ts); the
- * window never prepares, renews or releases a lease. Reservations an older
+ * window never takes a run lease. An explicit blank-draft choice can warm
+ * a route with a select-only ticket; startup and observation cannot. Reservations an older
  * window cached in localStorage are ignored (the Hub expires them) and never
  * start native control just because the UI loaded.
  */
@@ -39,7 +40,11 @@ export class HubModelServices {
   private emit() { this.listeners.forEach(fn => fn()); }
   configuredRoutes(): readonly HubRoute[] { return this.routes; }
   configured() { return this.enabled; }
-  connectionChanged() { this.generation++; this.refreshing = undefined; this.recoveries.clear(); }
+  private shared = new Map<string,SwitchStatus>();
+  private warming = new Set<string>();
+  private timer?: ReturnType<typeof setTimeout>;
+  private observing = false;
+  connectionChanged() { this.generation++; this.refreshing = undefined; this.recoveries.clear(); this.shared.clear(); this.warming.clear(); this.states.clear(); this.routes=[]; this.knownRoutes=[]; this.scope=''; this.emit(); }
   /** A model the Hub has ever routed stays Hub-owned for display (never "direct"). */
   route(providerID: string, modelID: string, agent?: string) {
     return [...this.routes, ...this.knownRoutes].find(r => r.providerID === providerID && r.modelID === modelID && (!agent || r.agent === agent));
@@ -47,7 +52,7 @@ export class HubModelServices {
   status(providerID: string, modelID: string, context?: string, agent?: string) {
     const route = this.route(providerID, modelID, agent);
     if (!route) return;
-    const state = this.states.get(this.stateKey(route, context));
+    const state = this.shared.get(route.service) ?? this.states.get(this.stateKey(route, context));
     const notices = [...this.recoveries.values()];
     const detail = notices[notices.length - 1];
     return detail ? {schema: 1 as const, operation_id: null, active_model: null, target_model: route.target,
@@ -104,9 +109,72 @@ export class HubModelServices {
     this.knownRoutes = [...this.knownRoutes.filter(old => !catalog.routes.some(r => r.providerID === old.providerID && r.modelID === old.modelID && r.agent === old.agent)), ...catalog.routes];
     this.routes = catalog.routes; this.save(); this.emit();
   }
-  /** Reads the catalog once; there is no renewal timer (the runtime holds leases). */
-  start() { void this.refresh().catch(() => {}); }
-  dispose() { /* Nothing periodic to stop. */ }
+  // Inspect shared GPUs only. No run ticket, load, reconnect replay or per-chat polling.
+  start() {
+    if(this.observing)return;
+    this.observing=true;
+    const tick=async()=>{
+      if(!this.observing)return;
+      const generation=this.generation;
+      const seen=new Set<string>();
+      for(const route of this.routes){
+        const {service,providerID,modelID,agent}=route;
+        if(service!=='rtx5090'||seen.has(service)||this.warming.has(service))continue;
+        seen.add(service);
+        const before=this.shared.get(service);
+        const current=()=>generation===this.generation&&this.observing&&!this.warming.has(service)&&before===this.shared.get(service);
+        try{
+          const state=await this.transport.request<SwitchStatus>('inspect',{providerID,modelID,agent},this.scope);
+          if(!current())continue;
+          if(!validStatus(state))throw Error('status');
+          if(['loading','warming','unloading','draining'].includes(state.phase)&&!state.ready){
+            this.shared.set(service,{...state,detail:'Общая видеокарта. Отправка возобновится после проверки модели.'});this.emit();
+          }else if(state.ready&&state.phase==='ready'&&state.active_model===state.target_model&&this.routes.some(r=>r.service===service&&r.target===state.active_model)){
+            if(this.shared.delete(service))this.emit();
+          }else if(state.phase==='failed'){
+            this.shared.set(service,{...state,error:state.error||'Модель не загрузилась. Повторите выбор.'});this.emit();
+          }
+        }catch{if(current()&&before&&!before.ready){this.shared.set(service,{...before,phase:'reconnecting',detail:'Ожидаем подтверждение от Hub…'});this.emit();}}
+      }
+      if(this.observing)this.timer=setTimeout(tick,this.shared.size?1200:3500);
+    };
+    void this.refresh().catch(()=>{}).then(tick);
+  }
+  dispose() { this.observing=false;clearTimeout(this.timer);this.connectionChanged(); }
+  async warmDraft(providerID:string,modelID:string,agent:string,signal?:AbortSignal){
+    const route=this.routes.find(r=>r.agent===agent&&r.providerID===providerID&&r.modelID===modelID);
+    if(!route||route.service!=='rtx5090')return;
+    const {service,target}=route,scope=this.scope,generation=this.generation;
+    if(this.warming.has(service))throw Error('Уже идёт выбор модели.');
+    this.warming.add(service);
+    const start=Date.now();let ticket:string|null=null,confirmed=false;
+    this.shared.set(service,{schema:1,phase:'checking',active_model:null,target_model:target,ready:false,operation_id:null,elapsed_seconds:0,active_requests:0,error:null,loader:null});this.emit();
+    const guard=()=>{signal?.throwIfAborted();if(generation!==this.generation||Date.now()-start>32*60_000)throw Error('Подтверждение Hub не получено.');};
+    try{
+      guard();let state=await this.transport.request<SwitchStatus>('prepare',{providerID,modelID,agent,requestKey:crypto.randomUUID(),mode:'select'},scope);
+      for(;;){
+        if(!validStatus(state)||!state.operation_id||state.target_model!==target||(ticket&&ticket!==state.operation_id))throw Error('Hub вернул другую заявку.');
+        ticket=state.operation_id;guard();
+        if(state.error||state.phase==='failed')throw Error(state.error||'Не удалось загрузить модель.');
+        if(state.ready){
+          if(state.phase!=='ready'||state.active_model!==target)throw Error('Hub подтвердил другую модель.');
+          confirmed=true;ticket=null;return;
+        }
+        this.shared.set(service,state);this.emit();
+        await new Promise(resolve=>setTimeout(resolve,800));guard();
+        state=await this.transport.request<SwitchStatus>('status',{ticket},scope);
+      }
+    }finally{
+      if(ticket)await this.transport.request('release',{ticket},scope).catch(()=>{});
+      if(generation===this.generation){
+        this.warming.delete(service);
+        const last=this.shared.get(service);
+        if(confirmed||!last)this.shared.delete(service);
+        else this.shared.set(service,{...last,phase:'reconnecting',detail:'Ожидаем подтверждение от Hub…'});
+        this.emit();
+      }
+    }
+  }
   /** Explicit, read-only readiness probe of one routed model ("inspect" never reserves). */
   async check(providerID: string, modelID: string, agent: string) {
     await this.refresh();

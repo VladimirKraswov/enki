@@ -15,17 +15,19 @@ function ResetContext({ sessionId, disabled, close }: { sessionId: string; disab
     </div>
   </div> : <button className="btn small" disabled={disabled} onClick={() => setConfirm(true)}>Сбросить контекст</button>;
 }
-export function ContextMeter() {
+export function ContextMeter({blocked=false}:{blocked?:boolean}={}) {
   const ref = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const { activeSessionId, ui } = useAppState();
   const c = store.contextInfo(), choice = store.getModelChoice();
+  const rate=activeSessionId && choice ? store.decodeRate(activeSessionId,choice.providerID,choice.modelID):undefined;
+  const speed=rate?`${rate.estimated?'≈':''}${rate.tps.toLocaleString('ru-RU')} ток/с`:'';
   const fallback = c.source === 'fallback' || (choice && store.modelInfo(choice.providerID, choice.modelID)?.limit?.contextIsDefault);
   const origin = c.source === 'profile' ? 'Профиль' : c.source === 'catalog' ? 'Каталог' : fallback ? 'Резервное окно' : 'Контекст';
   const budgetHint = c.limit && c.auto ? `${origin}: ${n(c.limit)} · Резерв: ${n(c.reserve)} · Порог: ${n(c.threshold)}` : origin;
   const title = `Контекст: ${n(c.used)} / ${n(c.limit)} токенов${fallback ? ' (резервное окно)' : ''}`;
   return <div className="context-meter">
-    <button ref={ref} className="context-trigger" aria-label={title} title={title}
+    <button ref={ref} className="context-trigger" aria-label={speed?`${title} · ${speed}`:title} title={title}
       aria-expanded={open} aria-haspopup="dialog" onClick={() => setOpen(!open)}>
       <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
         <circle cx="12" cy="12" r="9" fill="none" stroke="var(--border)" strokeWidth="2.5"/>
@@ -34,20 +36,22 @@ export function ContextMeter() {
           strokeDasharray={`${c.percent * 0.5655} 56.55`}/>
       </svg>
       <span>{c.compacting ? 'Сжатие…' : c.used === null || !c.limit ? 'Контекст' : `${c.percent}%`}</span>
+      {rate && <span className="decode-rate" aria-label={`Генерация: ${speed}`}>{speed}</span>}
     </button>
     {open && <FloatingPopover anchor={ref.current} className="context-popover" role="dialog"
       label="Контекст диалога" onClose={() => setOpen(false)}>
       <div className="kv"><span>{fallback ? 'Резервное окно' : 'Контекст'}</span><b>{n(c.used)} / {n(c.limit)}</b></div>
+      {rate && <div className="kv"><span>{rate.estimated?'Оценка по символам':'Последняя генерация'}</span><b>{speed}</b></div>}
       <div className="kv" title={budgetHint}><span>Автосжатие</span><b>{!c.auto ? 'Выключено' : c.limit ? `при ${Math.round(c.threshold / c.limit * 100)}%` : 'Включено'}</b></div>
       <div className="btn-row">
         {store.conversation().capabilities.compaction && <button className="btn small"
-          disabled={!activeSessionId || store.isRunning() || c.compacting}
+          disabled={blocked || !activeSessionId || store.isRunning() || c.compacting}
           title={store.isRunning() ? 'Дождитесь завершения ответа' : 'Создать выжимку, сохранив переписку'}
           onClick={() => activeSessionId && void store.compactSession(activeSessionId)}>Сжать сейчас</button>}
         <button className="btn small" onClick={() => { setOpen(false); store.setUi({settingsOpen:true, openModelContext:true}); }}>Настройки</button>
       </div>
       {activeSessionId && store.conversation().capabilities.compaction && <div className="btn-row">
-        <ResetContext key={activeSessionId} sessionId={activeSessionId} disabled={store.isRunning() || !!ui?.sending} close={() => setOpen(false)} />
+        <ResetContext key={activeSessionId} sessionId={activeSessionId} disabled={blocked || store.isRunning() || !!ui?.sending} close={() => setOpen(false)} />
       </div>}
     </FloatingPopover>}
   </div>;

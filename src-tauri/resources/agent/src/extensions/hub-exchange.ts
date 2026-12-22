@@ -19,7 +19,7 @@ const parameters = Type.Object({
   projectQuery: Type.Optional(Type.String({ maxLength: 4096, description: 'Точное имя или путь существующего проекта для resolve-target.' })),
   sessionTitle: Type.Optional(Type.String({ maxLength: 300, description: 'Точное название или ID существующего чата для resolve-target.' })),
   projectName: Type.Optional(Type.String({ maxLength: 120, description: "Имя новой папки проекта, без пути. Только create-project." })),
-  model: Type.Optional(Type.String({ maxLength: 400, description: "Устаревшее поле. Не указывайте: новый чат использует локальную Qwen Flash Next, существующий — свою модель." })),
+  model: Type.Optional(Type.String({ maxLength: 400, description: "Устаревшее поле. Не указывайте: новый чат использует локальную Muse Glimmer 1.5 High, существующий — свою модель." })),
   id: Type.Optional(Type.String({ maxLength: 64, description: "Message, change receipt or remote command ID." })),
   after: Type.Optional(Type.Integer({ minimum: 0 })),
   code: Type.Optional(Type.String({ maxLength: 80 })),

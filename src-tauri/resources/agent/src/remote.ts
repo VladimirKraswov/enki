@@ -81,7 +81,7 @@ export class RemoteControl {
   private verifyTransferModel(model: ModelRef): void {
     if (!findModel(this.runtime.modelRuntime, model.providerID, model.modelID))
       throw new Error(model.providerID === remoteTransferModel.providerID && model.modelID === remoteTransferModel.modelID
-        ? "На получателе недоступна локальная Qwen Flash Next. Другая модель не выбрана."
+        ? "На получателе недоступна локальная Muse Glimmer 1.5. Другая модель не выбрана."
         : "Модель выбранного чата недоступна на получателе. Другая модель не выбрана.");
   }
 

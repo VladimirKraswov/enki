@@ -155,6 +155,11 @@ export class ModelServices {
   }
   hubRoutes() { return this.hub?.configuredRoutes() ?? []; }
   async refreshHub() { await this.hub?.refresh(); }
+  async warmDraft(providerID:string,modelID:string,agent:string,signal?:AbortSignal) {
+    if(!this.hub||!['local-glimmer','local-qwen','local-qwen-next'].includes(providerID))return;
+    if(!this.hub.route(providerID,modelID,agent))await this.hub.refresh();
+    await this.hub.warmDraft(providerID,modelID,agent,signal);
+  }
   private catalogs = new Map<string, ServiceModel[]>();
   private keys = new Map<string, string>();
   private flights = new Map<
