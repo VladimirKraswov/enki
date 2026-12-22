@@ -15,6 +15,7 @@ vi.mock("../src/state/store", () => ({
     conversation: () => ({ capabilities: { compaction: true } }),
     compactSession: fake.compact,
     decodeRate: () => ({tps:79.5,estimated:true}),
+    modelPerformance:()=>({prefill:4820,ttft:2.3,reused:94,fresh:12386,accepted:4.8,proposed:15,used:30515,total:32768,load:98,watts:518,temp:74}),
     contextInfo: () => ({ limit: 262144, threshold: 229376, used: 1000, percent: 0, auto: false, compacting: false }),
     getModelChoice: () => fake.provider,
     modelInfo: () => fake.model,
@@ -37,7 +38,11 @@ it('shows estimated tokens per second and locks compaction while switching',()=>
   act(()=>root.render(createElement(ContextMeter,{blocked:true})));
   expect(document.querySelector('.decode-rate')?.textContent).toBe('≈79,5 ток/с');
   act(()=>document.querySelector<HTMLButtonElement>('.context-trigger')!.click());
+  const panel=document.querySelector('.context-popover')!.textContent!.replace(/\s/g,'');
+  for(const field of ['Glimmer1.5','4820ток/с','≈79,5ток/с','2,3с','94%','12386','4,8/15','29,8/32ГиБ','98%','518Вт','74°C'])expect(panel).toContain(field);
   expect([...document.querySelectorAll('button')].find(b=>b.textContent==='Сжать сейчас')?.disabled).toBe(true);
+  fake.provider={providerID:'local-qwen',modelID:'qwen38-flash-next'};act(()=>root.render(createElement(ContextMeter,{blocked:false})));
+  expect(document.querySelector('.model-metrics')).toBeNull();expect(document.body.textContent).not.toContain('518 Вт');
 });
 it("offers native compaction for an idle Pi chat and keeps it disabled while running", () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);

@@ -318,7 +318,11 @@ export class SessionWorker {
           if(!instance.workProgress)return;
           return { work: instance.workProgress, last: instance.runFacts.last,version:task?.data.version };
         })] },
-      inference: { supported: model => deps.promptProgress?.(model) === true, update: inference => {
+      inference: { supported: model => deps.promptProgress?.(model) === true,
+        metrics(model,sample,requestID){
+          if(!instance||instance.closed||instance.invalidating||!instance.busy()||instance.stopRequested)return;
+          deps.journal.append(record.directory,record.id,{type:'session.performance',properties:{sessionID:record.id,providerID:model.provider,modelID:model.id,requestID,sample}},true);
+        }, update: inference => {
         if (!instance || instance.closed || instance.invalidating || !instance.busy()) return;
         instance.status = { type: 'busy', inference: { ...inference, ...(instance.session.isCompacting ? { task: 'compaction' as const } : {}) } };
         deps.journal.append(record.directory, record.id, { type: 'session.status', properties: { sessionID: record.id, status: instance.status } }, true);

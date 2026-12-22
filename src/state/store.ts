@@ -1,4 +1,5 @@
 import { recoveryText, requestModelTransition, transitionText, type ContextTransitionProgress, type TransitionRecovery } from "./modelTransition";
+import {parseStats,type PerformanceStats} from './performance';
 import {McpNotices} from '../capabilities/notices';
 import { isMcpStartupNotice } from '../capabilities/recovery';
 import type { RuntimeServerStatus } from '../capabilities/registry';
@@ -3873,12 +3874,31 @@ class Store {
     }
   }
 
+  private inferenceStats=new Map<string,{requestID:string;at:number;data:PerformanceStats}>();
+  modelPerformance(session:string,provider:string,id:string){
+    const entry=this.inferenceStats.get(JSON.stringify([this.state.prefs.endpoint,this.state.directory,session,provider,id]));
+    return entry&&Date.now()-entry.at<600000?entry.data:undefined;
+  }
   private rates = new Map<string,{tps:number;estimated:boolean;at:number}>();
   decodeRate(session:string,provider:string,id:string){
     const rate=this.rates.get(JSON.stringify([this.state.prefs.endpoint,this.state.directory,session,provider,id]));
     return rate && Date.now()-rate.at<(rate.estimated?5000:600000)?rate:undefined;
   }
   private handleEvent(event: ServerEvent): void {
+    if(event.type==='session.performance'){
+      const p=event.properties;
+      if(typeof p?.sessionID!=='string'||p.providerID!=='local-glimmer'||p.modelID!=='muse-glimmer-1.5-30b-nvfp4'||typeof p.requestID!=='string'||!p.requestID||p.requestID.length>128)return;
+      const sample=parseStats(p.sample);if(!sample)return;
+      const key=JSON.stringify([this.state.prefs.endpoint,this.state.directory,p.sessionID,p.providerID,p.modelID]);
+      const old=this.inferenceStats.get(key);
+      if(!Object.keys(sample).length)this.rates.delete(key);
+      else if(old&&old.requestID!==p.requestID)return;
+      this.inferenceStats.delete(key);
+      this.inferenceStats.set(key,{at:Date.now(),requestID:p.requestID,data:sample});
+      if(this.inferenceStats.size>128)this.inferenceStats.delete(this.inferenceStats.keys().next().value!);
+      if(p.sessionID===this.state.activeSessionId)this.mutate({ui:{...this.state.ui}});
+      return;
+    }
     if(event.type==='session.decode'){
       const p=event.properties;
       if(typeof p?.sessionID!=='string'||typeof p.providerID!=='string'||typeof p.modelID!=='string'||typeof p.tps!=='number'||!Number.isFinite(p.tps)||p.tps<=0||typeof p.estimated!=='boolean')return;

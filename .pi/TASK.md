@@ -1,3 +1,7 @@
+# TASK — 2.0.328
+
+Glimmer per-request vLLM metrics via SDK stream observer; opt-in gateway SSE comments with numeric NVML samples. Request/session-scoped transient display in context popover. Checked live Pi stream and isolated dark/light Chromium, compact button, typechecks and targeted tests. No credential/config files shipped.
+
 # TASK — 2.0.327
 
 Bound finish to accepted scope. Reproduced an extra file write after continue with all steps complete. Fence provider tools and execution before settlement, preserve task verification, allow one reporting pass without a plan. 41 targeted tests including SDK, multi-window, steering and pending Hub. No owner session replay.

@@ -208,6 +208,7 @@ export interface OpenSessionOptions {
   inference?: {
     supported(model: SdkModel): boolean;
     update(progress: InferenceProgress): void;
+    metrics?(model:SdkModel,sample:import('./performance.ts').PerformanceSample,requestID:string):void;
     /** FIFO registry of single-slot services; slotKey returns the service's
      * slot only for models whose operator profile is one-request FIFO. */
     slots?: ModelSlotQueue;
@@ -384,6 +385,7 @@ export async function openAgentSession(options: OpenSessionOptions): Promise<Ope
       created.session.subscribe(event => { if (event.type === 'agent_settled') { latest?.end(); latest = undefined; } });
       created.session.agent.streamFunction = (model, context, request) => {
         const supported = model.api === 'openai-completions' && options.inference!.supported(model);
+        const collect=model.api==='openai-completions' && model.provider==='local-glimmer' && model.id==='muse-glimmer-1.5-30b-nvfp4' ? options.inference!.metrics : undefined;
         const slotKey = supported ? options.inference!.slotKey?.(model) : undefined;
         const queue = supported && slotKey !== undefined && options.inference!.slots
           ? { slots: options.inference!.slots, key: slotKey } : undefined;
@@ -392,14 +394,14 @@ export async function openAgentSession(options: OpenSessionOptions): Promise<Ope
         // A restarted local model service or SSH tunnel is waited for once,
         // before any response byte, for EVERY API shape. Remote providers never
         // wait. This is the only retry here; tool actions are never repeated.
-        const send = providerFetch(perform, model.baseUrl, { signal: request?.signal ?? undefined, wrap: value => supported && observed ? observed.wrap(value) : value });
+        const send = providerFetch(perform, model.baseUrl, { signal: request?.signal ?? undefined, wrap: value => (supported || collect) && observed ? observed.wrap(value) : value });
         return stream(model, context, { ...request,
           onPayload: async (original, selected) => {
             const modified = await request?.onPayload?.(original, selected);
             let payload = modified === undefined ? original : modified;
             if (supported || (model.api === 'openai-completions' && isLocalProvider(model.provider))) payload = stableTools(payload);
             if (supported && payload && typeof payload === 'object') payload = { ...payload, return_progress: true };
-            observed?.end(); observed = observer.begin(payload, request?.signal, queue);
+            observed?.end(); observed = observer.begin(payload, request?.signal, queue, collect ? (sample,id)=>collect(model,sample,id):undefined);
             latest = observed;
             return payload;
           },

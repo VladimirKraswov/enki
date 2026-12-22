@@ -16,6 +16,22 @@ async function consume(request: ReturnType<InferenceObserver['begin']>, wire: st
   expect(await response.text()).toBe(wire);
 }
 
+it('reads request-local vLLM timing, accepted drafts (no bonus), cache and bounded GPU comments without changing the wire',async()=>{
+ const samples:unknown[]=[];const observer=new InferenceObserver(()=>{});
+ const req=observer.begin(payload,undefined,undefined,s=>samples.push(s));
+ const gpu={used:31422,total:32607,watts:559.5,load:99,temp:72};
+ const usage={prompt_tokens:10000,prompt_tokens_details:{cached_tokens:9000},completion_tokens:201};
+ const metrics={queue_time_ms:100,time_to_first_token_ms:600,generation_time_ms:2000,speculative_decoding:{num_spec_steps:10,num_accepted_draft_tokens:48,num_spec_tokens:15,mean_acceptance_length:5.8}};
+ await consume(req,':enki-gpu {bad}\n\n:enki-gpu '+JSON.stringify({...gpu,private:'not forwarded'})+'\n\n'+sse({usage,metrics})+'data: [DONE]\n\n');
+ expect(samples).toEqual([{},gpu,{...gpu,ttft:.6,decode:100,prefill:2000,fresh:1000,reused:90,accepted:4.8,proposed:15}]);
+});
+it('never carries telemetry between streams or fabricates unknown counters',async()=>{
+ const samples:unknown[]=[];const observer=new InferenceObserver(()=>{});
+ const start=()=>observer.begin(payload,undefined,undefined,s=>samples.push(s));const old=start(),current=start();
+ await consume(old,sse({usage:{prompt_tokens:5},metrics:{time_to_first_token_ms:123}}));
+ await consume(current,':enki-gpu {"temp":-1}\n\n'+sse({usage:{prompt_tokens:5,prompt_tokens_details:{cached_tokens:6}},metrics:{time_to_first_token_ms:70}}));
+ expect(samples).toEqual([{},{},{ttft:.07}]);
+});
 it('forwards fragmented SSE byte-for-byte while publishing measured progress and decoding phases', async () => {
   const out: InferenceProgress[] = []; let now = 1000;
   const observer = new InferenceObserver(p => { out.push(p); now += 1500; }, () => now);

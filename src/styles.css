@@ -2202,6 +2202,13 @@ kbd {
   padding: 16px;
   box-shadow: 0 12px 40px #0006;
 }
+.glimmer-metrics { overflow-y:auto; overscroll-behavior:contain; font-variant-numeric:tabular-nums; }
+.glimmer-metrics .kv { display:flex; flex-wrap:wrap; justify-content:space-between; gap:3px 8px; }
+.glimmer-metrics .kv b { margin-left:auto; white-space:nowrap; }
+.glimmer-metrics strong { font-size:.93rem; }
+.model-metrics section { border-top:1px solid var(--border); padding-top:3px; margin-top:10px; }
+.model-metrics .metrics-caption { font-size:.75rem; color:var(--text-dim); margin:6px 0; }
+.glimmer-metrics .model-metrics { border-bottom:1px solid var(--border); padding-bottom:3px; }
 .context-popover .btn-row { display:flex; flex-wrap:wrap; gap:6px; margin-top:12px; }
 .context-settings .setting-card { display:grid; grid-template-columns:minmax(0,1fr); gap:12px; padding:16px; overflow-wrap:anywhere; }
 .context-settings :is(input,select,label,.kv) { min-width:0; max-width:100%; }
