@@ -38,6 +38,28 @@ it("refuses unprepared binary formats before anything is sent", () => {
   expect(promptInput([{ type: "text", text: "a" }, { type: "text", text: "b", synthetic: true }]).text).toBe("a\n\nb");
 });
 
+it.each([18,70])('bounds %i screenshots and resolves an omitted frame in the same SDK session',async(size)=>{
+  h=await harness({extraExtensions:()=>[extension('batch',pi=>pi.registerTool({
+    name:'fixture_frames',label:'Frames',description:'Synthetic screenshots',parameters:Type.Object({}),
+    async execute(){return {content:Array.from({length:size},()=>({type:'image' as const,data:PNG,mimeType:'image/png'})),details:{}};}
+  }))]});
+  // The 64K fixture's automatic summary is an independent SDK request.
+  // Keep the full batch for this projection test, even above its safety trigger.
+  if(size===70)h.runtime.saveSettings({...h.runtime.settings(),compaction:{enabled:false}});
+  const directory=h.project('frames'),sessionID=await newSession(h,directory,{permission:[{permission:'*',pattern:'*',action:'allow'}]});
+  let count=0,recalled=false;
+  h.scripted.setResponses([
+    fauxAssistantMessage([fauxToolCall('fixture_frames',{})],{stopReason:'toolUse'}),
+    async c=>{const raw=JSON.stringify(c.messages);count=raw.split(PNG).length-1;
+      const id=raw.match(/recall_image id=([a-f0-9]{32})/)?.[1];
+      if(!id)throw Error('Missing recall handle');
+      return fauxAssistantMessage([fauxToolCall('recall_image',{id})],{stopReason:'toolUse'});},
+    async c=>{const last=c.messages.at(-1);recalled=last?.role==='toolResult'&&last.toolName==='recall_image'&&JSON.stringify(last.content).includes(PNG);return fauxAssistantMessage('done');}
+  ]);
+  await h.command({id:'frames',kind:'prompt',sessionID,directory,payload:{model:h.model('vision'),parts:[{type:'text',text:'проверь кадры'}]}});
+  await h.waitReceipt('frames',['completed']);expect(count).toBe(16);expect(recalled).toBe(true);
+});
+
 it("tools see the Enki session id as the SDK session identity", async () => {
   const seen: string[] = [];
   h = await harness({ extraExtensions: () => [extension("identity", (pi) => pi.registerTool({

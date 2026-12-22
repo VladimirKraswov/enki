@@ -8,6 +8,7 @@ import path from 'node:path';
 import { SessionUi, type WorkerUiPorts } from "../plugin-ui/runtime.ts";
 import type { CommandReceipt, MessageDTO, ModelRef, PromptCommand, PromptPart, SessionStatusDTO } from "../protocol.ts";
 import { steeringText } from "../policy/prompt.ts";
+import { visualWindow } from '../policy/visual-window.ts';
 import { dictationContext } from "../policy/dictation.ts";
 import { WorkProgress } from '../policy/work-progress.ts';
 import {resolveHarness} from '../harness-profile.ts';
@@ -297,7 +298,7 @@ export class SessionWorker {
             }
           });
         }},
-        ...resources.extensions, dictationContext(() => instance?.dictatedMessage),
+        ...resources.extensions, visualWindow, dictationContext(() => instance?.dictatedMessage),
         taskExtension(()=>instance?.task && !instance.closed && !instance.invalidating ? {task:instance.task,goal:instance.finishGoal,last:instance.runFacts?.last,stopping:!!instance.stopRequested||!!instance.transcriptFailure}:undefined),
         finishGoalExtension(() => {
           if (!instance?.finishGoal || instance.stopRequested || instance.closed || instance.transcriptFailure || instance.invalidating) return;

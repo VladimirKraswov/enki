@@ -1,3 +1,7 @@
+# TASK — 2.0.326
+
+Glimmer server image cap 32 (5/32 live, 33 refused, 589824 window). Runtime projects bounded visual blocks on SDK context only and recalls from the current branch after reset fence. Targeted SDK/attachments, questions, model transitions and compaction tests 21/21.
+
 # TASK — 2.0.325
 
 Glimmer High for fresh chats and handoffs. Preserve each existing chat model; reject unsupported local levels, no effort aliases. Inspect shared GPU across composers and use select-only warmup for explicit draft switches. Runtime owns whole-turn reservations and source compaction. Session/model scoped stream estimate then usage-based decode meter. Infra/catalog are independently managed, not shipped credentials.
