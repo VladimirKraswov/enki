@@ -48,7 +48,9 @@ export function projectImages(messages:SdkMessage[],limit:number):SdkMessage[]{
 }
 export const visualWindow:SdkExtension={name:'enki-visual-window',factory:pi=>{
   pi.on('context',(event,ctx)=>{
-    if(!ctx.model)return;
+    // Text-only routes keep the existing attachment/SDK conversion contract.
+    // Never replace their attachments with handles that they cannot open.
+    if(!ctx.model?.input.includes('image'))return;
     const messages=projectImages(event.messages,visualLimit(ctx.model));
     if(messages!==event.messages)return {messages};
   });
