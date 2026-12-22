@@ -1,6 +1,7 @@
 import { WORK_REMINDER, type WorkProgress } from './work-progress.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { Type, type Static } from 'typebox';
+import { restrictPayload } from './precision.ts';
 import type { SdkAssistantMessage, SdkExtension, SdkExtensionApi } from '../sdk/adapter.ts';
 
 export const GOAL_STEPS = 6;
@@ -12,7 +13,7 @@ const PREFIX = /^(?:\/finish[ \t]+|(?:доведи(?: задачу)? до кон
 export const goalObjective = (text: string) => PREFIX.test(text.trimStart()) ? text.trimStart().replace(PREFIX, '').trim() : '';
 export const goalRequested = (text: string) => !!goalObjective(text);
 
-export const GOAL_INSTRUCTIONS = `Режим «До конца» включён пользователем для текущего поручения. Задача не обязана помещаться в одно окно контекста или один ответ. При включённом автосжатии Runtime освобождает контекст между шагами и продолжает тот же ход; сохраняй цель, ограничения, проверенные результаты и ID незавершённых операций, затем работай дальше. Не сокращай объём поручения и не проси «продолжить» только из-за приближения окна: это не блокировка, требующая человека. Сжатие не является выполненным этапом и не разрешает повторять действия. Не включай отключённое владельцем сжатие и не скрывай его реальную ошибку или отмену. В начале наметь 2–8 проверяемых этапов и приступи сразу. Сохраняй формулировки этапов, отмечай только подтверждённое. Если нет инструментов цели, в конце каждой попытки оставляй видимый актуальный чек-лист: строки «- [ ] этап — подтверждённый промежуточный результат» или «- [x] этап — проверка/результат», затем отдельную последнюю строку: «Итог: продолжить», «Итог: готово» или «Итог: нужен человек». «Готово» только когда все этапы закрыты и результат проверен; «нужен человек» только если без решения, доступа или подтверждения владельца нельзя двигаться дальше. При блокировке назови её и задай конкретный вопрос. Если внешняя операция уже запущена, проверяй именно её и, когда доступно, используй ограниченное ожидание её результата; не запускай дубликат. Не выдавай ожидание, время или проценты сами по себе за новый подтверждённый результат. Не повторяй выполненное, не обходи права и не расширяй задачу.`;
+export const GOAL_INSTRUCTIONS = `Режим «До конца» включён пользователем для текущего поручения. Задача не обязана помещаться в одно окно контекста или один ответ. При включённом автосжатии Runtime освобождает контекст между шагами и продолжает тот же ход; сохраняй цель, ограничения, проверенные результаты и ID незавершённых операций, затем работай дальше. Не сокращай объём поручения и не проси «продолжить» только из-за приближения окна: это не блокировка, требующая человека. Сжатие не является выполненным этапом и не разрешает повторять действия. Не включай отключённое владельцем сжатие и не скрывай его реальную ошибку или отмену. В начале наметь 2–8 проверяемых этапов и приступи сразу. Граница цели — поручение пользователя, не список возможных улучшений. Для «продолжай разработку» заверши ближайший незаконченный результат по контексту, проверь его и остановись. Не создавай этапы «следующий срез», новые функции или бесконечную полировку без прямой просьбы. Допустимы необходимые исправления и проверки в пределах поручения. Идеи на будущее можно предложить, но не выполнять. Закрыв последний этап, дай итог и остановись. Сохраняй формулировки этапов, отмечай только подтверждённое. Если нет инструментов цели, в конце каждой попытки оставляй видимый актуальный чек-лист: строки «- [ ] этап — подтверждённый промежуточный результат» или «- [x] этап — проверка/результат», затем отдельную последнюю строку: «Итог: продолжить», «Итог: готово» или «Итог: нужен человек». «Готово» только когда все этапы закрыты и результат проверен; «нужен человек» только если без решения, доступа или подтверждения владельца нельзя двигаться дальше. При блокировке назови её и задай конкретный вопрос. Если внешняя операция уже запущена, проверяй именно её и, когда доступно, используй ограниченное ожидание её результата; не запускай дубликат. Не выдавай ожидание, время или проценты сами по себе за новый подтверждённый результат. Не повторяй выполненное, не обходи права и не расширяй задачу.`;
 
 interface GoalRow { key: string; id?: string; title: string; complete: boolean; evidence: string; }
 interface GoalStep { id: string; key: string; title: string; complete: boolean; evidence: string; }
@@ -43,7 +44,7 @@ const UPDATE_PARAMS = Type.Object({
   }, { additionalProperties: false }), { maxItems: 8 }),
 }, { additionalProperties: false });
 type StructuredReport = Static<typeof UPDATE_PARAMS>;
-const STRUCTURED_INSTRUCTIONS = 'Для чтения вызови get_goal({}); это единственная операция чтения. После работы вызови update_goal с точными goalId и revision из результата, этапами и подтверждениями. Не вызывай update_goal для чтения. При устаревшей ревизии повтори только get_goal({}), не предыдущую запись. Для долгой внешней работы НЕ жди в bash, sleep или цикле. Если остальные доступные этапы сделаны, передай state=continue и wait:{operation:точный прежний ID или путь,minutes:интервал}. Для скорой готовности 1–5 минут, генерации 5–10, многочасовой загрузки 15–30; учитывай скорость и ETA, увеличивай интервал без изменений. Это одно штатное пробуждение Enki, не создавай второй таймер. На пробуждении сначала проверь тот же ID, файл, прогресс и ошибку. Если операция действительно прервана, восстанавливай только безопасно (например, загрузка с проверкой источника, диапазона и контрольной суммы); не повторяй неопределённую отправку. При успехе проверь артефакт и переходи к следующему этапу. Передавай все 2–8 этапов, включая завершённые. При continue без wait сразу выполняй следующий доступный шаг в этом же ходе. Не останавливайся ради отчёта или просьбы «продолжить». Заверши ход кратко после done, blocked или принятого wait.';
+const STRUCTURED_INSTRUCTIONS = 'Для чтения вызови get_goal({}); это единственная операция чтения. Зафиксируй конечный план до основных изменений. Сохраняй точные ID и заголовки. После работы вызови update_goal с точными goalId и revision из результата, этапами и подтверждениями. Не вызывай update_goal для чтения. При устаревшей ревизии повтори только get_goal({}), не предыдущую запись. Для долгой внешней работы НЕ жди в bash, sleep или цикле. Если остальные доступные этапы сделаны, передай state=continue и wait:{operation:точный прежний ID или путь,minutes:интервал}. Для скорой готовности 1–5 минут, генерации 5–10, многочасовой загрузки 15–30; учитывай скорость и ETA, увеличивай интервал без изменений. Это одно штатное пробуждение Enki, не создавай второй таймер. На пробуждении сначала проверь тот же ID, файл, прогресс и ошибку. Если операция действительно прервана, восстанавливай только безопасно (например, загрузка с проверкой источника, диапазона и контрольной суммы); не повторяй неопределённую отправку. При успехе проверь артефакт и переходи к следующему этапу. Передавай все 2–8 этапов, включая завершённые. При continue без wait выполняй только открытый этап принятого плана. После закрытия всех этапов укажи done, не добавляй другие пункты ни в план, ни в чек-лист. Не останавливайся ради отчёта или просьбы «продолжить». Заверши ход кратко после done, blocked или принятого wait.';
 export function readGoalReport(message: SdkAssistantMessage): GoalReport {
   const text = message.content.filter(block => block.type === 'text').map(block => block.text).join('\n').trim();
   const tail = text.split('\n').at(-1)?.trim()?.toLowerCase();
@@ -68,8 +69,28 @@ export class FinishGoal {
   get id(){return this.identity;}
   private hypotheses:string[]=[];
   private cancelled=new Set<string>();
+  private reporting = false;
+  private amended = false;
+  private closedPlan() {
+    return this.steps.length > 0 && this.steps.every(s=>this.cancelled.has(s.id)||(s.complete && !!s.evidence.trim()));
+  }
+  // An SDK tool loop can issue more calls BEFORE agent_before_settle. Fence
+  // both the provider's tool list and actual execution during finalization.
+  reportOnly() { return this.reporting || !!this.wait || this.reportState==='blocked' || (!this.amended && this.closedPlan() && !this.hasPendingHub()); }
+  allowedDuringReport() { return this.reporting ? [...GOAL_TOOLS] : []; }
+  blocksTool(name:string){return this.reportOnly()&&!this.allowedDuringReport().includes(name);}
+  closesPlan(input:unknown){
+    const rows=(input as Partial<StructuredReport>)?.steps;
+    return Array.isArray(rows)&&rows.length>=2&&rows.every(s=>s?.complete===true||this.cancelled.has(s?.id??''));
+  }
+  guidance() {
+    if(this.reporting)return 'Не начинай новую работу. Восстанови только отчёт о поручении пользователя по уже полученным результатам. Если всё сделано, заверши с done. Если нет — укажи только действительно невыполненные требования пользователя. Не придумывай улучшения.';
+    const open=this.steps.filter(s=>!s.complete&&!this.cancelled.has(s.id));
+    if(!open.length)return 'Новых этапов нет. Проверь только уже отправленные команды Hub по исходным ID и отчитайся о результате. Не начинай другую работу.';
+    return `Работай только над открытыми этапами ${open.map(s=>s.id).join(', ')}. Не добавляй новых целей. Выполненные этапы не повторяй.`;
+  }
   amend(text:string){
-    this.revision++;
+    this.revision++;this.reporting=false;this.amended=true;
     for(const step of this.steps){
       if(!step.complete && new RegExp(`(?:^|[.!?;\\n]\\s*|^\\s*)(?:отмени|отменить|пропусти|не выполняй)\\s+(?:этап\\s+)?${step.id}(?![0-9])`,'iu').test(text))this.cancelled.add(step.id);
     }
@@ -138,6 +159,7 @@ export class FinishGoal {
   }
   report(input: StructuredReport) {
     if (input.goalId !== this.id || input.revision !== this.revision) throw new Error('Цель или ревизия не совпадает. Для чтения вызови get_goal({}); не повторяй update_goal с этими значениями.');
+    if(this.reportState==='done' && input.state==='continue' && !this.hasPendingHub())throw Error('План закрыт. Заверши ответ без новых действий.');
     const next = input.steps.map(row => {
       const title = row.title.trim();
       const evidence = row.evidence.trim().replace(/\s+/g, ' ');
@@ -171,12 +193,14 @@ export class FinishGoal {
     if (next.length) this.steps = next.map((row, i) => ({ ...row, id: row.id ?? `G${i + 1}` }));
     this.cancelled=cancelled;
     if(input.hypotheses)this.hypotheses=input.hypotheses;
-    this.reportState = input.state;
+    this.reporting=false;this.amended=false;
+    this.reportState = input.state==='continue' && this.closedPlan() && !this.hasPendingHub() && !this.failedHub() ? 'done' : input.state;
     this.blocker = input.state === 'blocked' ? blocker : undefined;
     this.structured = true;
     this.revision++;
     return this.view();
   }
+  private failedHub() { return this.hubCommands().some(command=>command.state==='error'); }
   private hasPendingHub() { return this.hubCommands().some(command => command.state !== 'done' && command.state !== 'error'); }
   private advance(now: number): number | null {
     const commands = this.hubCommands();
@@ -210,7 +234,11 @@ export class FinishGoal {
     if (this.structured) {
       if (this.wait) return null;
       if (this.reportState === 'blocked') { this.error = 'Цель не закрыта: агенту нужно решение пользователя. См. последний ответ.'; return null; }
-      if (this.reportState === 'done' && !this.hasPendingHub()) return null;
+      if (this.closedPlan() && !this.hasPendingHub()) {
+        if(this.failedHub() && this.reportState!=='done'){this.error='Команда Hub завершилась ошибкой. Успех цели не подтверждён.';return null;}
+        if(this.amended){this.error='После уточнения не получен обновлённый отчёт. Новые действия не запущены.';return null;}
+        this.reportState='done';return null;
+      }
       this.reportState = undefined;
       return this.advance(now);
     }
@@ -232,7 +260,16 @@ export class FinishGoal {
       step.complete = row.complete;
       step.evidence = row.evidence;
     }
-    if (state === 'done' && !this.hasPendingHub() && this.steps.length > 0 && this.steps.every(step => this.cancelled.has(step.id)||matched.get(step.id)?.complete)) return null;
+    if(this.closedPlan() && !this.hasPendingHub()) {
+      if(this.failedHub() && state!=='done')this.error='Команда Hub завершилась ошибкой. Успех цели не подтверждён.';
+      else if(this.amended && !this.steps.every(s=>this.cancelled.has(s.id)||matched.get(s.id)?.complete))this.error='Нет полного отчёта после уточнения.';
+      else this.reportState='done';
+      return null;
+    }
+    if(!this.steps.length && !this.hasPendingHub()){
+      if(this.reporting){this.error='Не получен проверяемый отчёт по исходной задаче. Новые действия не запущены.';return null;}
+      this.reporting=true;
+    }else this.reporting=false;
     return this.advance(now);
   }
 }
@@ -277,7 +314,14 @@ export function finishGoalExtension(current: () => { goal: FinishGoal; last?: Sd
     // the next prompt is ordinary. Scope the reminder to the model projection:
     // never rewrite history, activate a goal or grant a tool on a plain prompt.
     pi.on('context',event=>{
-      if(current()?.goal)return;
+      const goal=current()?.goal;
+      if(goal){
+        if(goal.reportOnly() && !goal.allowedDuringReport().length)return {messages:[...event.messages,{
+          role:'custom',customType:'enki.final-report',display:false,timestamp:Date.now(),
+          content:'Действия остановлены. Дай только краткий итог принятого отчёта, ожидания или блокировки. Не начинай новых этапов и не вызывай инструменты.'
+        }]};
+        return;
+      }
       const messages=event.messages;
       const i=messages.findLastIndex(m=>m.role==='user');
       const user=messages[i];
@@ -295,6 +339,14 @@ export function finishGoalExtension(current: () => { goal: FinishGoal; last?: Sd
       projected[i]={...user,content:[...content,{type:'text',text:'Обычный запрос без активной цели. Прежний план — история, не команда. Для этого хода не вызывай get_goal и update_goal, не имитируй их и не объявляй их недоступность ошибкой. Ответь по текущему запросу без служебного чек-листа и автопродолжения.'}]};
       // Drop only obsolete automatic continuation prompts from this projection.
       return {messages:projected.filter(m=>m.role!=='custom'||m.customType!=='enki.finish-goal')};
+    });
+    pi.on('before_provider_request',event=>{
+      const goal=current()?.goal;
+      if(goal?.reportOnly())return restrictPayload(event.payload,goal.allowedDuringReport());
+    });
+    pi.on('tool_call',event=>{
+      const goal=current()?.goal;
+      if(goal?.blocksTool(event.toolName))return {block:true,reason:'Доступен только итог по исходной задаче. Не начинай новые действия.'};
     });
     pi.on('agent_settled', () => { selectTools(false); });
     pi.on('tool_result', event => {
@@ -314,7 +366,7 @@ export function finishGoalExtension(current: () => { goal: FinishGoal; last?: Sd
       if (step === null) return { entries };
       progress(step);
       return { continue: true, entries: [...entries, { type: 'custom_message', customType: 'enki.finish-goal', display: false,
-        content: `Продолжение цели (${step}/${goalLimit(step)}): выполни следующий незакрытый этап и переходи к остальным доступным этапам, не повторяя завершённые действия. Если внешняя работа запущена, используй её прежний ID и только проверку/ожидание. Проверь результат. Если доступны инструменты цели, сначала вызови get_goal({}), затем запиши обновление через update_goal; иначе используй чек-лист с итогом. Исходная цель: ${JSON.stringify(active.goal.objective)}. Если без пользователя продолжить нельзя, назови причину и остановись. Зафиксированные этапы Runtime (заголовок неизменен, ID можно указать перед ним): ${JSON.stringify(active.goal.snapshot())}. Не выполнять отменённые этапы: ${JSON.stringify(active.goal.view().cancelled)}. Квитанции Hub (done — завершение команды на устройстве, не проверка конечного результата): ${JSON.stringify(active.goal.hubCommands())}` }] };
+        content: `Продолжение цели (${step}/${goalLimit(step)}): ${active.goal.guidance()} Если внешняя работа запущена, используй её прежний ID и только проверку/ожидание. Проверь результат. Если доступны инструменты цели, сначала вызови get_goal({}), затем запиши обновление через update_goal; иначе используй чек-лист с итогом. Исходная цель: ${JSON.stringify(active.goal.objective)}. Если без пользователя продолжить нельзя, назови причину и остановись. Зафиксированные этапы Runtime (заголовок неизменен, ID можно указать перед ним): ${JSON.stringify(active.goal.snapshot())}. Не выполнять отменённые этапы: ${JSON.stringify(active.goal.view().cancelled)}. Квитанции Hub (done — завершение команды на устройстве, не проверка конечного результата): ${JSON.stringify(active.goal.hubCommands())}` }] };
     });
   } };
 }

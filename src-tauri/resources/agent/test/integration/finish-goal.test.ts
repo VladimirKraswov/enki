@@ -1,4 +1,4 @@
-import { writeFileSync } from 'node:fs';
+import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { WorkProgress } from '../../src/policy/work-progress.ts';
 import { afterEach, expect, it } from 'vitest';
@@ -184,6 +184,59 @@ it('continues using the tool report rather than the prose, on the same goal and 
   await owner.command(promptCommand(owner, 'after-goal', id, dir, 'Что теперь?'));
   expect((await owner.waitReceipt('after-goal', ['completed', 'failed'])).state).toBe('completed');
   expect(JSON.stringify(owner.runtime.registry.historyPage(owner.runtime.catalog.get(id)!,20))).not.toContain('Обычный запрос без активной цели');
+});
+
+it('ends a complete plan despite continue and an invented G7; a late write cannot escape the boundary',async()=>{
+  const owner=h=await harness(),dir=owner.project('scope-stop'),id=await newSession(owner,dir,{permission:[{permission:'*',pattern:'*',action:'allow'}]});
+  const steps=Array.from({length:5},(_,i)=>({title:`Проверка ${i+1}`,complete:true,evidence:`Подтверждение ${i+1}`}));
+  const tool=(name:string,args:Parameters<typeof fauxToolCall>[1])=>fauxAssistantMessage([fauxToolCall(name,args)],{stopReason:'toolUse'});
+  let accepted='';
+  owner.scripted.setResponses([tool('get_goal',{}),async({messages})=>{
+    const result=messages.findLast(m=>m.role==='toolResult');if(result?.role!=='toolResult'||result.content[0].type!=='text')throw Error('no goal');
+    const {goalId,revision}=JSON.parse(result.content[0].text);return tool('update_goal',{goalId,revision,state:'continue',steps});
+  },async({messages})=>{const r=messages.findLast(m=>m.role==='toolResult');if(r?.role==='toolResult'&&r.content[0].type==='text')accepted=JSON.parse(r.content[0].text).state;return tool('write',{path:'extra.txt',content:'not requested'});},
+  fauxAssistantMessage('Готово.\n- [ ] G7 Следующее улучшение\nИтог: продолжить'),
+  fauxAssistantMessage('Не должно запускаться')]);
+  await owner.command(promptCommand(owner,'scope-stop',id,dir,'/finish Продолжай разработку.'));
+  const receipt=await owner.waitReceipt('scope-stop',['completed','failed']);
+  expect(existsSync(join(dir,'extra.txt'))).toBe(false);expect(owner.scripted.calls()).toBe(4);expect(accepted).toBe('done');expect(receipt.state,receipt.error??'').toBe('completed');
+});
+
+it('stops the prose fallback on a closed original plan, not a new unchecked wishlist',()=>{
+  const g=new FinishGoal();expect(g.next(fauxAssistantMessage(partial))).toBe(1);
+  expect(g.next(fauxAssistantMessage(done.replace('Итог: готово','- [ ] Новая идея\nИтог: продолжить')))).toBeNull();
+  expect(g.snapshot()).toHaveLength(2);expect(g.view().state).toBe('done');expect(g.error).toBeNull();
+});
+
+it('allows only a bounded reporting pass if the assistant stops without a plan',()=>{
+  const g=new FinishGoal();const reply=fauxAssistantMessage('Проверка закончена.');
+  expect(g.next(reply)).toBe(1);expect(g.next(reply)).toBeNull();expect(g.error).toContain('отчёт');
+});
+
+it('does not invent a step when only the external receipt is outstanding; an error is not implicit success',()=>{
+  const g=new FinishGoal();g.reserveHubOperation('key','hub','one');
+  const steps=['Запуск','Отчёт'].map(title=>({title,complete:true,evidence:'проверено'}));
+  g.report({goalId:g.id,revision:0,state:'continue',steps});
+  expect(g.next(fauxAssistantMessage('Продолжить'))).toBe(1);expect(g.guidance()).toContain('только уже отправленные');
+  g.observeHubOperation('hub','one',{id:'one',state:'error'});
+  expect(g.next(fauxAssistantMessage('Продолжить'))).toBeNull();expect(g.error).toContain('ошибкой');
+});
+
+it('never reopens a closed goal from a changed report; actual steering invalidates the old completion',()=>{
+  const g=new FinishGoal();const steps=['Подготовка','Проверка'].map(title=>({title,complete:true,evidence:'проверено'}));
+  const accepted=g.report({goalId:g.id,revision:0,state:'continue',steps});expect(accepted.state).toBe('done');
+  expect(g.blocksTool('bash')).toBe(true);
+  expect(()=>g.report({goalId:g.id,revision:1,state:'continue',steps:accepted.steps.map(s=>({...s,complete:false}))})).toThrow('закрыт');
+  g.amend('Уточнение пользователя');expect(g.blocksTool('edit')).toBe(false);
+  expect(g.next(fauxAssistantMessage('Готово'))).toBeNull();expect(g.error).toContain('уточнения');
+});
+
+it('allows a missing report to identify real remaining work, then unlocks only the accepted plan',()=>{
+  const g=new FinishGoal();expect(g.next(fauxAssistantMessage('Промежуточный результат'))).toBe(1);
+  expect(g.blocksTool('write')).toBe(true);expect(g.blocksTool('update_goal')).toBe(false);
+  expect(g.next(fauxAssistantMessage(partial))).toBe(2);expect(g.blocksTool('write')).toBe(false);
+  expect(g.guidance()).toContain('G2');expect(g.guidance()).not.toContain('G1');
+  expect(g.next(fauxAssistantMessage(done))).toBeNull();expect(g.error).toBeNull();
 });
 
 it('accepts canonical first-plan IDs without allowing substitution, and never arms a terminal wait', () => {

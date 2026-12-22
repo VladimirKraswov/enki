@@ -1,3 +1,7 @@
+# TASK — 2.0.327
+
+Bound finish to accepted scope. Reproduced an extra file write after continue with all steps complete. Fence provider tools and execution before settlement, preserve task verification, allow one reporting pass without a plan. 41 targeted tests including SDK, multi-window, steering and pending Hub. No owner session replay.
+
 # TASK — 2.0.326
 
 Glimmer server image cap 32 (5/32 live, 33 refused, 589824 window). Runtime projects bounded visual blocks on SDK context only and recalls from the current branch after reset fence. Targeted SDK/attachments, questions, model transitions and compaction tests 21/21.

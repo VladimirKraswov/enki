@@ -306,17 +306,24 @@ export function taskExtension(current:()=>{task:TaskState;goal?:FinishGoal;last?
       task.reviewing=true;task.reviewReason=gap;
       return {continue:true,entries:[...event.entries,{type:'custom_message',customType:'enki.review',display:false,content:reviewMessage(gap)}]};
     });
+    const blockedByGoal=new Set<string>();
+    pi.on('agent_settled',()=>{blockedByGoal.clear();});
     pi.on('tool_call',event=>{
       const active=current();if(!active)return;
       const {task,goal}=active;
+      if(goal?.blocksTool(event.toolName)){
+        blockedByGoal.add(event.toolCallId);
+        return {block:true,reason:'Доступен только отчёт по исходной задаче. Не начинай новые действия.'};
+      }
       if(task.analysisOnly() && ['edit','safe_edit','write','bash','powershell'].includes(event.toolName))return {block:true,reason:'Запрошен только анализ. Используйте чтение и поиск без изменений.'};
-      if(event.toolName==='update_goal' && event.input.state==='done' && goal && event.input.goalId===goal.id && event.input.revision===goal.view().revision){
+      if(event.toolName==='update_goal' && goal && (event.input.state==='done'||(event.input.state==='continue'&&goal.closesPlan(event.input))) && event.input.goalId===goal.id && event.input.revision===goal.view().revision){
         const check=task.verify();
         if(!check.readOnly&&check.warnings.length)return {block:true,reason:`Не подтверждено: ${check.summary} Проверь результат без автоматического повтора внешних операций. Не расширяй полномочия.`};
       }
       task.start(event.toolCallId,event.toolName,event.input);
     });
     pi.on('tool_result',event=>{
+      if(blockedByGoal.delete(event.toolCallId))return;
       const active=current();if(!active)return;
       if(event.isError||event.toolName==='question')active.task.pauseRecovery=true;
       if(active.task.analysisOnly()&&!active.task.data.pending.includes(event.toolCallId))return;
