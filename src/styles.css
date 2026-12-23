@@ -547,7 +547,9 @@ body[data-session-dragging] .session-item { cursor: grabbing; }
   gap: 10px;
   align-items: center;
 }
-.finish-note {
+.msg-meta.finish-note {
+  flex-wrap: wrap;
+  opacity: 1;
   color: var(--warn);
 }
 

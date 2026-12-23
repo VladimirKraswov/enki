@@ -35,7 +35,7 @@ export function isAbortedError(error: unknown): boolean {
 export function describeMessageError(error: unknown): string {
   if (!error) return "";
   const e = record(error);
-  if (e.name === "MessageOutputLengthError") return "Достигнут лимит ответа модели. Можно сжать контекст и продолжить работу.";
+  if (e.name === "MessageOutputLengthError") return "Достигнут лимит одного ответа модели. Проверьте последнюю операцию и продолжите небольшими шагами.";
   if (e.name === "MessageAbortedError") return "Ответ остановлен.";
   if (e.name === "ContextOverflowError") return "История превышает контекст модели. При переходе на меньшую модель сначала сожмите её предыдущей большой моделью через «Сжать сейчас». Полная история сохранена.";
   const credential = /^Credential store read failed for ([\w.:-]{1,128}):\s*(CONFIG_AUTHORITY_BUSY|CREDENTIAL_CHANGED|CONFIG_VAULT_READ|CONFIG_VAULT_UNAVAILABLE)\b/i.exec(rawError(error).trim());

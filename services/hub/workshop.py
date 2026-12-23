@@ -234,6 +234,8 @@ class Workshop:
             if not row: raise self.Fault(404, 'Изменение не найдено.')
             return self.card(row, True)
         if method == 'GET' and route in ('changes', 'inbox', 'messages', 'logs'):
+            if route == 'logs' and 'diagnostics' in query:
+                return self.turn_diagnostics(query)
             allowed = {'after', 'limit', 'device', 'agent', 'session', 'operation'}
             if set(query)-allowed or any(len(v) != 1 for v in query.values()):
                 raise self.Fault(400, 'Некорректные фильтры обмена.')
@@ -266,6 +268,37 @@ class Workshop:
             payload['files'] = list(payload['files'])
         return {k: row[k] for k in ('id', 'seq', 'device', 'kind', 'digest', 'created', 'acknowledged')} | {'payload': payload}
 
+    def turn_diagnostics(self, query):
+        # A separate projection: no log bodies, prompts, paths, raw errors or tool arguments.
+        if (query.get('diagnostics') != ['1'] or not {'device','session'}.intersection(query)
+                or set(query)-{'diagnostics','device','session','limit'} or any(len(v)!=1 for v in query.values())):
+            raise self.Fault(400, 'Укажите устройство или сессию диагностики.')
+        try:
+            limit = int(query.get('limit',['50'])[0])
+            if not 1 <= limit <= 50: raise ValueError()
+        except (ValueError, TypeError): raise self.Fault(400, 'Неверный размер журнала.')
+        where, args = ["role='assistant'"], []
+        if 'device' in query:
+            where.append('device_id=?'); args.append(self.identity(query['device'][0]))
+        if 'session' in query:
+            raw = self.identity(query['session'][0])
+            where.append('session_id IN (?,?,?)')
+            args += [raw, hashlib.sha256(('pi:'+raw).encode()).hexdigest(), hashlib.sha256(('opencode:'+raw).encode()).hexdigest()]
+        else:
+            where.append("(finish IN ('error','length','aborted') OR error!='' OR EXISTS (SELECT 1 FROM json_each(tools) WHERE json_extract(value,'$.status')='error'))")
+        sql = '''SELECT device_id,session_id,id,model,created,completed,input,cache_read,output,reasoning,finish,
+                 error!='' failed,tools FROM records WHERE '''+' AND '.join(where)+' ORDER BY created DESC,id DESC LIMIT ?'
+        with self.connection() as c:
+            rows = c.execute(sql, (*args,limit+1)).fetchall()
+        turns=[]
+        for row in rows[:limit]:
+            steps=json.loads(row['tools'])
+            turns.append(dict(device=row['device_id'],session=row['session_id'],record=row['id'],model=row['model'],
+                              created=row['created'],completed=row['completed'],finish=row['finish'],error=bool(row['failed']),
+                              tokens=dict(input=row['input'],cacheRead=row['cache_read'],output=row['output'],reasoning=row['reasoning']),
+                              tools=len(steps),failedTools=[t['name'] for t in steps if t.get('status')=='error'][:3]))
+        return {'turns':turns,'truncated':len(rows)>limit,'failuresOnly':'session' not in query}
+
     def history_errors(self, query):
         """Existing durable ingest is the automatic error transport. Keep this
         diagnostic view separate from conversation messages and explicit logs."""
@@ -278,18 +311,20 @@ class Workshop:
             raw = self.identity(query['session'][0])
             where.append('session_id IN (?,?,?)')
             args += [raw, hashlib.sha256(('pi:'+raw).encode()).hexdigest(), hashlib.sha256(('opencode:'+raw).encode()).hexdigest()]
-        sql = 'SELECT id,session_id,device_id,error,tools,updated FROM records'
+        sql = 'SELECT id,session_id,device_id,error,tools,updated,finish,output FROM records'
         if where: sql += ' WHERE '+' AND '.join(where)
         with self.connection() as c:
             rows = c.execute(sql+' ORDER BY updated DESC,id DESC LIMIT 1001', args).fetchall()
         errors = []
         for row in rows[:1000]:
             entries = [('agent', row['id'], row['error'])] if row['error'] else []
+            if not entries and row['finish'] in ('length','error'):
+                entries.append(('agent',row['id'],f"finish={row['finish']}; output={row['output']}"))
             entries += [(t['name'],t['id'],t['error']) for t in json.loads(row['tools']) if t.get('status')=='error']
             for tool, call, error in entries:
                 if 'operation' in query and call != query['operation'][0]: continue
                 errors.append({'source':'session-history','device':row['device_id'],'session':row['session_id'],
-                               'record':row['id'],'operation':call,'tool':tool,'detail':error,'updated':row['updated']})
+                               'record':row['id'],'operation':call,'tool':tool,'detail':error,'finish':row['finish'],'updated':row['updated']})
         return {'historyErrors':errors[:100], 'historyTruncated':len(rows)>1000 or len(errors)>100,
                 'historyRecordsScanned':min(1000,len(rows))}
 

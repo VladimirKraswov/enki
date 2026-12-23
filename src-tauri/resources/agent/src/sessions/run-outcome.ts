@@ -40,7 +40,7 @@ export function observeRun(facts: RunFacts, event: SdkEvent): void {
   }
 }
 
-export const OUTPUT_LIMIT_TEXT = "Ответ прерван лимитом длины вывода модели, и SDK не смог продолжить его сжатием контекста. Частичный ответ сохранён; задача может быть не завершена. Автоматического повтора не было.";
+export const OUTPUT_LIMIT_TEXT = "Достигнут лимит одного ответа модели. Работа остановлена. Перед продолжением проверьте результат последней операции. Большие изменения выполняйте по частям.";
 
 /** A reasoning-only (or empty) stop leaves the chat without an answer. Ask once
  * more in the SAME run instead of reporting a broken turn.

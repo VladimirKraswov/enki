@@ -153,6 +153,22 @@ class Exchange(unittest.TestCase):
         self.assertNotIn('hidden', log['historyErrors'][0]['detail'])
         self.assertEqual(self.call('logs',query={'session':['other']})['historyErrors'], [])
 
+    def test_length_without_error_and_device_diagnostics_never_return_chat_content(self):
+        rec=dict(engine='pi',sessionId='cut',id='turn',role='assistant',created=100,completed=200,
+                 finish='length',model='fixture',text='private-prompt',tokens={'input':3207,'cacheRead':142016,'output':16384,'reasoning':2359})
+        self.h.ingest(self.win, {'records':[rec]})
+        self.h.ingest(self.mac, {'records':[dict(rec,sessionId='other',id='other')]})
+        old=self.call('logs',query={'session':['cut']})['historyErrors']
+        self.assertEqual(len(old),1)
+        self.assertEqual(old[0]['finish'],'length')
+        q={'device':[self.win['id']],'diagnostics':['1']}
+        view=self.call('logs',query=q)
+        self.assertNotIn('private-prompt',str(view))
+        self.assertEqual(len(view['turns']),1)
+        self.assertEqual(view['turns'][0]['tokens'],dict(input=3207,cacheRead=142016,output=16384,reasoning=2359))
+        self.assertEqual(self.call('logs',query=dict(q,session=['other']))['turns'],[])
+        self.assertEqual(self.call('logs',query=dict(q,session=[view['turns'][0]['session']]))['turns'],view['turns'])
+
     def test_retention_only_removes_exchange_and_keeps_conversations(self):
         self.call('changes',data=self.change())
         self.h.ingest(self.mac, {'records':[dict(engine='pi',sessionId='saved',id='m',role='user',created=1)]})

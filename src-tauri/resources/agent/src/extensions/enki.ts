@@ -290,6 +290,7 @@ export function enkiExtensions(scope: SessionScope, deps: ExtensionDeps): SdkExt
             return {text,source:row?.origin??'unknown',date:row?.created&&row.created>0&&row.created<8640000000000000?new Date(row.created).toISOString().slice(0,10):undefined};
           })) : undefined;
         const blocks = sessionPolicyBlocks(scope.sessionID, scope.directory, scope.workshop(), compact);
+        blocks.push('Лимит одного ответа включает рассуждение и аргументы инструментов. Большую правку разбивай на небольшие проверяемые изменения в отдельных вызовах, не переписывай большой файл целиком за один вызов. После обрыва сначала сверь результат последней операции, не повторяй действия вслепую.');
         if(profile.note)blocks.push(`Предпочтение владельца для этой модели, не разрешение на действия: ${JSON.stringify(profile.note)}`);
         const book=profile.review!=='standard'&&selectPlaybook(query);
         if(book)blocks.push(instructions(book));

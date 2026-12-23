@@ -1,3 +1,7 @@
+# TASK — 2.0.331
+
+Workshop prompt and synced instructions restrict work to Enki and infrastructure. Device/session diagnostics projection includes length without error text. Draft-only recovery and bounded edits guidance. Red/green policy, notice and Hub regressions; isolated Chromium 320/720, Glimmer catalog v15 accepts 32768 output budget (short SSE probe).
+
 # TASK — 2.0.330
 
 Scoped MCP list/connect/disconnect with fresh registry checks, explicit child requests and local delegated image context. Verified isolated SDK reconnect and child broker calls, runtime tool tests, image context and Code Mode tests. External CLI settings not imported. Blender tools discovery is distinct from GUI add-on readiness.

@@ -56,6 +56,7 @@ describe("turn policy", () => {
     let workshop = true;
     const handler = turnPolicy(() => workshop);
     expect(handler({ systemPrompt: "BASE" }).systemPrompt).toContain(workshopReminder("ses/1"));
+    expect(handler({ systemPrompt: "BASE" }).systemPrompt).toContain('не переписывай большой файл целиком за один вызов');
     workshop = false;
     expect(handler({ systemPrompt: "BASE" }).systemPrompt).not.toContain("arvela-workshop-release-v1");
   });

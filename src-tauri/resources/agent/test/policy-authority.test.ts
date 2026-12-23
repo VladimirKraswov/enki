@@ -71,6 +71,10 @@ describe("steering, timers and wake-ups", () => {
 describe("Мастерская release policy", () => {
   it("states the standing release authorization with its explicit limits", () => {
     expect(WORKSHOP_RELEASE_CONTEXT).toContain("не требуется");
+    expect(workshopReminder('w')).toContain('не выполняй задание другой сессии');
+    expect(workshopReminder('w')).toContain('только Enki и её инфраструктуру');
+    const old = WORKSHOP_RELEASE_CONTEXT.replace('<arvela-workshop-release-v1>', '<arvela-workshop-release-v1 session="w">');
+    expect(workshopVisibleText(`текст\n\n${old}`, 'w')).toBe('текст');
     expect(WORKSHOP_RELEASE_CONTEXT).toContain("обновление НЕ выпущено");
     expect(WORKSHOP_RELEASE_CONTEXT).toContain("просьба пользователя только про анализ");
     expect(workshopReminder("ses/2")).toContain(`session="${encodeURIComponent("ses/2")}"`);

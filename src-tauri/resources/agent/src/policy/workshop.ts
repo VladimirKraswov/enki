@@ -35,16 +35,18 @@ export const LEGACY2_WORKSHOP_RELEASE_CONTEXT = `<arvela-workshop-release-v1>
 </arvela-workshop-release-v1>`;
 
 export function workshopReminder(sessionId: string): string {
-  return WORKSHOP_RELEASE_CONTEXT.replace("<arvela-workshop-release-v1>", `<arvela-workshop-release-v1 session="${encodeURIComponent(sessionId)}">`);
+  const scope = 'Граница Мастерской: исправляй только Enki и её инфраструктуру. ID, история, скриншот, жалоба и «исправь» относятся к диагностике Enki: не выполняй задание другой сессии, не меняй, не запускай и не публикуй её проект, не возобновляй и не делегируй её работу. Для проверки используй изолированные примеры. Если дефект в самом проекте, объясни и оставь работу владельцу в исходном чате.';
+  return WORKSHOP_RELEASE_CONTEXT.replace("<arvela-workshop-release-v1>", `<arvela-workshop-release-v1 session="${encodeURIComponent(sessionId)}">\n${scope}`);
 }
 
 /** Strip only our exact known reminder from flattened user history, never
  * arbitrary XML, assistant output or attachment contents. */
 export function workshopVisibleText(text: string, sessionId: string): string {
   const current = workshopReminder(sessionId);
+  const prior = WORKSHOP_RELEASE_CONTEXT.replace('<arvela-workshop-release-v1>', `<arvela-workshop-release-v1 session="${encodeURIComponent(sessionId)}">`);
   const legacy = LEGACY_WORKSHOP_RELEASE_CONTEXT.replace("<arvela-workshop-release-v1>", `<arvela-workshop-release-v1 session="${encodeURIComponent(sessionId)}">`);
   const legacy2 = LEGACY2_WORKSHOP_RELEASE_CONTEXT.replace("<arvela-workshop-release-v1>", `<arvela-workshop-release-v1 session="${encodeURIComponent(sessionId)}">`);
-  for (const reminder of [current, current.replace("для Мастерской:", "для Мастерской Arvela:"), legacy, legacy.replace("для Мастерской:", "для Мастерской Arvela:"), legacy2, legacy2.replace("для Мастерской:", "для Мастерской Arvela:")]) {
+  for (const reminder of [current, prior, prior.replace('для Мастерской:', 'для Мастерской Arvela:'), current.replace("для Мастерской:", "для Мастерской Arvela:"), legacy, legacy.replace("для Мастерской:", "для Мастерской Arvela:"), legacy2, legacy2.replace("для Мастерской:", "для Мастерской Arvela:")]) {
     const position = text.indexOf(reminder);
     if (position < 0) continue;
     const attachment = text.indexOf("<attached_file ");
