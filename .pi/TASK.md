@@ -1,3 +1,7 @@
+# TASK — 2.0.333
+
+Projectless first send: preserve explicit model through managed workspace creation only. Reproduced Glimmer substitution, verified Flash Next XHigh in session creation, first command and isolated Chromium composer. 85 targeted tests, no live GPU switch.
+
 # TASK — 2.0.332
 
 Reproduced false local goal wake in isolated SDK. Keep plan revision, continue inline unless pending Hub receipt or fresh running operation evidence. 44 targeted tests, including working tools after early stop, valid wakes, cancellation, context and task verification.

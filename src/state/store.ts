@@ -1628,9 +1628,15 @@ class Store {
 
   async setDirectory(
     directory: string | null,
-    opts: { restoreSession?: boolean; sessionId?: string } = {},
+    opts: { restoreSession?: boolean; sessionId?: string; materializeDraft?: boolean } = {},
   ): Promise<void> {
+    // Creating the runtime folder is not navigation away from this composer.
+    // Preserve the explicit selection before notifying subscribers of the new path.
+    const draftModel = opts.materializeDraft && !this.state.directory && !this.state.activeSessionId
+      && directory && this.isProjectlessDirectory(directory) && !opts.sessionId && !opts.restoreSession
+      ? this.newDraftModel : undefined;
     this.invalidateSelection();
+    this.newDraftModel = draftModel;
     const gen = ++this.directoryGeneration;
     this.listGeneration++; // in-flight list requests belong to the previous project
     this.streamAbort?.abort();
@@ -2148,7 +2154,7 @@ class Store {
         // session index, runtime metadata and event streams hydrate in the
         // background. Browser-first chat must not wait for those unrelated
         // reads before it can create its scoped agent session.
-        void this.setDirectory(workspace.directory).catch((error) => {
+        void this.setDirectory(workspace.directory, { materializeDraft: true }).catch((error) => {
           if (nextGen === this.directoryGeneration && backend === this.backend)
             this.patchUi({ sendError: errText(error) });
         });

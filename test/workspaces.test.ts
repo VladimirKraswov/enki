@@ -35,6 +35,26 @@ beforeEach(async () => {
   store.setModelChoice("p", "m", "medium");
 });
 
+it('keeps the warmed Flash Next model and effort through projectless creation and first dispatch only for this chat',async()=>{
+ const g='muse-glimmer-1.5-30b-nvfp4', q='qwen38-flash-next';
+ const all=[['local-glimmer',g],['local-qwen',q]].map(([providerID,id])=>({id:providerID,name:providerID,source:'builtin',models:{[id]:{id,providerID,name:id,capabilities:{reasoning:true,input:{text:true,image:false}},variants:{medium:{},xhigh:{}}}}}));
+ const connected=all.map(p=>p.id);
+ fx.on('GET','/providers',()=>({all,connected,default:{}}));
+ const {modelServices}=await import('../src/models/services');
+ const warm=vi.spyOn(modelServices,'warmDraft').mockResolvedValue(undefined);
+ await store.newSession();
+ expect(store.getModelChoice()).toMatchObject({modelID:g,variant:'high'});
+ expect(await store.selectModel('local-qwen',q,'xhigh')).toBe(true);
+ expect(warm).toHaveBeenCalledOnce();
+ const choice={providerID:'local-qwen',modelID:q,variant:'xhigh'};
+ expect(store.getModelChoice()).toEqual(choice);
+ expect(await store.sendPrompt('fixture')).toBe(true);
+ expect(fx.made('POST','/sessions').map(c=>c.body)).toMatchObject([{model:choice}]);
+ expect(commands()).toMatchObject([{payload:{model:choice}}]);
+ expect(store.getModelChoice()).toEqual(choice);
+ await store.newSession();expect(store.getModelChoice()).toMatchObject({modelID:g,variant:'high'});
+});
+
 it("New Chat leaves the old session and project, preserves their draft, and creates nothing in the runtime", async () => {
   await store.setDirectory("/project");
   store.state.prefs.lastSessionByDir["/project"] = "ses_old";
