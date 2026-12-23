@@ -53,6 +53,8 @@ export interface ExtensionDeps {
   scheduler?: Scheduler;
   defaultPolicy(): DefaultPolicy;
   capabilities: CapabilitiesScope | null;
+  requestedMcp?():string[];
+  clearRequestedMcp?(id:string):void;
   /** Optional: lesson persistence; absent in isolated/test sessions. */
   lessons?: import("../store/lessons.ts").LessonStore;
   /** Root where learned skills (SKILL.md) are written and discovered from. */
@@ -236,6 +238,7 @@ export function enkiExtensions(scope: SessionScope, deps: ExtensionDeps): SdkExt
           const tools = pi.getAllTools().filter(tool => tool.name === CONNECT_MCP);
           if (tools.length === 1 && [SHARED_MCP_EXTENSION, `<inline:${SHARED_MCP_EXTENSION}>`].includes(tools[0].sourceInfo?.path)) {
             const id = typeof input.id === "string" ? input.id : "*";
+            if (evaluate(scope.rules(), CONNECT_MCP, id) === 'ask')return {decision:'ask',permission:CONNECT_MCP,pattern:id};
             if (evaluate(scope.rules(), CONNECT_MCP, id) === "deny") return {decision: "deny", reason: "Подключение MCP запрещено правилами чата."};
             if (deps.defaultPolicy() === "read" && evaluate(scope.rules(), CONNECT_MCP, id) !== "allow") return {decision: "deny", reason: "Подключение MCP недоступно в режиме чтения."};
             return {decision: "allow"};
@@ -417,6 +420,11 @@ export function enkiExtensions(scope: SessionScope, deps: ExtensionDeps): SdkExt
       name: SHARED_MCP_EXTENSION,
       factory: (pi) => attachShared(pi, {
         registry: () => readRegistry(caps.root, caps.key, caps.registryKeys ?? []),
+        requested:()=>deps.requestedMcp?.().filter(id=>{
+          const rule=evaluate(scope.rules(),CONNECT_MCP,id);
+          return rule==='allow'||(rule===null&&deps.defaultPolicy()==='full');
+        })??[],
+        disconnected:deps.clearRequestedMcp,
         recommend:items=>profile.hints?relevantIds(query,items):[],
         scope: { registryKey: caps.key, command: caps.executable, registryKeys: caps.registryKeys },
         pool: deps.pool,

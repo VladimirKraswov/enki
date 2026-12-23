@@ -356,6 +356,23 @@ fn stage_at(
     result
 }
 
+/// A local delegation has no composer to stage the human request. No payload
+/// from the model can supply an attachment or choose another engine here.
+pub(crate) fn stage_delegated(params: &serde_json::Value) -> Result<(), String> {
+    let field = |key: &str| params[key].as_str().ok_or("Нет поля контекста изображения");
+    stage_at(
+        &crate::capabilities::root()?,
+        "pi",
+        field("sessionID")?,
+        field("directory")?,
+        field("messageID")?,
+        vec![],
+        vec![],
+        params["vision"].as_bool().unwrap_or(false),
+        false,
+    )
+}
+
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn image_prompt_context(

@@ -4,6 +4,20 @@ import { localAgentTool } from '../../src/extensions/local-agent.ts';
 import { fauxAssistantMessage, fauxToolCall, type FauxResponseStep } from '../../src/sdk/testing.ts';
 let h:Harness;
 afterEach(async()=>{await h?.stop();});
+it('stages the child image identity and carries a bounded MCP selection without modifying the parent',async()=>{
+ const staged:Record<string,unknown>[]=[];
+ h=await harness({broker:{kind:'supervisor',available:()=>true,async call<T>(method:string,params:Record<string,unknown>){if(method==='image.delegated')staged.push(params);return {} as T;}}});
+ const dir=h.project('images'),parent=await newSession(h,dir,{model:h.model('vision')}),tool=localAgentTool(h.runtime,parent);
+ h.scripted.setResponses([fauxAssistantMessage('test')]);
+ const req={action:'create-session' as const,requestKey:'image-test',prompt:'one image',mcp:['blender']};
+ const child=(await tool.execute('create',req)).details;
+ expect((await h.waitReceipt(child.commandID!,['completed','failed'])).state).toBe('completed');
+ expect(staged).toEqual([{sessionID:child.sessionID,directory:dir,messageID:child.commandID,vision:true}]);
+ expect(h.runtime.db.get('SELECT value FROM meta WHERE key=?','mcp-request:'+child.sessionID)?.value).toBe('["blender"]');
+ expect(h.runtime.db.get('SELECT value FROM meta WHERE key=?','mcp-request:'+parent)).toBeFalsy();
+ await expect(tool.execute('changed',{...req,mcp:['other']})).rejects.toThrow('другому');
+ expect(staged).toHaveLength(1);
+});
 it('starts a visible local Pi chat once, reads its own final answer, never later manual work',async()=>{
  h=await harness();const dir=h.project('delegate'), parent=await newSession(h,dir,{model:h.model()}), tool=localAgentTool(h.runtime,parent);
  h.scripted.setResponses([fauxAssistantMessage('fixture result'),fauxAssistantMessage('unrelated later answer')]);

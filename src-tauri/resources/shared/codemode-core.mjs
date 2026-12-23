@@ -97,6 +97,8 @@ export function makeImageApi(run, context, signal, onProgress, onVision) {
     catch (error) {
       stop(signal);
       const reason = String(error?.message ?? "");
+      if (reason.startsWith('Контекст изображений этой сессии недоступен.') || error?.code==='ENOENT' && name==='generate_image')
+        throw new PublicError('Enki не подготовила контекст изображений этого чата. Проверьте версию Runtime и способ передачи задания. Не повторяйте генерацию автоматически.');
       if (reason.startsWith('Спрайт:')) throw new PublicError(reason.slice(0,240));
       if (/\b413\b|слишком (?:больш|велик)/i.test(reason))
         throw new PublicError("Сервис отклонил размер запроса. Уменьшите исходное изображение или параметры запроса.");

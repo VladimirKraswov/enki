@@ -20,7 +20,7 @@ export type BrokerMethod =
   /** Existing signed updater: status/check/prepare/schedule apply. */
   | "updates.control"
   /** Native shared-capability registry for one project: key, skill roots, MCP readiness. */
-  | "capabilities.prepare"
+  | "capabilities.prepare" | "image.delegated"
   | "ui.clipboard.write" | "ui.clipboard.read" | "ui.open-url";
 
 export type ConfigMethod =

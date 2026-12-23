@@ -12,6 +12,7 @@ const params = Type.Object({
   requestKey: Type.String({ minLength: 1, maxLength: 80, description: 'Stable task key scoped to your chat; reuse for status. Different independent tasks need different keys.' }),
   title: Type.Optional(Type.String({ maxLength: 120 })),
   sessionID: Type.Optional(Type.String({maxLength:160,description:'Exact existing local chat ID for prompt only. Otherwise use its unique title.'})),
+  mcp: Type.Optional(Type.Array(Type.String({pattern:'^[a-z0-9][a-z0-9-]{0,31}$'}),{maxItems:8,description:'For new chats: requested enabled on-demand Enki MCP ids (e.g. blender). Verify tools in the child; never import external configs.'})),
   projectName: Type.Optional(Type.String({ maxLength: 120, description: 'Only for explicitly requested NEW local project. Never a path.' })),
   prompt: Type.Optional(Type.String({ maxLength: 16000, description: 'Self-contained assigned task and acceptance criteria. Omit to create an empty chat.' })),
 }, {additionalProperties:false});
@@ -42,7 +43,9 @@ export function localAgentTool(host:Host, owner:string) {
         if (!link) throw Error('У этого чата нет поручения с таким ключом.');
       } else {
         if ((input.action==='create-project') !== !!project) throw Error('Имя нового проекта требуется только для create-project.');
-        const digest = hash(JSON.stringify([input.action,title,project,prompt,...(input.action==='prompt'?[id]:[])]));
+        const requested=[...new Set(input.mcp??[])].sort();
+        if(requested.length&&input.action==='prompt')throw Error('В существующем чате используйте connect_mcp.');
+        const digest = hash(JSON.stringify([input.action,title,project,prompt,...(input.action==='prompt'?[id]:[]),...requested]));
         if (link && link.digest !== digest) throw Error('Ключ уже относится к другому поручению. Проверьте status; ничего не запущено.');
         if (!link) {
           const model = parent.model;
@@ -62,6 +65,7 @@ export function localAgentTool(host:Host, owner:string) {
           try {
             link = host.db.transaction(() => {
               const child = host.registry.create({directory, title:title || 'Отдельная задача', model, permission:parent.permission});
+              if(requested.length)host.db.run('INSERT INTO meta(key,value) VALUES(?,?)',`mcp-request:${child.id}`,JSON.stringify(requested));
               const value:Link = {child:child.id,digest,command:prompt ? `local-agent-${child.id}` : null};
               host.db.run('INSERT INTO meta(key,value) VALUES(?,?),(?,?)',lookup,JSON.stringify(value),`local-agent-child:${child.id}`,owner);
               return value;

@@ -8,6 +8,20 @@ import {harness, newSession, promptCommand, type Harness} from '../helpers.ts';
 let h: Harness | undefined;
 afterEach(async () => {await h?.stop(); h = undefined;});
 
+it('preloads a requested MCP before inference, hides it and reconnects in the same worker',async()=>{
+ const configured={id:'blender',name:'Fixture',purpose:'3D',onDemand:true,enabled:true};
+ const release=vi.fn(),call=vi.fn(async()=>({content:[{type:'text',text:'fixture-ok'}]}));
+ const acquire=vi.fn<SharedPool['acquire']>().mockImplementation(async()=>({connection:{tools:async()=>[{name:'status',inputSchema:{type:'object'}}],call},release}));
+ h=await harness({extraExtensions:()=>[{name:SHARED_MCP_EXTENSION,factory:pi=>attachShared(pi,{requested:()=>['blender'],registry:async()=>({sources:[],servers:[configured]}),scope:{registryKey:'global',command:'/test'},pool:{acquire},reserved:()=>pi.getAllTools().map(t=>t.name),report:()=>{}})}]});
+ const dir=h.project('dynamic'),sid=await newSession(h,dir,{permission:[{permission:'*',pattern:'*',action:'allow'}]});
+ const change=(action:string)=>fauxAssistantMessage([fauxToolCall('connect_mcp',{id:'blender',action})],{stopReason:'toolUse'});
+ const seen:boolean[]=[];
+ h.scripted.setResponses([async c=>{seen.push(c.tools.some(t=>t.name==='mesh_blender_status'));return change('disconnect');},
+ async c=>{seen.push(c.tools.some(t=>t.name==='mesh_blender_status'));return change('connect');},
+ async c=>{seen.push(c.tools.some(t=>t.name==='mesh_blender_status'));return fauxAssistantMessage([fauxToolCall('mesh_blender_status',{})],{stopReason:'toolUse'});},fauxAssistantMessage('OK')]);
+ await h.command(promptCommand(h,'dynamic',sid,dir,'Проверка MCP'));expect((await h.waitReceipt('dynamic',['completed','failed'])).state).toBe('completed');
+ expect(seen).toEqual([true,false,true]);expect(acquire).toHaveBeenCalledTimes(2);expect(call).toHaveBeenCalledOnce();expect(release).toHaveBeenCalledOnce();await h.stop();expect(release).toHaveBeenCalledTimes(2);
+});
 it('keeps tools out of unrelated turns and connects once on demand through the real SDK without executing a tool', async () => {
   const configured = {id:'site', name:'Публичный каталог', purpose:'Найти документ в публичном каталоге', onDemand:true, enabled:true};
   const registry: SharedRegistry = {sources:[],servers:[configured,{...configured,id:'forbidden',enabled:false}]};

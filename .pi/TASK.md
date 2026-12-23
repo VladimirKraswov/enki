@@ -1,3 +1,7 @@
+# TASK — 2.0.330
+
+Scoped MCP list/connect/disconnect with fresh registry checks, explicit child requests and local delegated image context. Verified isolated SDK reconnect and child broker calls, runtime tool tests, image context and Code Mode tests. External CLI settings not imported. Blender tools discovery is distinct from GUI add-on readiness.
+
 # TASK — 2.0.329
 
 Static LAN web previews: explicit files only, SDK tool and scoped broker, chunked version store, opaque sandbox, mobile cards and ZIP. Isolated Chromium verified module/CSS/fetch, blocked parent DOM, version refresh and removal. No live server forwarding or public access. Keep web assets and Hub module together.

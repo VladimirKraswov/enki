@@ -40,6 +40,7 @@ import type { GoalWakes } from '../schedule/goal-wakes.ts';
 
 export interface WorkerDeps {
   goalWakes?: GoalWakes;
+  stageDelegated?(params:{sessionID:string;directory:string;messageID:string;vision:boolean}):Promise<void>;
   taskStore?: Pick<TaskScope,'db'|'host'>;
   ui: WorkerUiPorts;
   catalog: SessionCatalog;
@@ -633,6 +634,14 @@ export class SessionWorker {
         await this.prepareModel(command.payload.model, { epoch, input, readiness, operation: command.id });
         this.assertOpen();
         if (epoch !== this.operationEpoch) return this.deps.ledger.update(command.id, "cancelled", { error: "Подготовка отменена. Запрос не отправлен." })!;
+        // Delegated turns bypass the desktop composer. Stage only their own
+        // text-only request after admission, never the parent or an active turn.
+        const handoff=command.payload.source==='queue'&&command.payload.sourceId?.startsWith('handoff-')?command.payload.sourceId:undefined;
+        if(this.deps.stageDelegated && (command.id===`local-agent-${this.id}`||handoff)){
+          await this.deps.stageDelegated({sessionID:this.id,directory:this.directory,messageID:handoff??command.id,vision:!!this.session.model?.input.includes('image')});
+          this.assertOpen();
+          if(epoch!==this.operationEpoch)throw Error('Подготовка поручения отменена.');
+        }
         resumed = this.deps.goalWakes?.claim(command);
         if (objective && !resumed) this.deps.goalWakes?.cancel(this.id);
       } catch (error) {

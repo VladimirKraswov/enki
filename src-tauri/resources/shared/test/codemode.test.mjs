@@ -123,6 +123,13 @@ test("enforces cancellation without returning a late tool result", async () => {
   assert.equal(received.aborted, true);
 });
 
+test('missing delegated image context has a specific safe diagnostic and no replay',async()=>{
+  let attempts=0;
+  const api=makeImageApi(async()=>{attempts++;throw Object.assign(Error('private internal location'),{code:'ENOENT'});},CTX);
+  await assert.rejects(api.generate('fixture'),e=>{assert.match(e.message,/контекст изображений этого чата/);assert.doesNotMatch(e.message,/private internal location/);return true;});
+  assert.equal(attempts,1);
+});
+
 test("keeps host errors private and uses a strict receiver", async () => {
   const { run } = fakeRun();
   assert.deepEqual(await execute('return this === undefined;', run, CTX), {ok:true,value:true});

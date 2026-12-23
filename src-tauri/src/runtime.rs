@@ -599,6 +599,10 @@ fn broker_core(method: &str, params: &Value) -> Result<Value, String> {
             let body = params.get("body").filter(|b| !b.is_null()).cloned();
             crate::hub::broker_request(path, body, scope)
         }
+        "image.delegated" => {
+            crate::image_context::stage_delegated(params)?;
+            Ok(json!(true))
+        }
         "capabilities.prepare" => {
             let directory = params["directory"].as_str().ok_or("Не указан каталог")?;
             let session = params["sessionID"].as_str();

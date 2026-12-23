@@ -445,6 +445,14 @@ export class Runtime {
           rules: () => this.catalog.toolRules(record.id, record.directory),
           workshop: () => this.catalog.get(record.id)?.workshop ?? false,
         }, { broker: this.interactions, journal: this.journal, pool: this.pool, scheduler: this.scheduler, defaultPolicy: () => this.settings().defaultPolicy, capabilities: caps,
+          requestedMcp:()=>{
+            const value=this.db.get('SELECT value FROM meta WHERE key=?',`mcp-request:${record.id}`)?.value;
+            return typeof value==='string'?JSON.parse(value) as string[]:[];
+          },
+          clearRequestedMcp:id=>{
+            const key=`mcp-request:${record.id}`;const value=this.db.get('SELECT value FROM meta WHERE key=?',key)?.value;
+            if(typeof value==='string')this.db.run('UPDATE meta SET value=? WHERE key=?',JSON.stringify((JSON.parse(value) as string[]).filter(v=>v!==id)),key);
+          },
           projectContext: directory => this.projectContext(directory),
           lessons: this.lessons, profiles:()=>this.settings().harnessProfiles,
           learnedSkills: path.join(this.paths.data, "skills", "learned"),
@@ -681,6 +689,9 @@ export class Runtime {
       promptProgress: model => this.hub.route(model.provider, model.id)?.promptProgress === 'prompt-progress-v1',
       modelSlots: this.modelSlots, goalWakes: this.goalWakes,
       taskStore:{db:this.db,host:this.hostId},
+      stageDelegated:this.config.host==='local'&&this.config.broker.available()?async params=>{
+        await this.config.broker.call('image.delegated',params,undefined,10000);
+      }:undefined,
       // Only operator profiles that serve one request at a time (FIFO) may
       // claim "another chat holds the model"; other services stay silent.
       modelSlotKey: model => {
