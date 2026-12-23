@@ -1,3 +1,7 @@
+# TASK — 2.0.329
+
+Static LAN web previews: explicit files only, SDK tool and scoped broker, chunked version store, opaque sandbox, mobile cards and ZIP. Isolated Chromium verified module/CSS/fetch, blocked parent DOM, version refresh and removal. No live server forwarding or public access. Keep web assets and Hub module together.
+
 # TASK — 2.0.328
 
 Glimmer per-request vLLM metrics via SDK stream observer; opt-in gateway SSE comments with numeric NVML samples. Request/session-scoped transient display in context popover. Checked live Pi stream and isolated dark/light Chromium, compact button, typechecks and targeted tests. No credential/config files shipped.

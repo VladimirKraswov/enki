@@ -31,6 +31,7 @@ _images_module = _load('enki_images', 'images.py')
 _cache_module = _load('enki_build_cache', 'build_cache.py')
 _workshop_module = _load('enki_workshop', 'workshop.py')
 _remote_module = _load('enki_remote', 'remote.py')
+_preview_module = _load('enki_web_preview', 'web_preview.py')
 
 MAX_BODY = 2 * 1024 * 1024
 KINDS = {'skill', 'prompt', 'tool', 'template', 'runbook'}
@@ -207,6 +208,7 @@ class Hub:
         self.memory = _memory_module.Memory(self.connection, self.lock, scrub, Fault)
         self.workshop = _workshop_module.Workshop(self.connection, self.lock, scrub, Fault)
         self.remote = _remote_module.Remote(self.connection, self.lock, Fault)
+        self.previews = _preview_module.Previews(root, Fault)
         self.releases = _release_module.Releases(root, self.lock, Fault)
         self.native_updates = _native_module.NativeUpdates(self.releases, _device_module.sign)
         self.build_cache = _cache_module.BuildCache(root / 'build-cache')
@@ -549,6 +551,8 @@ class Hub:
             return self.console_overview(actor)
         if method == 'POST' and path == '/api/devices/alias':
             return self.set_device_alias(actor, data)
+        if method=='POST' and path=='/api/remote/preview':
+            return self.previews.api(actor,data)
         if path.startswith('/api/remote/'):
             return self.remote.api(method, path.removeprefix('/api/remote/'), query, actor, data)
         if path.startswith('/api/workshop/'):
@@ -669,6 +673,7 @@ class Hub:
 
     def maintain(self):
         self.build_cache.maintain()
+        with self.previews.db() as db:self.previews.clean(db)
         now=int(time.time()*1000)
         with self.lock, self.connection() as c:
             keep=json.loads(c.execute('SELECT value FROM settings WHERE id="retention"').fetchone()[0])
@@ -744,7 +749,7 @@ class Handler(BaseHTTPRequestHandler):
     def console_asset(self, path):
         """LAN console and installable remote shell; no account login in LAN mode."""
         name = 'console.html' if path in ('/','/console','/console.html') else ('remote.html' if path == '/remote' else path.lstrip('/'))
-        if name in ('remote-core.js','remote-navigation.js','remote-activity.js','remote-mobile.css','remote-dictation.js','remote-composer.js','remote-context.js','remote-work.js','remote-images.js','remote-queue.js','remote-signals.js','remote-projects.js','remote-schedules.js'):
+        if name in ('remote-core.js','remote-navigation.js','remote-activity.js','remote-mobile.css','remote-dictation.js','remote-composer.js','remote-context.js','remote-work.js','remote-images.js','remote-queue.js','remote-signals.js','remote-projects.js','remote-schedules.js','remote-preview.js'):
             file = Path(__file__).resolve().parent / name
             if not file.is_file():raise Fault(404,'Страница не найдена.')
             kind = 'text/css; charset=utf-8' if name.endswith('.css') else 'text/javascript; charset=utf-8'
@@ -766,10 +771,13 @@ class Handler(BaseHTTPRequestHandler):
             parsed=urlsplit(self.path)
             path=parsed.path
             origin=self.headers.get('Origin')
+            if self.command=='GET' and path.startswith('/preview/'):
+                if origin and origin!='null' and urlsplit(origin).netloc!=self.headers.get('Host'):raise Fault(403,'Недопустимый источник.')
+                return self.server.hub.previews.serve(self,path)
             if origin and urlsplit(origin).netloc != self.headers.get('Host'):
                 raise Fault(403,'Запрос с другого сайта отклонён.')
             if self.command=='GET' and path=='/health':return self.respond(200,{'service':'enki-hub','apiVersion':1})
-            if self.command=='GET' and path in ('/remote-core.js','/remote-navigation.js','/remote-activity.js','/remote-mobile.css','/remote-dictation.js','/remote-composer.js','/remote-context.js','/remote-work.js','/remote-images.js','/remote-queue.js','/remote-signals.js','/remote-projects.js','/remote-schedules.js'):
+            if self.command=='GET' and path in ('/remote-core.js','/remote-navigation.js','/remote-activity.js','/remote-mobile.css','/remote-dictation.js','/remote-composer.js','/remote-context.js','/remote-work.js','/remote-images.js','/remote-queue.js','/remote-signals.js','/remote-projects.js','/remote-schedules.js','/remote-preview.js'):
                 return self.console_asset(path)
             if self.command=='GET' and path in ('/','/console','/console.html','/console.js','/console.css','/remote','/remote.html','/remote.js','/remote-sync.js','/remote.css','/remote.webmanifest','/remote-sw.js','/remote-icon-192.png','/remote-icon-512.png','/remote-apple-touch-icon.png','/remote-certificate.crt'):
                 return self.console_asset(path)

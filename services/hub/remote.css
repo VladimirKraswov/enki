@@ -154,6 +154,15 @@ dialog::backdrop { background: #000a; backdrop-filter: blur(4px); }
 .project-form-actions { flex:none; padding-top:8px; }
 .project-form-actions p { margin:6px 0 0; max-height:4em; overflow:auto; }
 .project-form-actions p:empty { display:none; }
+.web-preview-card { display:flex; flex-wrap:wrap; align-items:center; gap:4px 12px; padding:12px; margin:12px 0; background:var(--raised); border:1px solid var(--edge); border-radius:var(--radius); overflow-wrap:anywhere; }
+.web-preview-card :is(b,details,img){width:100%;min-width:0;}
+.web-preview-card img{max-height:160px;object-fit:contain;}
+.web-preview-card details div{display:flex;justify-content:space-between;gap:10px;}
+.web-preview-card :is(a,button,summary),#preview-reload{display:inline-flex;align-items:center;min-height:44px;color:var(--accent);cursor:pointer;}
+.web-preview-card details a:last-child{flex:none;min-width:44px;justify-content:center;white-space:nowrap;}
+.web-preview-card button,#preview-reload{border:1px solid var(--edge);background:transparent;border-radius:var(--radius);padding:0 10px;}
+.web-preview-card summary{display:list-item;line-height:44px;}
+#preview-dialog {overflow-y:auto;max-height:85dvh;}
 .schedule-trigger { flex:none; width:44px; height:44px; color:var(--accent); }
 .schedule-trigger[data-paused=true] { color:var(--muted); }
 .schedule-trigger:hover { background:var(--raised); border-radius:var(--radius); }

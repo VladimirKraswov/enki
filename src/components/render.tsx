@@ -87,6 +87,7 @@ function truncate(s: string, n = 6000): string {
 }
 
 import { exchangeLabel } from '../chat/workView';
+import { WebPreview } from './WebPreview';
 export const ToolPartView = memo(function ToolPartView({
   part, evidence = "active",
 }: {
@@ -107,6 +108,8 @@ export const ToolPartView = memo(function ToolPartView({
     </>
   );
   return (
+    <>
+    {part.tool==='web_preview'&&st.status==='completed'&&<WebPreview output={st.output}/>}
     <Fold
       label={label}
       tone="tool"
@@ -118,7 +121,7 @@ export const ToolPartView = memo(function ToolPartView({
     >
       {!awaitingImageJob(st, part.tool) && imageJobRefs([part]).length === 0 && <ImageProgress state={st} tool={part.tool} />}
       <ToolDetails state={st} />
-    </Fold>
+    </Fold></>
 
   );
 });

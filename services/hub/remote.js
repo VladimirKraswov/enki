@@ -10,6 +10,7 @@ import { compactWork, reasoningRuns } from '/remote-work.js';
 import { ImageViewer, loadRemoteImage } from '/remote-images.js';
 import { QueueUI } from '/remote-queue.js';
 import {ScheduleUI} from '/remote-schedules.js';
+import {PreviewUI,previewCard} from '/remote-preview.js';
 import { SignalEvents, SignalPlayer } from '/remote-signals.js';
 import {ProjectForms,projectName as projectLabel,isProjectless,projectDirectories} from '/remote-projects.js';
 'use strict';
@@ -42,11 +43,12 @@ const queueUI=new QueueUI({root:$('queue'),dialog:$('queue-edit-dialog'),el,butt
     busy:state.busy.has(JSON.stringify([state.deviceId,state.sessionId,false])) || state.busy.has(JSON.stringify([state.deviceId,state.sessionId,true])),
     canSteer:['busy','retry','waiting'].includes(statusFor(state.sessionId)) && !attention(state.sessionId) && !!state.detail?.preview?.canSteer,turn:state.detail?.preview?.turn}),
   apply:queue=>{if(state.detail){state.detail.queue=queue;state.signatures.queue=null;renderDetail();}}});
+const previewUI=new PreviewUI($,api);
 const scheduleUI=new ScheduleUI({$,el,button,command,
   context:()=>({device:state.deviceId,session:state.sessionId,selection:state.selection,connected:state.connected,online:!!currentDevice()?.online,
     stale:state.detailStale || state.detail?.session!==state.sessionId,capable:!!state.overview?.capabilities?.scheduleActions}),
   apply:result=>{if(!state.detail)return;state.detail.schedules=(state.detail.schedules || []).flatMap(t=>t.id===result.removed?[]:t.id===result.summary?.id?[result.summary]:[t]);renderSchedules();}});
-function renderSchedules(){scheduleUI.render(state.detail?.session===state.sessionId?state.detail.schedules || []:[]);}
+function renderSchedules(){previewUI.select(state.deviceId,state.sessionId);scheduleUI.render(state.detail?.session===state.sessionId?state.detail.schedules || []:[]);}
 const projectForms=new ProjectForms({$,state,currentSession,selectModel,fillModels,api,command,toast,
   onCreated:async(session,device,selection)=>{state.deviceId=device;state.revision=0;await loadOverview();if(state.deviceId===device && state.selection===selection)await selectSession(session.id);},
   onMoved:async(session,scope)=>{
@@ -254,6 +256,7 @@ function renderHeader() {
   renderComposerAction(); renderContextMeter();renderSchedules();
 }
 function clearConversation() {
+  previewUI.select(null,null);
   $('alerts').replaceChildren(); $('queue').replaceChildren(); $('messages').replaceChildren();
   $('prompt').value = ''; $('dictation-status').textContent = '';
   $('jump').hidden = true; state.openTools.clear(); renderAttachments(); renderActivity();
@@ -550,7 +553,10 @@ function renderMessages(messages) {
         if(workRoot!==item)workRoot.append(el('pre','work-reasoning',part.text));
         else workRoot.append(workDetails(part.count>1?`Рассуждения · ${part.count}`:'Рассуждение',part.text,part.id));
       }
-      if (part.type === 'tool') workRoot.append(toolDetails(part));
+      if (part.type === 'tool') {
+        workRoot.append(toolDetails(part));
+        const card=previewCard(part);if(card)item.append(card);
+      }
     }
     const steps = [...item.querySelectorAll('details.tool-work')];
     if (steps.length > 2 && workRoot===item) {

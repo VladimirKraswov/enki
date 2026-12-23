@@ -8,7 +8,7 @@ import { createRequire } from 'node:module';
 const { chromium } = createRequire(import.meta.url)(process.env.ENKI_PLAYWRIGHT || 'playwright');
 const assets = new Map([['/remote', ['remote.html', 'text/html']], ['/remote.css', ['remote.css', 'text/css']],
   ['/remote.js', ['remote.js', 'text/javascript']], ['/remote-sync.js', ['remote-sync.js', 'text/javascript']],
-  ...['remote-core.js','remote-navigation.js','remote-activity.js','remote-mobile.css','remote-dictation.js','remote-composer.js','remote-context.js','remote-work.js','remote-images.js','remote-queue.js','remote-signals.js','remote-projects.js','remote-schedules.js'].map(name => ['/'+name,[name,name.endsWith('.css')?'text/css':'text/javascript']])]);
+  ...['remote-core.js','remote-navigation.js','remote-activity.js','remote-mobile.css','remote-dictation.js','remote-composer.js','remote-context.js','remote-work.js','remote-images.js','remote-queue.js','remote-signals.js','remote-projects.js','remote-schedules.js','remote-preview.js'].map(name => ['/'+name,[name,name.endsWith('.css')?'text/css':'text/javascript']])]);
 // Keep production image restrictions. Playwright's waitForFunction itself
 // requires eval; allow it only in this isolated fixture, never in production.
 const CSP = (await readFile(new URL('../server.py',import.meta.url),'utf8')).match(/\('Content-Security-Policy',"([^"]+)"\)/)[1].replace("script-src 'self'","script-src 'self' 'unsafe-eval'");
@@ -32,6 +32,12 @@ let queueItems=[];
 const queueResults=new Map(),scheduleResults=new Map();let scheduleItems=[];
 let offline = false, preview = '', backlog = [], questions = [], previewDetails = [], canSteer = true, activeTurn = 'active';
 let answerDictation;
+// Playwright sees request creation before the test server finishes reading audio.
+async function finishFixtureAudio(){
+  const deadline=Date.now()+3000;
+  while(!answerDictation&&Date.now()<deadline)await new Promise(resolve=>setTimeout(resolve,10));
+  assert.equal(typeof answerDictation,'function');answerDictation();
+}
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
   if (assets.has(url.pathname)) {
@@ -42,6 +48,10 @@ const server = createServer(async (req, res) => {
   if (url.pathname === '/health') return offline ? json({ error: 'fixture offline' }, 503) : json({service:'enki-hub',apiVersion:1});
   if (url.pathname === '/api/remote/overview') return offline ? json({ error: 'fixture offline' }, 503) : json({ devices });
   if (url.pathname === '/api/remote/watch') return json({});
+  if (url.pathname === '/api/remote/preview') {
+    let raw='';for await(const chunk of req)raw+=chunk;const params=JSON.parse(raw);
+    return json({versions:params.session==='created'?[{id:'f'.repeat(32),rev:2,title:'Демо-сайт',size:900,created:now/1000}]:[]});
+  }
   if (url.pathname === '/api/remote/session') {
     const id = url.searchParams.get('session'), deviceId = url.searchParams.get('device');
     const fixture = devices.find(d => d.id === deviceId)?.overview.sessions.find(s => s.id === id);
@@ -524,6 +534,13 @@ try {
   assert.equal(queueItems[0].text,'Доработанный запрос');assert.equal(queueItems[0].held,undefined);
   if(process.env.ENKI_QUEUE_SCREENSHOT)await page.screenshot({path:process.env.ENKI_QUEUE_SCREENSHOT});
   await prompt.fill('');queueItems=[];await sync();await page.waitForFunction(()=>!document.querySelector('#queue').textContent);
+  const globe=page.getByRole('button',{name:'Сайты чата',exact:true});await globe.click({timeout:8000});
+  const previewDialog=page.locator('#preview-dialog');await previewDialog.getByText('Демо-сайт').waitFor();
+  const site=previewDialog.getByText('Открыть сайт ↗');assert.equal(await site.getAttribute('href'),'/preview/'+'f'.repeat(32)+'/latest/');
+  assert.equal(await site.getAttribute('target'),'_blank');await previewDialog.locator('summary').click();
+  assert.match(await previewDialog.getByText('ZIP').getAttribute('href'),/\/2\/@project.zip$/);
+  if(process.env.ENKI_PREVIEW_SCREENSHOT)await page.screenshot({path:process.env.ENKI_PREVIEW_SCREENSHOT});
+  await page.locator('#preview-close').click();
   // Timer icon and existing scheduler actions, independent of ordinary draft/queue.
   assert.equal(await page.locator('#schedule-trigger').isVisible(),false);
   const timerDraft='Обычный черновик рядом с таймерами';await prompt.fill(timerDraft);
@@ -614,7 +631,7 @@ try {
   await page.waitForTimeout(1600);
   backlog.push(signalReply('signal-during-mic','Ответ во время диктовки'));await sync();await page.getByText('Ответ во время диктовки',{exact:true}).waitFor();
   assert.equal(await page.evaluate(()=>window.signalNotes.length),9);assert.equal(await page.evaluate(()=>window.signalVibrations.length),4);
-  const voiceFinal=page.waitForRequest('**/api/remote/asr');await page.getByRole('button',{name:'Завершить запись',exact:true}).click();await voiceFinal;answerDictation();
+  const voiceFinal=page.waitForRequest('**/api/remote/asr');await page.getByRole('button',{name:'Завершить запись',exact:true}).click();await voiceFinal;await finishFixtureAudio();
   await page.waitForFunction(()=>document.querySelector('#prompt').value==='Распознанный текст');await prompt.fill('');
   // Real browser-rendered waveform, independent of the mocked hardware path.
   const tone=await page.evaluate(async()=>{const {playTone}=await import('/remote-signals.js');const context=new OfflineAudioContext(1,22050,44100);playTone(context,'complete');const rendered=await context.startRendering();let peak=0,energy=0,finite=true;for(const n of rendered.getChannelData(0)){peak=Math.max(peak,Math.abs(n));energy+=n*n;finite=finite&&Number.isFinite(n);}return {peak,energy,finite};});
@@ -644,7 +661,7 @@ try {
   assert.notEqual(await audioPage.locator('#dictation-wave').getAttribute('d'),'M0 12 L320 12');
   const finalAudio=audioPage.waitForRequest('**/api/remote/asr');
   await audioPage.getByRole('button',{name:'Завершить запись'}).click();await finalAudio;
-  answerDictation();
+  await finishFixtureAudio();
   await audioPage.waitForFunction(()=>document.querySelector('#prompt').value==='Распознанный текст');
   await audioPage.evaluate(()=>{window.syntheticOscillator.stop();return window.syntheticContext.close();});await audioPage.close();
   console.log('Remote UI: projects, scoped history/drafts/ASR, confirmed empty chat, 320px light/dark, offline');

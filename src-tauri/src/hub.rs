@@ -455,7 +455,10 @@ fn workshop_path(path: &str, write: bool) -> bool {
 
 fn remote_path(path: &str, write: bool) -> bool {
     if write {
-        matches!(path, "remote/sync" | "remote/complete" | "remote/command") && !path.contains('?')
+        matches!(
+            path,
+            "remote/sync" | "remote/complete" | "remote/command" | "remote/preview"
+        ) && !path.contains('?')
     } else {
         matches!(path, "remote/overview" | "remote/session")
             || remote_session_query(path)
@@ -682,7 +685,15 @@ pub(crate) fn broker_request(
     if expected != scope(&c) {
         return Err("Hub connection changed; request cancelled".into());
     }
-    request(&c, path, body)
+    let mut response = request(&c, path, body)?;
+    if path == "remote/preview" && response.is_object() {
+        let mut url = reqwest::Url::parse(&c.endpoint).map_err(|_| "Invalid Hub endpoint")?;
+        if url.port() == Some(8443) {
+            url.set_port(Some(8444)).map_err(|_| "Invalid Hub port")?;
+        }
+        response["browserOrigin"] = Value::String(url.origin().ascii_serialization());
+    }
+    Ok(response)
 }
 fn id_ok(id: &str) -> bool {
     !id.is_empty()
@@ -1017,6 +1028,9 @@ mod tests {
     fn remote_control_is_a_bounded_runtime_transport_not_an_arbitrary_api_proxy() {
         assert!(remote_path("remote/sync", true));
         assert!(remote_path("remote/complete", true));
+        assert!(remote_path("remote/preview", true));
+        assert!(!remote_path("remote/preview", false));
+        assert!(!remote_path("remote/preview?file=x", true));
         assert!(remote_path("remote/overview", false));
         assert!(remote_path("remote/session", false));
         assert!(remote_path("remote/command", true));
