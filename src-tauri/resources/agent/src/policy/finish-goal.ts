@@ -32,7 +32,7 @@ const UPDATE_PARAMS = Type.Object({
   goalId: Type.String({ minLength: 36, maxLength: 36, description: 'Точный ID из get_goal; не выдумывай и не подставляй нули' }),
   revision: Type.Integer({ minimum: 0, description: 'Точная ревизия из get_goal или последнего принятого update_goal' }),
   state: Type.Union([Type.Literal('continue'), Type.Literal('done'), Type.Literal('blocked')]),
-  wait: Type.Optional(Type.Object({ operation: Type.String({ minLength: 1, maxLength: 220, description: 'Точный прежний ID задания или путь частичной загрузки, без секретов' }), minutes: Type.Integer({ minimum: 1, maximum: 60 }) }, { additionalProperties: false })),
+  wait: Type.Optional(Type.Object({ operation: Type.String({ minLength: 1, maxLength: 220, description: 'ОПУСТИ для плана и локальных действий. Только ID или путь уже запущенной внешней операции из свежего результата со статусом running/pending, без секретов' }), minutes: Type.Integer({ minimum: 1, maximum: 60 }) }, { additionalProperties: false })),
   blocker: Type.Optional(Type.String({ minLength: 1, maxLength: 220 })),
   hypotheses: Type.Optional(Type.Array(Type.String({maxLength:180}),{maxItems:4,description:'Непроверенные гипотезы, не факты.'})),
   cancelled: Type.Optional(Type.Array(Type.String({pattern:'^G[1-8]$'}),{maxItems:8,description:'ID отменённых пользователем этапов после уточнения. Не выполнять.'})),
@@ -44,7 +44,7 @@ const UPDATE_PARAMS = Type.Object({
   }, { additionalProperties: false }), { maxItems: 8 }),
 }, { additionalProperties: false });
 type StructuredReport = Static<typeof UPDATE_PARAMS>;
-const STRUCTURED_INSTRUCTIONS = 'Для чтения вызови get_goal({}); это единственная операция чтения. Зафиксируй конечный план до основных изменений. Сохраняй точные ID и заголовки. После работы вызови update_goal с точными goalId и revision из результата, этапами и подтверждениями. Не вызывай update_goal для чтения. При устаревшей ревизии повтори только get_goal({}), не предыдущую запись. Для долгой внешней работы НЕ жди в bash, sleep или цикле. Если остальные доступные этапы сделаны, передай state=continue и wait:{operation:точный прежний ID или путь,minutes:интервал}. Для скорой готовности 1–5 минут, генерации 5–10, многочасовой загрузки 15–30; учитывай скорость и ETA, увеличивай интервал без изменений. Это одно штатное пробуждение Enki, не создавай второй таймер. На пробуждении сначала проверь тот же ID, файл, прогресс и ошибку. Если операция действительно прервана, восстанавливай только безопасно (например, загрузка с проверкой источника, диапазона и контрольной суммы); не повторяй неопределённую отправку. При успехе проверь артефакт и переходи к следующему этапу. Передавай все 2–8 этапов, включая завершённые. При continue без wait выполняй только открытый этап принятого плана. После закрытия всех этапов укажи done, не добавляй другие пункты ни в план, ни в чек-лист. Не останавливайся ради отчёта или просьбы «продолжить». Заверши ход кратко после done, blocked или принятого wait.';
+const STRUCTURED_INSTRUCTIONS = 'Для чтения вызови get_goal({}); это единственная операция чтения. Зафиксируй конечный план до основных изменений: state=continue БЕЗ wait. Сразу после принятия плана вызови рабочий инструмент. План, git status, чтение, редактирование, запуск тестов и следующий этап — не причины ждать. Не создавай таймер для продолжения цели. Сохраняй точные ID и заголовки. После работы вызови update_goal с точными goalId и revision из результата, этапами и подтверждениями. Не вызывай update_goal для чтения. При устаревшей ревизии повтори только get_goal({}), не предыдущую запись. Для долгой внешней работы НЕ жди в bash, sleep или цикле. Только когда других доступных действий нет и инструмент подтвердил фоновое выполнение (ID и running/pending в одной строке результата), передай state=continue и wait:{operation:точный прежний ID или путь,minutes:интервал}. Для скорой готовности 1–5 минут, генерации 5–10, многочасовой загрузки 15–30; учитывай скорость и ETA, увеличивай интервал без изменений. Это одно штатное пробуждение Enki, не создавай второй таймер. На пробуждении сначала проверь тот же ID, файл, прогресс и ошибку. Если операция действительно прервана, восстанавливай только безопасно (например, загрузка с проверкой источника, диапазона и контрольной суммы); не повторяй неопределённую отправку. При успехе проверь артефакт и переходи к следующему этапу. Передавай все 2–8 этапов, включая завершённые. При continue без wait выполняй только открытый этап принятого плана. После закрытия всех этапов укажи done, не добавляй другие пункты ни в план, ни в чек-лист. Не останавливайся ради отчёта или просьбы «продолжить». Заверши ход кратко после done, blocked или принятого wait.';
 export function readGoalReport(message: SdkAssistantMessage): GoalReport {
   const text = message.content.filter(block => block.type === 'text').map(block => block.text).join('\n').trim();
   const tail = text.split('\n').at(-1)?.trim()?.toLowerCase();
@@ -94,7 +94,7 @@ export class FinishGoal {
     for(const step of this.steps){
       if(!step.complete && new RegExp(`(?:^|[.!?;\\n]\\s*|^\\s*)(?:отмени|отменить|пропусти|не выполняй)\\s+(?:этап\\s+)?${step.id}(?![0-9])`,'iu').test(text))this.cancelled.add(step.id);
     }
-    this.hypotheses=[];this.reportState=undefined;this.wait=undefined;this.blocker=undefined;
+    this.pending.clear();this.hypotheses=[];this.reportState=undefined;this.wait=undefined;this.blocker=undefined;
   }
   checkpoint(){return {...this.view(), started:this.started, structured:this.structured, operations:[...this.hubOperations]};}
   static restore(saved:ReturnType<FinishGoal['checkpoint']>){
@@ -140,6 +140,29 @@ export class FinishGoal {
     const data = JSON.stringify(input);
     if (data) this.work.add(createHash('sha256').update(tool).update(data).digest('hex'));
   }
+  // Only volatile fingerprints from this burst. Never persist shell output in the goal.
+  private readonly pending = new Set<string>();
+  observeStatus(tool:string, output:string) {
+    if(GOAL_TOOLS.includes(tool))return;
+    this.pending.clear();
+    if (tool !== 'bash' && tool !== 'powershell' && !tool.startsWith('mesh_')) return;
+    for (const line of output.slice(-8192).split(/\r?\n/)) {
+      if (!/\b(?:running|pending|queued|in_progress|downloading|processing)\b|выполняется|в очереди|загружается/iu.test(line)
+          || /\b(?:not|failed|done|completed|cancelled|stopped|error)\b|не выполняется/iu.test(line)) continue;
+      // Match identifiers, not arbitrary words, progress counters or status field names.
+      const ids=line.matchAll(/(?:^|[\s"'=])([\p{L}\d_./\\-]{3,220})(?=$|[\s"',;])/gu);
+      for (const [,token] of ids) {
+        if (this.pending.size >= 128) return;
+        if (/^(?:job[-_]|task[-_]|run[-_]|[a-f0-9]{16,}$)|[\d][\w.-]*[-_.][\w.-]+|\.service$|[/\\].+\.(?:part|partial|tmp)$/iu.test(token))
+          this.pending.add(createHash('sha256').update(token).digest('hex'));
+      }
+    }
+  }
+  private canPark(operation:string) {
+    const hub=this.hubCommands().find(c=>c.id===operation);
+    if(hub)return hub.state==='queued'||hub.state==='delivered';
+    return this.pending.has(createHash('sha256').update(operation).digest('hex'));
+  }
   private repeats = 0;
   error: string | null = null;
   wait?: { operation: string; minutes: number; nextStep?: true };
@@ -151,7 +174,7 @@ export class FinishGoal {
   resume(now = Date.now()) {
     this.wakes++; this.lastWait = this.wait; this.wait = undefined; this.revision++; this.burstStart = now;
     this.count = 0; this.repeats = 0; this.lastPlan = undefined;
-    this.work.clear(); this.previousWork = 0;
+    this.work.clear(); this.previousWork = 0; this.pending.clear();
   }
   view() {
     return { goalId: this.id, revision: this.revision, objective: this.objective,
@@ -185,7 +208,8 @@ export class FinishGoal {
       throw new Error('Цель не закрыта: остались незавершённые этапы или неподтверждённые команды Hub.');
     }
     // A terminal report can carry a stale copy of the previous wait. It never authorizes a wake.
-    const wait = input.state === 'continue' ? input.wait : undefined;
+    const requested = input.state === 'continue' ? input.wait : undefined;
+    const wait = requested && this.canPark(requested.operation.trim()) ? requested : undefined;
     if (wait && !wait.operation.trim()) throw new Error('Для ожидания нужен ID исходной операции или путь. Если ждать нечего, опустите wait.');
     if (wait && next.every(s => s.complete || cancelled.has(s.id??''))) throw new Error('Все этапы закрыты: проверьте результат и отправьте done без wait.');
     if (wait && !this.canWake(Date.now() + wait.minutes * 60_000)) throw new Error('Исчерпан бюджет ожидания (24 часа, 96 пробуждений).');
@@ -198,7 +222,11 @@ export class FinishGoal {
     this.blocker = input.state === 'blocked' ? blocker : undefined;
     this.structured = true;
     this.revision++;
-    return this.view();
+    this.pending.clear();
+    const view=this.view();
+    if(view.state!=='continue'||wait)return view;
+    return {...view,nextAction:(requested?'Ожидание не принято: нет подтверждения фоновой операции. Таймер не создан. ':'')+
+      'Продолжай сейчас: вызови рабочий инструмент для открытого этапа. Не повторяй отправки. '+this.guidance()};
   }
   private failedHub() { return this.hubCommands().some(command=>command.state==='error'); }
   private hasPendingHub() { return this.hubCommands().some(command => command.state !== 'done' && command.state !== 'error'); }
@@ -318,7 +346,9 @@ export function finishGoalExtension(current: () => { goal: FinishGoal; last?: Sd
       if(goal){
         if(goal.reportOnly() && !goal.allowedDuringReport().length)return {messages:[...event.messages,{
           role:'custom',customType:'enki.final-report',display:false,timestamp:Date.now(),
-          content:'Действия остановлены. Дай только краткий итог принятого отчёта, ожидания или блокировки. Не начинай новых этапов и не вызывай инструменты.'
+          content:(goal.wait ? `Ожидание принято: укажи операцию ${JSON.stringify(goal.wait.operation)} и интервал проверки ${goal.wait.minutes} мин. Не объявляй задачу выполненной.`
+            : goal.view().state==='blocked' ? 'Назови конкретное препятствие и необходимое решение пользователя.'
+            : 'Дай краткий итог по принятому плану и подтверждённым результатам.')+' Не начинай новых этапов и не вызывай инструменты.'
         }]};
         return;
       }
@@ -350,7 +380,10 @@ export function finishGoalExtension(current: () => { goal: FinishGoal; last?: Sd
     });
     pi.on('agent_settled', () => { selectTools(false); });
     pi.on('tool_result', event => {
-      if (!event.isError) current()?.goal.observeWork(event.toolName, event.input);
+      const goal=current()?.goal;
+      if(!goal)return;
+      goal.observeStatus(event.toolName,event.isError?'':event.content.map(p=>p.type==='text'?p.text.slice(-8192):'').join('\n'));
+      if (!event.isError) goal.observeWork(event.toolName, event.input);
     });
     pi.on('agent_before_settle', event => {
       if (event.continue) return;

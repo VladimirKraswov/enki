@@ -1,3 +1,7 @@
+# TASK — 2.0.332
+
+Reproduced false local goal wake in isolated SDK. Keep plan revision, continue inline unless pending Hub receipt or fresh running operation evidence. 44 targeted tests, including working tools after early stop, valid wakes, cancellation, context and task verification.
+
 # TASK — 2.0.331
 
 Workshop prompt and synced instructions restrict work to Enki and infrastructure. Device/session diagnostics projection includes length without error text. Draft-only recovery and bounded edits guidance. Red/green policy, notice and Hub regressions; isolated Chromium 320/720, Glimmer catalog v15 accepts 32768 output budget (short SSE probe).

@@ -1,3 +1,5 @@
+import {readFileSync} from 'node:fs';
+import {join} from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import { harness, newSession, promptCommand, type Harness } from '../helpers.ts';
 import { fauxAssistantMessage, fauxToolCall } from '../../src/sdk/testing.ts';
@@ -6,14 +8,41 @@ import { GoalWakes } from '../../src/schedule/goal-wakes.ts';
 
 let h: Harness;
 afterEach(async () => { await h?.stop(); });
+it('keeps local implementation in the same Pi run after a spurious wait and a premature final answer',async()=>{
+ h=await harness();const dir=h.project('inline'), id=await newSession(h,dir,{permission:[{permission:'*',pattern:'*',action:'allow'}]});
+ const steps=['Сохранить','Проверить'].map(title=>({title,complete:false,evidence:''}));
+ const call=(name:string,args:Parameters<typeof fauxToolCall>[1])=>fauxAssistantMessage([fauxToolCall(name,args)],{stopReason:'toolUse'});
+ let goalId='';let accepted:{wait?:unknown}|undefined;
+ h.scripted.setResponses([call('get_goal',{}),async({messages})=>{
+  const r=messages.findLast(m=>m.role==='toolResult');if(r?.role!=='toolResult'||r.content[0].type!=='text')throw Error('no plan');
+  goalId=JSON.parse(r.content[0].text).goalId;
+  return call('update_goal',{goalId,revision:0,steps,state:'continue',wait:{operation:'git status',minutes:1}});
+ },async({messages})=>{
+  const r=messages.findLast(m=>m.role==='toolResult');if(r?.role==='toolResult'&&r.content[0].type==='text')accepted=JSON.parse(r.content[0].text);
+  return fauxAssistantMessage('План принят. Действия остановлены.');
+ },async({tools})=>{expect(tools.some(t=>t.name==='write')).toBe(true);return call('write',{path:'result.txt',content:'ok'});},
+ call('read',{path:'result.txt'}),call('get_goal',{}),async({messages})=>{
+  const r=messages.findLast(m=>m.role==='toolResult');if(r?.role!=='toolResult'||r.content[0].type!=='text')throw Error('no revision');
+  const g=JSON.parse(r.content[0].text);expect(g.goalId).toBe(goalId);expect(g.wakes).toBe(0);
+  return call('update_goal',{goalId,revision:g.revision,steps:g.steps.map((s:typeof steps[number],i:number)=>({id:`G${i+1}`,title:s.title,complete:true,evidence:'result.txt: ok'})),state:'done'});
+ },fauxAssistantMessage('Файл проверен.')]);
+ await h.command(promptCommand(h,'inline',id,dir,'/finish Создай и проверь result.txt'));
+ const receipt=await h.waitReceipt('inline',['completed','failed']);
+ expect(h.runtime.scheduler.list({sessionID:id}).tasks).toEqual([]);
+ expect(accepted).toMatchObject({revision:1,state:'continue',nextAction:expect.stringContaining('сейчас')});
+ expect(accepted?.wait).toBeUndefined();expect(receipt.state,receipt.error??'').toBe('completed');
+ expect(readFileSync(join(dir,'result.txt'),'utf8')).toBe('ok');expect(h.scripted.calls()).toBe(8);
+});
+
 it('releases Pi while waiting, checks the same job on two wakes, then closes the original plan', async () => {
   h = await harness();
-  const dir = h.project('overnight'), id = await newSession(h, dir);
+  const dir = h.project('overnight'), id = await newSession(h, dir,{permission:[{permission:'bash',pattern:'*',action:'allow'}]});
   const steps = [{ title: 'Запуск', complete: true, evidence: 'job-test' }, { title: 'Проверка файла', complete: false, evidence: '57%' }];
   let goalId = '', rev = -1;
   const call = (name: string, args: Parameters<typeof fauxToolCall>[1], tag: string) => fauxAssistantMessage([fauxToolCall(name, args, { id: tag })], { stopReason: 'toolUse' });
   for (let turn = 0; turn < 3; turn++) {
     h.scripted.setResponses([
+      call('bash',{command:turn===2?'echo job-test completed':'echo job-test running'},`status${turn}`),
       async ({ tools }) => { expect(tools.some(t => t.name === 'get_goal')).toBe(true); return call('get_goal', {}, `read${turn}`); },
       async ({ messages }) => {
         const result = messages.find(m => 'toolCallId' in m && m.toolCallId === `read${turn}`)!;
@@ -40,6 +69,28 @@ it('releases Pi while waiting, checks the same job on two wakes, then closes the
     const receipt = await h.waitReceipt(cmd, ['completed','failed']); expect(receipt.state, receipt.error ?? '').toBe('completed');
   }
   expect(h.runtime.scheduler.list({ sessionID: id }).tasks).toEqual([]);
+});
+
+it('does not turn a plan label, invented ID or stale result into a timer',()=>{
+ const steps=[{title:'A',complete:true,evidence:'job-1'},{title:'B',complete:false,evidence:''}];
+ for(const operation of ['локальное проектирование','git status','initial-inspection','job-1','job-11']){
+  const g=new FinishGoal();g.observeStatus('bash','job-1 running');g.observeStatus('bash','job-1 completed');g.observeStatus('get_goal','job-1 running');
+  const view=g.report({goalId:g.id,revision:0,steps,state:'continue',wait:{operation,minutes:1}});
+  expect(view.wait).toBeUndefined();expect(g.blocksTool('edit')).toBe(false);expect(view.steps).toHaveLength(2);
+ }
+});
+
+it('matches exact running IDs, not prefixes, already settled Hub jobs or arbitrary counters',()=>{
+ for(const [id,allowed] of [['job-42',true],['job-4',false],['125',false],['hub-1',false],['hub-2',true]] as const){
+  const g=new FinishGoal();
+  for(const [key,state] of [['hub-1','done'],['hub-2','queued']]){
+   g.reserveHubOperation(key,'test',key);g.observeHubOperation('test',key,{id:key,state});
+  }
+  g.observeStatus('mesh_test',JSON.stringify({id:'job-42',state:'running',count:125}));
+  const result=g.report({goalId:g.id,revision:0,steps:[{title:'A',complete:false,evidence:''},{title:'B',complete:false,evidence:''}],state:'continue',wait:{operation:id,minutes:1}});
+  expect(result.wait?.operation).toBe(allowed?id:undefined);
+  expect(g.blocksTool('write')).toBe(allowed);
+ }
 });
 
 it('retires only an obsolete disarmed goal wake after a successful manual turn',async()=>{
@@ -71,6 +122,7 @@ it('yields a progressing structured plan across active budgets but not a repeate
 it('never claims a parked goal from copied text or IDs, Stop invalidates even an issued ticket', async () => {
   h = await harness(); const dir = h.project('scoped-wake'), id = await newSession(h, dir);
   const wakes = new GoalWakes(h.runtime.scheduler), g = new FinishGoal(Date.now(), 'Проверить файл');
+  g.observeStatus('bash','job-1 running');
   g.report({ goalId: g.id, revision: 0, state: 'continue', steps: [{title:'Запуск',complete:true,evidence:'job-1'}, {title:'Файл',complete:false,evidence:''}], wait:{operation:'job-1',minutes:10} });
   wakes.park(id, dir, h.model(), g);
   const t = h.runtime.scheduler.list({sessionID:id}).tasks[0];
