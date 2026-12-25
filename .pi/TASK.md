@@ -1,3 +1,7 @@
+# TASK — 2.0.334
+
+Decode: live bursts only in the footer, final usage in details. Red/green SDK text/thinking/tool deltas and store idle/tool/silence tests (29 targeted passed). Isolated Chromium verified timer, terminal and final popover; build and budgets passed.
+
 # TASK — 2.0.333
 
 Projectless first send: preserve explicit model through managed workspace creation only. Reproduced Glimmer substitution, verified Flash Next XHigh in session creation, first command and isolated Chromium composer. 85 targeted tests, no live GPU switch.

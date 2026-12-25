@@ -3885,12 +3885,27 @@ class Store {
     const entry=this.inferenceStats.get(JSON.stringify([this.state.prefs.endpoint,this.state.directory,session,provider,id]));
     return entry&&Date.now()-entry.at<600000?entry.data:undefined;
   }
-  private rates = new Map<string,{tps:number;estimated:boolean;at:number}>();
+  private rates = new Map<string,{tps:number;estimated:boolean;at:number;expires:number}>();
+  private stopLiveRate(event:ServerEvent){
+    const p=event.properties;
+    const part=p?.part as {type?:string;sessionID?:string;state?:{status?:string}}|undefined;
+    const info=p?.info as {role?:string;sessionID?:string;time?:{completed?:number}}|undefined;
+    let session:unknown;
+    if(event.type==='message.updated'&&info?.role==='assistant'&&info.time?.completed)session=info.sessionID;
+    else if(event.type==='message.part.updated'&&part?.type==='tool'&&part.state?.status==='running')session=part.sessionID;
+    else if(event.type==='session.idle'||event.type==='session.error'||(event.type==='session.status'&&(p?.status as SessionStatus)?.type==='idle'))session=p?.sessionID;
+    if(typeof session!=='string')return;
+    const prefix=JSON.stringify([this.state.prefs.endpoint,this.state.directory,session]).slice(0,-1)+',';
+    let changed=false;
+    for(const [key,rate] of this.rates)if(rate.estimated&&key.startsWith(prefix)){this.rates.delete(key);changed=true;}
+    if(changed&&session===this.state.activeSessionId)this.mutate({ui:{...this.state.ui}});
+  }
   decodeRate(session:string,provider:string,id:string){
     const rate=this.rates.get(JSON.stringify([this.state.prefs.endpoint,this.state.directory,session,provider,id]));
-    return rate && Date.now()-rate.at<(rate.estimated?5000:600000)?rate:undefined;
+    return rate && Date.now()<rate.expires?rate:undefined;
   }
   private handleEvent(event: ServerEvent): void {
+    this.stopLiveRate(event);
     if(event.type==='session.performance'){
       const p=event.properties;
       if(typeof p?.sessionID!=='string'||p.providerID!=='local-glimmer'||p.modelID!=='muse-glimmer-1.5-30b-nvfp4'||typeof p.requestID!=='string'||!p.requestID||p.requestID.length>128)return;
@@ -3909,7 +3924,8 @@ class Store {
       const p=event.properties;
       if(typeof p?.sessionID!=='string'||typeof p.providerID!=='string'||typeof p.modelID!=='string'||typeof p.tps!=='number'||!Number.isFinite(p.tps)||p.tps<=0||typeof p.estimated!=='boolean')return;
       const key=JSON.stringify([this.state.prefs.endpoint,this.state.directory,p.sessionID,p.providerID,p.modelID]);
-      this.rates.delete(key);this.rates.set(key,{tps:p.tps,estimated:p.estimated,at:Date.now()});
+      const at=Date.now();
+      this.rates.delete(key);this.rates.set(key,{tps:p.tps,estimated:p.estimated,at,expires:at+(p.estimated?2000:600000)});
       if(this.rates.size>128)this.rates.delete(this.rates.keys().next().value!);
       if(p.sessionID===this.state.activeSessionId)this.mutate({ui:{...this.state.ui}});
       return;

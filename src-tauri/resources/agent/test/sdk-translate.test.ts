@@ -15,6 +15,16 @@ it('measures decode from the first assistant delta, excluding prefill and tool g
   expect(t.translate({type:'message_end',message:msg} as never).some(e=>e.type==='session.decode')).toBe(false);
  }finally{clock.mockRestore();}
 });
+it.each(['thinking_delta','text_delta','toolcall_delta'])('reports %s promptly and resets the live window after silence',type=>{
+ const t=new StreamTranslator('fast');const clock=vi.spyOn(performance,'now');
+ const delta=(at:number)=>{clock.mockReturnValue(at);return t.translate({type:'message_update',assistantMessageEvent:{type,delta:'a'.repeat(100),contentIndex:0}} as never).find(e=>e.type==='session.decode');};
+ try{
+  t.translate({type:'message_start',message:{role:'assistant',model:'m',provider:'p'}} as never);
+  expect(delta(0)).toBeUndefined();expect(delta(100)).toBeUndefined();
+  const first=delta(450);expect(first?.properties).toMatchObject({estimated:true,providerID:'p',modelID:'m'});
+  expect(delta(5000)).toBeUndefined();delta(5100);expect(delta(5450)).toEqual(first);
+ }finally{clock.mockRestore();}
+});
 import type { MessagePartDTO, ServerEventDTO } from "../src/protocol.ts";
 import type { SdkEntry } from "../src/sdk/adapter.ts";
 import { boundedDetails, entriesPage, entriesToMessages, pageMessages, toolOutputText } from "../src/sdk/history.ts";

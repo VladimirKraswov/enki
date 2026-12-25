@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ModelPerformance } from './ModelPerformance';
 import { FloatingPopover } from './FloatingPopover';
 import { store, useAppState } from '../state/store';
@@ -24,13 +24,22 @@ export function ContextMeter({blocked=false}:{blocked?:boolean}={}) {
   const rate=activeSessionId && choice ? store.decodeRate(activeSessionId,choice.providerID,choice.modelID):undefined;
   const glimmer=choice?.providerID==='local-glimmer'&&choice.modelID==='muse-glimmer-1.5-30b-nvfp4';
   const data=activeSessionId&&glimmer?store.modelPerformance(activeSessionId,choice.providerID,choice.modelID):undefined;
-  const speed=data?.decode!==undefined?`${data.decode.toLocaleString('ru-RU',{maximumFractionDigits:1})} ток/с`:rate?`${rate.estimated?'≈':''}${rate.tps.toLocaleString('ru-RU')} ток/с`:'';
+  const [,refresh]=useState(0);
+  const expires=rate?.expires;
+  useEffect(()=>{
+    if(!expires)return;
+    const timer=window.setTimeout(()=>refresh(n=>n+1),Math.max(0,expires-Date.now())+1);
+    return ()=>window.clearTimeout(timer);
+  },[expires]);
+  const live=rate?.estimated&&!c.compacting?`≈${rate.tps.toLocaleString('ru-RU')} ток/с`:'';
+  const last=data?.decode??(rate&&!rate.estimated?rate.tps:undefined);
+  const speed=live||(last!==undefined?`${last.toLocaleString('ru-RU',{maximumFractionDigits:1})} ток/с`:'');
   const fallback = c.source === 'fallback' || (choice && store.modelInfo(choice.providerID, choice.modelID)?.limit?.contextIsDefault);
   const origin = c.source === 'profile' ? 'Профиль' : c.source === 'catalog' ? 'Каталог' : fallback ? 'Резервное окно' : 'Контекст';
   const budgetHint = c.limit && c.auto ? `${origin}: ${n(c.limit)} · Резерв: ${n(c.reserve)} · Порог: ${n(c.threshold)}` : origin;
   const title = `Контекст: ${n(c.used)} / ${n(c.limit)} токенов${fallback ? ' (резервное окно)' : ''}`;
   return <div className="context-meter">
-    <button ref={ref} className="context-trigger" aria-label={speed?`${title} · ${speed}`:title} title={title}
+    <button ref={ref} className="context-trigger" aria-label={live?`${title} · ${live}`:title} title={title}
       aria-expanded={open} aria-haspopup="dialog" onClick={() => setOpen(!open)}>
       <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
         <circle cx="12" cy="12" r="9" fill="none" stroke="var(--border)" strokeWidth="2.5"/>
@@ -39,7 +48,7 @@ export function ContextMeter({blocked=false}:{blocked?:boolean}={}) {
           strokeDasharray={`${c.percent * 0.5655} 56.55`}/>
       </svg>
       <span>{c.compacting ? 'Сжатие…' : c.used === null || !c.limit ? 'Контекст' : `${c.percent}%`}</span>
-      {rate && <span className="decode-rate" aria-label={`Генерация: ${speed}`}>{speed}</span>}
+      {live && <span className="decode-rate" aria-label={`Генерация: ${live}`}>{live}</span>}
     </button>
     {open && <FloatingPopover anchor={ref.current} width={glimmer?360:300} className={glimmer?'context-popover glimmer-metrics':'context-popover'} role="dialog"
       label="Контекст диалога" onClose={() => setOpen(false)}>
@@ -47,8 +56,8 @@ export function ContextMeter({blocked=false}:{blocked?:boolean}={}) {
       <div className="kv"><span>{fallback ? 'Резервное окно' : 'Контекст'}</span><b>{n(c.used)} / {n(c.limit)}</b></div>
       {glimmer?<>
         <div className="kv"><span>Заполнение</span><b>{c.used===null||!c.limit?'—':`${c.percent}%`}</b></div>
-        <ModelPerformance data={data} speed={speed}/>
-      </>:rate && <div className="kv"><span>{rate.estimated?'Оценка по символам':'Последняя генерация'}</span><b>{speed}</b></div>}
+        <ModelPerformance data={data} speed={speed} live={!!live}/>
+      </>:speed && <div className="kv"><span>{live?'Сейчас · оценка':'Последняя генерация'}</span><b>{speed}</b></div>}
       <div className="kv" title={budgetHint}><span>Автосжатие</span><b>{!c.auto ? 'Выключено' : c.limit ? `при ${Math.round(c.threshold / c.limit * 100)}%` : 'Включено'}</b></div>
       <div className="btn-row">
         {store.conversation().capabilities.compaction && <button className="btn small"

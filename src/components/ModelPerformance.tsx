@@ -5,12 +5,12 @@ const value=(n:number|undefined,suffix:string,places=1)=>n===undefined?'—':`${
 function Row({label,text,hint}:{label:string;text:string;hint?:string}){
   return <div className="kv" title={hint}><span>{label}</span><b>{text}</b></div>;
 }
-export function ModelPerformance({data={},speed}:{data?:PerformanceStats;speed:string}){
+export function ModelPerformance({data={},speed,live}:{data?:PerformanceStats;speed:string;live?:boolean}){
   const {ttft,prefill,fresh,reused,accepted,proposed,used,total,load,watts,temp}=data;
   return <div className="model-metrics">
     <section>
       <Row label="Prefill" text={value(prefill,' ток/с',0)} hint="Новые входные токены за время до первого токена без очереди сервера. Оценка, включая накладные расходы."/>
-      <Row label="Decode" text={speed||'—'} hint="Выходные токены после первого, включая рассуждения. ≈ — предварительная оценка по символам."/>
+      <Row label={live?'Decode · сейчас':speed?'Decode · последний':'Decode'} text={speed||'—'} hint="Выходные токены после первого, включая рассуждения. ≈ — предварительная оценка по символам."/>
       <Row label="Первый токен" text={value(ttft,' с',3)} hint="Время до первого токена на сервере, включая очередь и рассуждения до первой выдачи."/>
     </section>
     <section>

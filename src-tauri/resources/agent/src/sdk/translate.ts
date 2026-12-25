@@ -47,12 +47,15 @@ export class StreamTranslator {
   private liveAssistant: string | null = null;
   private preview = '';
   private decodeStart: number | null = null;
+  private windowStart = 0;
+  private lastDelta: number | null = null;
   private decodeChars = 0;
   private decodeReported = 0;
   private decodeModel?: {providerID:string;modelID:string};
   private rate(now:number, tokens:number, estimated:boolean):ServerEventDTO[] {
-    if(!this.decodeModel || this.decodeStart===null || now-this.decodeStart<250 || !(tokens>1))return [];
-    const tps=Math.round((tokens-1)*10000/(now-this.decodeStart))/10;
+    const start=estimated?this.windowStart:this.decodeStart;
+    if(!this.decodeModel || start===null || now-start<250 || !(tokens>1))return [];
+    const tps=Math.round((tokens-1)*10000/(now-start))/10;
     return Number.isFinite(tps)&&tps>0?[{type:'session.decode',properties:{sessionID:this.sessionID,...this.decodeModel,tps,estimated}}]:[];
   }
   private running = new Map<string,string>();
@@ -117,10 +120,22 @@ export class StreamTranslator {
         const d=event.assistantMessageEvent, events=this.onDelta(d);
         if(this.liveAssistant && (d.type==='text_delta'||d.type==='thinking_delta'||d.type==='toolcall_delta')&&d.delta){
           const now=performance.now();this.decodeStart??=now;
-          this.decodeChars+=d.delta.length;
-          if(now-this.decodeStart>=1000&&now-this.decodeReported>=1200){
-            this.decodeReported=now;events.push(...this.rate(now,this.decodeChars/4,true));
+          // Exclude the first batch (unknown delivery time). Keep the full
+          // request clock separate for the final usage-based measurement.
+          if(this.lastDelta===null || now-this.lastDelta>=2000){
+            this.windowStart=this.decodeReported=now;
+            this.decodeChars=0;
+          }else{
+            this.decodeChars+=d.delta.length;
+            if(now-this.decodeReported>=400){
+              const sample=this.rate(now,1+this.decodeChars/4,true);
+              if(sample.length){
+                events.push(...sample);this.decodeReported=now;
+                if(now-this.windowStart>=1600){this.windowStart=now;this.decodeChars=0;}
+              }
+            }
           }
+          this.lastDelta=now;
         }
         return events;
       }
@@ -185,7 +200,7 @@ export class StreamTranslator {
     this.liveAssistant = id;
     this.thinking.clear();
     const assistant = message as SdkAssistantMessage;
-    this.decodeStart=null;this.decodeChars=this.decodeReported=0;
+    this.decodeStart=this.lastDelta=null;this.decodeChars=this.decodeReported=0;
     this.decodeModel={providerID:assistant.provider,modelID:assistant.model};
     return [{ type: "message.updated", properties: { info: { id, sessionID: this.sessionID, role: "assistant",
       time: { created: Date.now() }, providerID: assistant.provider, modelID: assistant.model } } }];
