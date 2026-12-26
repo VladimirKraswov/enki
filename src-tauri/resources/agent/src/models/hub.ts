@@ -331,10 +331,10 @@ export class HubLeases {
   }
 
   /** Prepare and hold a "run" lease for `owner` (a session). Throws when not ready. */
-  async ensureRun(providerID: string, modelID: string, owner: string, signal: AbortSignal, alias?: HubModelAlias): Promise<void> {
-    return this.operation(() => this.ensureRunImpl(providerID, modelID, owner, signal, alias));
+  async ensureRun(providerID: string, modelID: string, owner: string, signal: AbortSignal, alias?: HubModelAlias, origin:'timer'|'chat'|'queue'|'compact'='chat'): Promise<void> {
+    return this.operation(() => this.ensureRunImpl(providerID, modelID, owner, signal, alias,origin));
   }
-  private async ensureRunImpl(providerID: string, modelID: string, owner: string, signal: AbortSignal, alias?: HubModelAlias): Promise<void> {
+  private async ensureRunImpl(providerID: string, modelID: string, owner: string, signal: AbortSignal, alias: HubModelAlias|undefined,origin:string): Promise<void> {
     if (!this.broker.available()) throw new Error("Модель управляется Hub, но Enki с доступом к Hub не подключён. Запрос не отправлен.");
     if (alias && (alias.model.providerID !== providerID || alias.model.modelID !== modelID)) throw this.aliasError();
     if (!alias) await this.refresh(signal).catch((error) => { if (!this.route(providerID, modelID)) throw error; });
@@ -370,7 +370,9 @@ export class HubLeases {
     // acknowledgement is recovered by asking ONCE more with the SAME key: the
     // Hub answers with the same reservation, never a second one. Only an
     // explicitly expired key is refreshed, once, under a NEW key.
-    let requestKey = randomUUID();
+    // Keep the opaque idempotency suffix; no prompts, paths or chat titles.
+    const key=()=>`${origin}:${/^[a-f0-9]{8}/i.exec(owner)?.[0]??'unknown'}:${randomUUID()}`;
+    let requestKey = key();
     const prepare = () => this.request<SwitchStatus>("prepare", { providerID, modelID, agent: route.agent, mode: "run", requestKey }, scope, signal);
     const sameKey = async (): Promise<SwitchStatus> => {
       try { return await prepare(); }
@@ -385,7 +387,7 @@ export class HubLeases {
     catch (error) {
       signal.throwIfAborted();
       if (!expiredKey(error)) throw error;
-      requestKey = randomUUID();
+      requestKey = key();
       state = await prepare();
     }
     if (!validStatus(state)) throw new Error("Hub вернул неподдерживаемый статус модели.");

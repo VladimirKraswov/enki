@@ -52,6 +52,6 @@ export async function scheduleCommand(p:Record<string,unknown>) {
  const model=p.provider_id!==undefined||p.model_id!==undefined?{providerID:required('provider_id'),modelID:required('model_id'),...(variant?{variant}:{})}:
   store.modelChoiceForSession(session);
  if(!model)throw Error('Не удалось определить модель этого чата. Укажите provider_id и model_id');
- const task=await scheduler.add({server,directory,sessionID:sid,engine:RUNTIME_AGENT_ID,title:required('title'),prompt:required('prompt'),minutes:minutes as number,mode:mode as 'once'|'repeat',...(p.run_at!==undefined?{runAt:p.run_at as number}:{}),requestKey:required('request_key'),model});
+ const task=await scheduler.add({server,directory,sessionID:sid,engine:RUNTIME_AGENT_ID,title:required('title'),prompt:required('prompt'),minutes:minutes as number,mode:mode as 'once'|'repeat',...(p.run_at!==undefined?{runAt:p.run_at as number}:{}),requestKey:required('request_key'),model,...(p.provider_id!==undefined||p.model_id!==undefined?{followChat:false}:{})});
  return {task,notice:'Таймер сохранён в среде выполнения Enki. Работает, пока Enki запущена, в том числе в трее. Полный выход останавливает пробуждения.'};
 }

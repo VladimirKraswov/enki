@@ -42,6 +42,12 @@ it('lists timers across chats and pauses/deletes the exact row without dispatchi
  expect(fx.made('DELETE','/schedules/:id').map(c=>c.params.id)).toEqual(['a']);
  expect(fx.made('POST','/commands')).toHaveLength(0);
 });
+it('changes the binding in place, not title, time or chat',async()=>{
+ const {node,fx}=await mounted();const select=node.querySelector<HTMLSelectElement>('select[aria-label^="Модель таймера:"]')!;
+ await act(async()=>{select.value='chat';select.dispatchEvent(new Event('change',{bubbles:true}));});
+ expect(fx.made('PATCH','/schedules/:id').map(c=>[c.params.id,c.body])).toEqual([['a',{followChat:true}]]);
+ expect(fx.made('POST','/commands')).toHaveLength(0);
+});
 it('saving a new timer sends the chat model to the runtime and starts no work',async()=>{
  const {fx,node}=await mounted();
  fx.on('POST','/schedules',c=>dto('c',c.body as Partial<ScheduleDTO>));
@@ -50,7 +56,7 @@ it('saving a new timer sends the chat model to the runtime and starts no work',a
  await act(async()=>{set(node.querySelector('form input:not([type=number])')!,'Ночная сборка');set(node.querySelector('form textarea')!,'Проверь сборку');});
  await act(async()=>{(node.querySelector('form button[type=submit]') as HTMLButtonElement).click()});
  await vi.waitFor(()=>expect(fx.made('POST','/schedules')).toHaveLength(1));
- expect(fx.made('POST','/schedules')[0].body).toMatchObject({directory:'/p',sessionID:'s',title:'Ночная сборка',prompt:'Проверь сборку',minutes:15,mode:'repeat',model:{providerID:'p',modelID:'m'}});
+ expect(fx.made('POST','/schedules')[0].body).toMatchObject({directory:'/p',sessionID:'s',title:'Ночная сборка',prompt:'Проверь сборку',minutes:15,mode:'repeat',followChat:true,model:{providerID:'p',modelID:'m'}});
  expect(node.querySelector('[role=alert]')).toBeNull();
  expect(fx.made('POST','/commands')).toHaveLength(0);
 });

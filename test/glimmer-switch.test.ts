@@ -1,5 +1,5 @@
 import {expect,it,vi} from 'vitest';
-import {HubModelServices,type ModelHubTransport} from '../src/models/hub';
+import {HubModelServices,switchDetail,type ModelHubTransport} from '../src/models/hub';
 import {chooseModel,localEfforts} from '../src/state/modelChoice';
 import type {AppState} from '../src/state/types';
 const g={providerID:'local-glimmer',modelID:'muse-glimmer-1.5-30b-nvfp4'},q={providerID:'local-qwen',modelID:'qwen38-flash-next'};
@@ -32,6 +32,13 @@ it('observes a switch in a different chat, including a disconnect and recovery, 
  try{h.start();await vi.advanceTimersByTimeAsync(10);expect(h.status(q.providerID,q.modelID,'another','pi')?.phase).toBe('loading');
  await vi.advanceTimersByTimeAsync(1250);expect(h.status(q.providerID,q.modelID,'another','pi')?.phase).toBe('reconnecting');
  await vi.advanceTimersByTimeAsync(1250);expect(h.status(q.providerID,q.modelID,'another','pi')).toBeUndefined();expect(request.mock.calls.map(c=>c[0])).toEqual(['catalog','inspect','inspect','inspect']);}finally{h.dispose();vi.useRealTimers();}
+});
+it('identifies timer origin without attributing a remote session to the current chat',()=>{
+ const initiator={device:'Mac A',kind:'timer',local:true,session:'abcdef12'};
+ const state={...loading,schema:1 as const,initiator};
+ expect(switchDetail(state,'abcdef12-123')).toContain('По таймеру · этот чат · Mac A');
+ expect(switchDetail(state,'other')).toContain('другой чат abcdef12');
+ expect(switchDetail({...state,initiator:{...initiator,local:false}},'abcdef12-123')).toContain('По таймеру · чат abcdef12 · Mac A');
 });
 it('rejects wrong-model ready even if the service is healthy',async()=>{
  const request=vi.fn(async(path:string)=>path==='catalog'?{schema:1,routes}:{...ready,active_model:q.modelID});

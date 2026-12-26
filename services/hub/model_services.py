@@ -257,8 +257,26 @@ class ModelServices:
         if method != "POST":
             self.fail(405, "Метод не поддерживается.")
         if action == "inspect":
-            _, service = self.route(data)
-            return self.state(service)
+            route, service = self.route(data)
+            state = self.state(service)
+            if state['phase'] in ('loading','unloading','draining','warming') and state['operation_id']:
+                with self.db() as db:
+                    rows=db.execute("""SELECT device,request_key,mode,status FROM reservations
+                        WHERE resource=? AND service=? AND target=? AND expires>? AND phase NOT IN ('released','failed')
+                        ORDER BY created,id""",(service['resource'],route['service'],state['target_model'],self.clock())).fetchall()
+                for row in rows:
+                    saved=json.loads(row['status'] or '{}')
+                    if saved.get('_initiated')!=state['operation_id']:continue
+                    match=re.fullmatch(r'(timer|chat|queue|compact):([a-fA-F0-9]{8}|unknown):[a-zA-Z0-9-]+',row['request_key'])
+                    label='Это устройство' if row['device']==actor['id'] else 'Другое устройство'
+                    try:
+                        with contextlib.closing(sqlite3.connect((self.path.parent/'hub.sqlite').as_uri()+'?mode=ro',uri=True,timeout=1)) as conn:
+                            device=conn.execute('SELECT COALESCE(a.alias,d.name) FROM devices d LEFT JOIN device_aliases a ON a.device=d.id WHERE d.id=? AND d.revoked=0',(row['device'],)).fetchone()
+                            if device:label=device[0][:80]
+                    except (sqlite3.Error,ValueError):pass
+                    state={**state,'initiator':dict(device=label,local=row['device']==actor['id'],kind='select' if row['mode']=='select' else match[1] if match else 'run',session=match[2] if match else None)}
+                    break
+            return state
         if action == "prepare":
             route, service = self.route(data)
             key = data.get("requestKey")
@@ -335,6 +353,7 @@ class ModelServices:
                 (r["service"] != row["service"] or r["target"] != row["target"]) for r in others)
             busy = state["phase"] in ("draining", "unloading", "loading", "warming")
             previous = json.loads(row["status"]) if row["status"] else {}
+            initiated=previous.get('_initiated')
             if service.get("kind") == "fixed" and not state["ready"]:
                 result = self.result(row, "failed", state)
             elif row["phase"] in ("draining", "unloading", "loading", "warming") and (
@@ -355,13 +374,14 @@ class ModelServices:
                             raise
                         return self.result(row, "waiting")
                     state = self.state(service)
+                    if state['target_model']==row['target']:initiated=state['operation_id']
                 result = self.result(row, state["phase"], state)
             if result["phase"] != "ready" and now - row["created"] > MAX_WAIT:
                 result = self.result(row, "failed", error="Истекло время ожидания модели. Заявка сохранена; повторите явно.")
             with self.lock, self.db() as db:
                 # Select-only requests warm the model without owning an agent turn.
                 phase = "released" if row["mode"] == "select" and result["ready"] else result["phase"]
-                db.execute("UPDATE reservations SET phase=?,status=? WHERE id=? AND phase!='released'", (phase, json.dumps(dict(result, _gatewayOperation=state["operation_id"])), ticket))
+                db.execute("UPDATE reservations SET phase=?,status=? WHERE id=? AND phase!='released'", (phase, json.dumps(dict(result, _gatewayOperation=state["operation_id"],_initiated=initiated)), ticket))
             return result
 
     def result(self, row, phase, state=None, error=None):

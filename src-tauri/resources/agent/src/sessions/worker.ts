@@ -596,7 +596,7 @@ export class SessionWorker {
   }
 
   /** Apply the command's exact model and effort before the SDK sees the prompt. */
-  private async select(model: ModelRef, epoch = this.operationEpoch): Promise<void> {
+  private async select(model: ModelRef, epoch = this.operationEpoch, persist=true): Promise<void> {
     const current = this.session.model;
     if (!model.variant && model.providerID==='local-glimmer' && model.modelID==='muse-glimmer-1.5-30b-nvfp4') model={...model,variant:'high'};
     if (!model.variant && model.providerID==='local-qwen' && model.modelID==='qwen38-flash-next') model={...model,variant:'medium'};
@@ -607,13 +607,13 @@ export class SessionWorker {
       // SDK applies the model before awaiting model_select handlers. Stop may
       // fence the prompt in that await; still project the model actually set.
       const actual = this.session.model;
-      if (!this.closed && actual) this.deps.catalog.update(this.id, { model: { providerID: actual.provider, modelID: actual.id, variant: this.session.thinkingLevel }, touch: false });
+      if (persist && !this.closed && actual) this.deps.catalog.update(this.id, { model: { providerID: actual.provider, modelID: actual.id, variant: this.session.thinkingLevel }, touch: false });
     }
     this.assertOpen();
     if (epoch !== this.operationEpoch) throw new Error("Подготовка отменена; запрос не отправлен.");
     if (model.variant && isThinkingLevel(model.variant) && this.session.thinkingLevel !== model.variant)
       this.session.setThinkingLevel(model.variant);
-    this.deps.catalog.update(this.id, { model, touch: false });
+    if(persist)this.deps.catalog.update(this.id, { model, touch: false });
   }
 
   private sharedTurn?:WorkshopTurn;
@@ -651,7 +651,7 @@ export class SessionWorker {
         }
         // Manual, queued and scheduled prompts share this one transition: a
         // smaller target is reached only after the SOURCE model summarized.
-        await this.prepareModel(command.payload.model, { epoch, input, readiness, operation: command.id });
+        await this.prepareModel(command.payload.model, { epoch, input, readiness, operation: command.id, scheduled:command.payload.source==='schedule' });
         this.assertOpen();
         if (epoch !== this.operationEpoch || this.sharedTurn?.valid()===false) throw Error('Подготовка отменена. Запрос не отправлен.');
         // Delegated turns bypass the desktop composer. Stage only their own
@@ -1059,7 +1059,7 @@ export class SessionWorker {
    * Every await is fenced by the operation epoch (Stop/close); nothing is
    * replayed and the original transcript is never truncated or deleted.
    */
-  private async prepareModel(target: ModelRef, options: { epoch: number; budget?: number; input?: PromptInput; readiness?: ModelReadiness; operation: string | null; resetContext?: boolean }): Promise<TransitionResult> {
+  private async prepareModel(target: ModelRef, options: { epoch: number; scheduled?:boolean; budget?: number; input?: PromptInput; readiness?: ModelReadiness; operation: string | null; resetContext?: boolean }): Promise<TransitionResult> {
     const { epoch, readiness, operation } = options;
     const result: TransitionResult = { compacted: false, tokensBefore: null, tokensAfter: null, limit: null };
     const fenced = () => {
@@ -1117,10 +1117,11 @@ export class SessionWorker {
       if (switching || turnFollows) await this.fitTarget(target, targetModel, source, sourceRef, options, result, progress, fenced, () => { visible = true; });
       progress("target_model");
       await readiness?.target?.(target); fenced();
-      await this.select(target, epoch);
+      await this.select(target, epoch, !options.scheduled);
+      if(!turnFollows) this.deps.taskStore?.db.run('DELETE FROM meta WHERE key=?',`schedule-choice:${this.id}`);
       if (original.providerID !== target.providerID || original.modelID !== target.modelID) {
         this.deps.journal.append(this.directory, this.id, { type: "session.model_migrated", properties: {
-          sessionID: this.id, from: original, to: { providerID: target.providerID, modelID: target.modelID },
+          sessionID: this.id, ...(options.scheduled?{scheduled:true}:{}), from: original, to: { providerID: target.providerID, modelID: target.modelID },
         } });
       }
       progress("ready", { compacted: result.compacted, tokensAfter: result.tokensAfter, limit: result.limit });

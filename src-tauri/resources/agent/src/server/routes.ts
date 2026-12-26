@@ -87,7 +87,7 @@ export function buildRoutes(runtime: Runtime, relay: ClientRelayBroker | null): 
 
   // ------------------------------------------------------------ runtime
   r("GET", "/health", (): HealthDTO => ({
-    healthy: true, version: runtime.config.version, contract: CONTRACT_VERSION, schema: SCHEMA_VERSION, sdk: SDK_VERSION,
+    healthy: true, scheduleChoice:true, version: runtime.config.version, contract: CONTRACT_VERSION, schema: SCHEMA_VERSION, sdk: SDK_VERSION,
     node: process.version, platform: process.platform, arch: process.arch, instance: runtime.instance, startedAt: runtime.startedAt,
     host: runtime.config.host, draining: runtime.draining, hostId: runtime.hostId,
   }));
@@ -537,6 +537,12 @@ export function buildRoutes(runtime: Runtime, relay: ClientRelayBroker | null): 
 
   // ----------------------------------------------------------- schedules
   r("GET", "/schedules", (request) => runtime.scheduler.list({ ...(str(request.query, "directory") ? { directory: str(request.query, "directory") } : {}), ...(str(request.query, "session") ? { sessionID: str(request.query, "session") } : {}) }));
+  r('POST','/sessions/:id/schedule-choice',request=>{
+    const current=scoped(request),model=object(request.body).model;
+    if(!isModelRef(model)||current.archived||isReadOnlyOrigin(current.origin))throw new HttpError(400,'Неверный чат или модель.');
+    runtime.db.run('INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',`schedule-choice:${current.id}`,JSON.stringify(model));
+    return {saved:true};
+  });
   r("POST", "/schedules", (request) => {
     const body = object(request.body);
     const sessionID = textParam(body.sessionID, "sessionID", 128);
@@ -547,21 +553,26 @@ export function buildRoutes(runtime: Runtime, relay: ClientRelayBroker | null): 
     if (!isModelRef(body.model)) throw new HttpError(400, "Не указана модель.");
     const minutes = Number(body.minutes);
     if (!Number.isInteger(minutes) || minutes < 1 || minutes > MAX_MINUTES) throw new HttpError(400, "Интервал: от 1 минуты до 7 дней.");
+    if(body.followChat!==undefined&&typeof body.followChat!=='boolean')throw new HttpError(400,'Укажите followChat.');
     return runtime.scheduler.add({
-      directory, sessionID, title: textParam(body.title, "title", 120), prompt: textParam(body.prompt, "prompt", 20000), minutes,
+      directory, sessionID, followChat:body.followChat!==false, title: textParam(body.title, "title", 120), prompt: textParam(body.prompt, "prompt", 20000), minutes,
       mode: body.mode === "once" ? "once" : "repeat", ...(typeof body.runAt === "number" ? { runAt: body.runAt } : {}),
       ...(typeof body.requestKey === "string" ? { requestKey: body.requestKey.slice(0, 128) } : {}), model: body.model,
     });
   });
   r("PATCH", "/schedules/:id", (request) => {
     const body = object(request.body);
-    const editable = ["title", "prompt", "minutes", "mode", "runAt", "model"].filter((key) => body[key] !== undefined);
+    const editable = ["title", "prompt", "minutes", "mode", "runAt", "model", "followChat"].filter((key) => body[key] !== undefined);
     if (!editable.length) {
       const enabled = body.enabled;
       if (typeof enabled !== "boolean") throw new HttpError(400, "Укажите enabled.");
       return runtime.scheduler.toggle(request.params.id, enabled);
     }
     const patch: SchedulePatch = {};
+    if(body.followChat!==undefined){
+      if(typeof body.followChat!=='boolean')throw new HttpError(400,'Укажите followChat.');
+      patch.followChat=body.followChat;
+    }
     if (body.title !== undefined) patch.title = textParam(body.title, "title", 120);
     if (body.prompt !== undefined) patch.prompt = textParam(body.prompt, "prompt", 20000);
     if (body.minutes !== undefined) {
@@ -658,7 +669,7 @@ export function buildRoutes(runtime: Runtime, relay: ClientRelayBroker | null): 
     let task;
     try {
       task = runtime.scheduler.add({ directory, sessionID, title: required("title").slice(0, 120), prompt: required("prompt"), minutes, mode,
-        ...(typeof runAt === "number" ? { runAt } : {}), requestKey: required("request_key").slice(0, 128), model });
+        ...(typeof runAt === "number" ? { runAt } : {}), requestKey: required("request_key").slice(0, 128), model, followChat:p.provider_id===undefined&&p.model_id===undefined });
     } catch (error) { throw new HttpError(409, error instanceof Error ? error.message : String(error)); }
     return { task, notice: "Таймер сохранён в Enki Runtime этого компьютера. Работает, пока Enki запущена, в том числе в трее. Полный выход останавливает пробуждения." };
   });

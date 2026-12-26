@@ -50,6 +50,17 @@ function hub(handle: Handler, catalog: () => unknown | Promise<unknown> = () => 
   return { broker, calls, of, keys: () => of("prepare").map((c) => String(c.body?.requestKey)) };
 }
 
+it('a timer reserves only the followed model and tags the issuer without prompt or title',async()=>{
+ const fake=hub(()=>status(T1));h=await harness({broker:fake.broker});
+ const directory=h.project('timer'),sessionID=await newSession(h,directory,{model:MODEL});
+ const task=h.runtime.scheduler.add({sessionID,directory,title:'private',prompt:'private',model:h.model('small'),minutes:1,mode:'once',runAt:1});
+ h.scripted.setResponses([fauxAssistantMessage('done')]);h.runtime.scheduler.tick();
+ await h.waitReceipt(`schedule-${task.id}-1`,['completed']);
+ expect(fake.of('prepare')).toHaveLength(1);
+ expect(fake.of('prepare')[0].body).toMatchObject({...MODEL,requestKey:expect.stringMatching(new RegExp(`^timer:${sessionID.slice(0,8)}:[a-f0-9-]{36}$`))});
+ expect(JSON.stringify(fake.of('prepare'))).not.toContain('private');
+});
+
 async function until(check: () => boolean, label: string): Promise<void> {
   for (let i = 0; i < 400; i++) { if (check()) return; await new Promise((r) => setTimeout(r, 25)); }
   throw new Error(`not reached: ${label}`);

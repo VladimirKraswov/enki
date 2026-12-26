@@ -2539,7 +2539,7 @@ class Store {
       throw new Error("Эта модель не настроена. Обновите список моделей или проверьте настройки провайдера.");
     if (!modelServices.allowed(providerID, modelID, this.engineIdFor()))
       throw new Error("Эта модель недоступна выбранному агенту. Проверьте сервис моделей.");
-    const health = await backend.health();
+    const health = await backend.client.health();
     if (!current()) return false;
     if (!health.healthy) throw new Error("Нет связи со средой выполнения Enki. Повтори через несколько секунд; если повторяется каждый раз — перезапусти Enki.");
     if (!modelServices.manages(providerID, modelID) && !this.state.connectedProviderIds.includes(providerID))
@@ -2551,6 +2551,10 @@ class Store {
     }
     if (!session || !directory || this.isLegacySession(session)) { this.commitModelChoice(providerID, modelID, variant); return true; }
     if (this.isRunning(session) || this.queueBusy(session) || this.state.ui.sending) {
+      if(health.scheduleChoice){
+        await backend.client.scheduleChoice(session,directory,{providerID,modelID,variant:variant??null});
+        if(!current())return false;
+      }
       this.commitModelChoice(providerID, modelID, variant);
       progress?.("Агент сейчас работает: текущая работа и её модель не прерываются. Выбранная модель будет подготовлена перед следующим запросом.");
       return true;
@@ -2597,6 +2601,7 @@ class Store {
 
   /** A scoped runtime acknowledgement, emitted only after its canonical SDK select. */
   private projectMigratedModel(properties: unknown, directory: unknown): void {
+    if((properties as {scheduled?:boolean}|null)?.scheduled)return;
     const plain = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" &&
       !Array.isArray(value) && [Object.prototype, null].includes(Object.getPrototypeOf(value));
     const id = (value: unknown): value is string => typeof value === "string" && value.length > 0 && value.length <= 1024 &&

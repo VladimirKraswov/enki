@@ -115,7 +115,7 @@ it("a timer's saved legacy choice migrates without rewriting the timer or wake r
   const dir = h.project("alias-timer"), sid = await newSession(h, dir, { model: h.model("small") });
   h.scripted.setResponses([fauxAssistantMessage("timer answer")]);
   const result = await h.request<{ id: string; nextAt: number }>("POST", "/schedules", { directory: dir, sessionID: sid,
-    title: "legacy wake", prompt: "wake once", minutes: 5, mode: "once", runAt: Date.now() + 10, model: OLD });
+    title: "legacy wake", followChat:false, prompt: "wake once", minutes: 5, mode: "once", runAt: Date.now() + 10, model: OLD });
   expect(result.status).toBe(200);
   await new Promise(resolve => setTimeout(resolve, 30)); h.runtime.scheduler.tick();
   const id = `schedule-${result.body.id}-${result.body.nextAt}`;
@@ -143,7 +143,7 @@ it("an aliased timer with unsupported saved effort preserves its intent and gets
   const dir = h.project("alias-timer-effort"), sid = await newSession(h, dir, { model: h.model("large") });
   const model = { ...OLD, variant: "high" };
   const created = await h.request<{ id: string; nextAt: number }>("POST", "/schedules", { directory: dir, sessionID: sid,
-    title: "saved effort", prompt: "keep this intent", minutes: 5, mode: "once", runAt: Date.now() + 10, model });
+    title: "saved effort", followChat:false, prompt: "keep this intent", minutes: 5, mode: "once", runAt: Date.now() + 10, model });
   expect(created.status).toBe(200);
   await new Promise(resolve => setTimeout(resolve, 30)); h.runtime.scheduler.tick();
   const id = `schedule-${created.body.id}-${created.body.nextAt}`;
@@ -157,7 +157,7 @@ it("an aliased timer with unsupported saved effort preserves its intent and gets
 it("a missing timer choice with malformed effort still pauses before authoritative delivery", async () => {
   const fake = fakeHub(); h = await harness({ broker: fake.broker });
   const dir = h.project("alias-timer-syntax"), sid = await newSession(h, dir, { model: h.model("small") });
-  const task = h.runtime.scheduler.add({ directory: dir, sessionID: sid, title: "bad syntax", prompt: "keep intent",
+  const task = h.runtime.scheduler.add({ directory: dir, sessionID: sid, title: "bad syntax", followChat:false, prompt: "keep intent",
     minutes: 5, mode: "once", runAt: 1, model: { ...OLD, variant: "turbo" } });
   h.runtime.scheduler.tick();
   expect(h.runtime.scheduler.list({ sessionID: sid }).tasks[0]).toMatchObject({ id: task.id, state: "error", enabled: false,

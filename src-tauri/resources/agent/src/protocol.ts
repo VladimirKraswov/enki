@@ -247,6 +247,7 @@ export interface CapabilitiesDTO {
 }
 
 export interface HealthDTO {
+  scheduleChoice?:boolean;
   healthy: boolean;
   version: string;
   contract: number;
@@ -407,6 +408,8 @@ export interface PendingCorrectionDTO {
 export const SCHEDULE_MAX_ATTEMPTS = 4;
 
 export interface ScheduleDTO {
+  /** Absent on legacy snapshots; only local timers can follow implicitly. */
+  followChat?: boolean;
   id: string;
   directory: string;
   sessionID: string;

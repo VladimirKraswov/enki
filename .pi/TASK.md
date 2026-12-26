@@ -1,3 +1,7 @@
+# TASK — 2.0.337
+
+Timers follow current chat model/effort unless pinned; legacy recovery without cloud inference. Timed wake does not persist or announce as chat model. Hub names switch initiator and labels short IDs.
+
 # TASK — 2.0.336
 
 Local decode: separate live estimate and labelled last rate across tool gaps and prefill. Short-burst and UI regressions red→green. SDK directory SSE fixture passed; isolated Chromium Composer verified live, historical and timeout at 920/360px. No live GPU prompt.

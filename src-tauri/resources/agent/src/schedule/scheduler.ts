@@ -1,6 +1,6 @@
 // Runtime-owned session timers ("wake-ups").
 //
-// A due timer sends its saved prompt to its saved chat with its saved model,
+// A due timer resolves the chat model at dispatch unless explicitly pinned,
 // through the same dispatcher as a manual prompt. It never consumes the user's
 // draft or queue, never answers a permission, and never runs while the chat is
 // busy, waiting for the user or has queued work. A late runtime start never
@@ -32,12 +32,14 @@ const UNCERTAIN = "Отправку не удалось подтвердить. 
 const INTERRUPTED = "Enki Runtime остановилась во время отправки. Проверьте историю чата перед возобновлением.";
 
 export interface NewSchedule {
+  followChat?: boolean;
   directory: string; sessionID: string; title: string; prompt: string; minutes: number;
   mode: "once" | "repeat"; runAt?: number; requestKey?: string; model: ModelRef;
 }
 
 /** A partial edit of an existing timer. `runAt: null` removes the exact first time. */
 export interface SchedulePatch {
+  followChat?: boolean;
   title?: string; prompt?: string; minutes?: number; mode?: "once" | "repeat";
   runAt?: number | null; model?: ModelRef;
 }
@@ -79,7 +81,8 @@ export class Scheduler {
       const existing = tasks.find((t) => t.directory === input.directory && t.sessionID === input.sessionID && t.requestKey === input.requestKey);
       if (existing) {
         if (existing.title !== input.title || existing.prompt !== input.prompt || existing.minutes !== input.minutes || existing.mode !== input.mode
-            || existing.runAt !== input.runAt || JSON.stringify(existing.model) !== JSON.stringify(input.model))
+            || existing.runAt !== input.runAt || (existing.followChat??existing.model.providerID.startsWith('local-'))!==(input.followChat??true)
+            || (input.followChat===false && JSON.stringify(existing.model)!==JSON.stringify(input.model)))
           throw new Error("Этот ключ таймера уже использован с другими параметрами.");
         return existing;
       }
@@ -89,6 +92,7 @@ export class Scheduler {
       id: randomUUID(), directory: input.directory, sessionID: input.sessionID, title: input.title.trim(), prompt: input.prompt,
       minutes: input.minutes, mode: input.mode, ...(input.runAt !== undefined ? { runAt: input.runAt } : {}),
       ...(input.requestKey ? { requestKey: input.requestKey } : {}), model: input.model,
+      followChat:input.followChat??true,
       enabled: true, nextAt: input.runAt ?? now + input.minutes * MINUTE, state: "ready",
     };
     if (!validSchedule(task)) throw new Error("Проверьте название, текст и интервал задания.");
@@ -122,7 +126,7 @@ export class Scheduler {
       id: input.id, directory: input.directory, sessionID: input.sessionID, title: input.title.trim().slice(0, 120), prompt: input.prompt,
       minutes: input.minutes, mode: input.mode, ...(input.runAt !== undefined ? { runAt: input.runAt } : {}),
       ...(input.requestKey ? { requestKey: input.requestKey } : {}), model: input.model,
-      enabled, nextAt, ...(input.lastAt !== undefined ? { lastAt: input.lastAt } : {}), state, ...(detail ? { detail: detail.slice(0, 2000) } : {}),
+      followChat:input.followChat??false, enabled, nextAt, ...(input.lastAt !== undefined ? { lastAt: input.lastAt } : {}), state, ...(detail ? { detail: detail.slice(0, 2000) } : {}),
     };
     if (!validSchedule(task)) throw new Error("Перенесённый таймер не прошёл проверку.");
     this.store.save(task);
@@ -152,7 +156,7 @@ export class Scheduler {
     const task = this.store.get(id);
     if (!task) throw new Error("Таймер не найден.");
     if (task.state === "dispatching") throw new Error("Таймер сейчас отправляет запрос; повторите через несколько секунд.");
-    if (!["title", "prompt", "minutes", "mode", "runAt", "model"].some((key) => (patch as Record<string, unknown>)[key] !== undefined))
+    if (!["title", "prompt", "minutes", "mode", "runAt", "model", "followChat"].some((key) => (patch as Record<string, unknown>)[key] !== undefined))
       throw new Error("Укажите, что изменить в таймере.");
     if (patch.model !== undefined && !isModelRef(patch.model)) throw new Error("Укажите корректную модель.");
 
@@ -167,7 +171,8 @@ export class Scheduler {
       : task.nextAt;
     const next: ScheduleDTO = {
       ...task, title, prompt, minutes, mode, ...(runAt !== undefined ? { runAt } : {}),
-      ...(patch.model !== undefined ? { model: patch.model } : {}), nextAt,
+      ...(patch.model !== undefined ? { model: patch.model,followChat:false } : {}),
+      ...(patch.followChat!==undefined?{followChat:patch.followChat}:{}), nextAt,
       // A metadata-only edit keeps the occurrence state; changing when/how it
       // runs makes stale waiting/error/attempt information inapplicable.
       state: changed ? "ready" : task.state, ...(changed ? { detail: undefined, attempt: undefined } : {}),

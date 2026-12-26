@@ -21,7 +21,7 @@ export class GoalWakes {
     const stored = new Set(this.scheduler.list().tasks.map(t => t.id));
     for (const [session, p] of this.parked) if (!stored.has(p.task.id)) this.parked.delete(session);
     this.cancel(sessionID);
-    const task = this.scheduler.add({ sessionID, directory, model, minutes: wait.minutes, mode: 'once',
+    const task = this.scheduler.add({ sessionID, directory, model, followChat:false, minutes: wait.minutes, mode: 'once',
       title: `До конца: ${wait.operation.slice(0, 100)}`, requestKey: `${prefix}${goal.id}:${goal.view().revision}`,
       prompt: wait.nextStep ? `Продолжи цель с этапа ${wait.operation}. Вызови get_goal({}), сверяй сделанное по результатам; не повторяй отправки.` : `Проверь прежнюю внешнюю операцию (ID или путь: ${JSON.stringify(wait.operation)}). Не запускай дубликат. Вызови get_goal({}), проверь результат и продолжай исходную цель по оставшимся этапам.` });
     this.parked.set(sessionID, { task, goal });

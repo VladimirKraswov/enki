@@ -190,7 +190,9 @@ export class Dispatcher {
       }
       this.journal.append(request.directory, request.sessionID, { type: "session.status", properties: { sessionID: request.sessionID, status: { type: "waiting", message } } });
       try {
-        await this.hub.ensureRun(model.providerID, model.modelID, request.sessionID, signal, expected);
+        const source=request.kind==='prompt'?request.payload.source:undefined;
+        await this.hub.ensureRun(model.providerID, model.modelID, request.sessionID, signal, expected,
+          source==='schedule'?'timer':source==='queue'?'queue':request.kind==='prompt'?'chat':'compact');
         // From here the summary/turn depends on THIS reservation: an explicit
         // loss stops the operation (Runtime.hubLeaseLost → leaseLost).
         reservation.leased = true;

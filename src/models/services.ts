@@ -47,6 +47,7 @@ export interface ServiceModel {
   context_window?: number;
 }
 export interface SwitchStatus {
+  initiator?:{device:string;local:boolean;kind:string;session:string|null};
   detail?: string;
   schema: 1;
   operation_id: string | null;

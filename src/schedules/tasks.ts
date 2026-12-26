@@ -11,6 +11,7 @@ import { RUNTIME_AGENT_ID } from "../agent/runtime/ids";
 import { acknowledged, timerCutoverItems } from "../state/cutover";
 
 export interface ScheduledTask {
+  followChat?:boolean;
   id: string; server: string; directory: string; sessionID: string; engine: string;
   title: string; prompt: string; minutes: number;
   mode?: "once" | "repeat"; runAt?: number; requestKey?: string;
@@ -43,7 +44,7 @@ function taskOf(dto: ScheduleDTO, server: string): ScheduledTask {
     id: dto.id, server, directory: dto.directory, sessionID: dto.sessionID, engine: RUNTIME_AGENT_ID,
     title: dto.title, prompt: dto.prompt, minutes: dto.minutes, mode: dto.mode,
     ...(dto.runAt !== undefined ? { runAt: dto.runAt } : {}), ...(dto.requestKey ? { requestKey: dto.requestKey } : {}),
-    model: { ...dto.model }, enabled: dto.enabled, nextAt: dto.nextAt, ...(dto.lastAt !== undefined ? { lastAt: dto.lastAt } : {}),
+    followChat:dto.followChat, model: { ...dto.model }, enabled: dto.enabled, nextAt: dto.nextAt, ...(dto.lastAt !== undefined ? { lastAt: dto.lastAt } : {}),
     state: dto.state, ...(dto.detail ? { detail: dto.detail } : {}),
     ...(typeof dto.attempt === "number" && Number.isInteger(dto.attempt) && dto.attempt > 0 ? { attempt: dto.attempt } : {}),
   };
@@ -120,6 +121,7 @@ export class TaskScheduler {
       throw new Error(`Можно сохранить до ${TASK_LIMIT} заданий. Удалите ненужные.`);
     const backend = this.connected(), generation = this.bindingGeneration, server = this.server;
     const created = await backend.client.addSchedule({
+      ...(input.followChat!==undefined?{followChat:input.followChat}:{}),
       directory: input.directory, sessionID: input.sessionID, title: input.title, prompt: input.prompt, minutes: input.minutes,
       mode: input.mode ?? "repeat", ...(input.runAt !== undefined ? { runAt: input.runAt } : {}),
       ...(input.requestKey ? { requestKey: input.requestKey } : {}), model: input.model,
@@ -133,7 +135,7 @@ export class TaskScheduler {
    * interval/time/model change clears a stale retry/error and reschedules from
    * now. Nothing is sent by the edit itself.
    */
-  async update(id: string, patch: { title?: string; prompt?: string; minutes?: number; mode?: "once" | "repeat"; runAt?: number | null; model?: ScheduledTask["model"] }): Promise<ScheduledTask> {
+  async update(id: string, patch: { followChat?:boolean; title?: string; prompt?: string; minutes?: number; mode?: "once" | "repeat"; runAt?: number | null; model?: ScheduledTask["model"] }): Promise<ScheduledTask> {
     const task = this.tasks.find(t => t.id === id);
     if (!task) throw new Error("Таймер не найден в этом чате.");
     const backend = this.connected(), generation = this.bindingGeneration, server = this.server;

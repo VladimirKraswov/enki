@@ -46,7 +46,7 @@ import { openOwnedFileForSync } from "../platform/owned-sync.ts";
 import { snapshotSessionsForUpdate, syncDirectory, type SessionSnapshot } from "../platform/update-snapshot.ts";
 import { resolveLocalPackage } from "../plugin-ui/local-packages.ts";
 import { shutdownPluginUi, type NativeUiScope } from "../plugin-ui/runtime.ts";
-import { isReadOnlyOrigin, SCHEMA_VERSION, SDK_VERSION, type MessageDTO, type ModelRef, type PromptPart, type ScheduleDTO, type SessionStatusDTO } from "../protocol.ts";
+import { isModelRef, isReadOnlyOrigin, SCHEMA_VERSION, SDK_VERSION, type MessageDTO, type ModelRef, type PromptPart, type ScheduleDTO, type SessionStatusDTO } from "../protocol.ts";
 import { PromptQueue } from "../queue/queue.ts";
 import { GoalWakes } from '../schedule/goal-wakes.ts';
 import type { PromptCommand } from '../protocol.ts';
@@ -761,10 +761,11 @@ export class Runtime {
     this.scheduler.bind({
       blocker: (sessionID) => !this.admission.open() ? "Enki Runtime обновляется" : this.dispatcher.inFlight(sessionID) ? "Ожидает завершения текущей работы агента"
         : this.interactions.hasPending(sessionID) ? "Ожидает вашего ответа в чате" : this.queue.hasWork(sessionID) ? "Ожидает очереди запросов" : null,
-      invalid: task => this.scheduleProblem(task) ?? this.goalWakes.problem(task),
+      invalid: task => this.scheduleProblem({...task,model:this.scheduleModel(task)}) ?? this.goalWakes.problem(task),
       submit: (task, commandId, prompt) => {
+        const model=this.scheduleModel(task);
         const command: PromptCommand = { id: commandId, kind: 'prompt', sessionID: task.sessionID, directory: task.directory,
-          payload: { parts: [{ type: 'text', text: prompt }], model: task.model, source: 'schedule', sourceId: task.id, ...(hubRoute(task.model) ? { hubRoute: true } : {}) } };
+          payload: { parts: [{ type: 'text', text: prompt }], model, source: 'schedule', sourceId: task.id, ...(hubRoute(model) ? { hubRoute: true } : {}) } };
         this.goalWakes.authorize(task, command);
         return this.dispatcher.submit(command).receipt;
       },
@@ -801,6 +802,31 @@ export class Runtime {
   private writable(sessionID: string): boolean {
     const record = this.catalog.get(sessionID);
     return !!record && !isReadOnlyOrigin(record.origin) && !record.archived;
+  }
+
+  scheduleModel(task:ScheduleDTO):ModelRef {
+    if(task.followChat===false||task.requestKey?.startsWith('finish-wake:'))return task.model;
+    const current=this.catalog.get(task.sessionID)?.model;
+    let chosen=current;
+    const pending=this.db.get('SELECT value FROM meta WHERE key=?',`schedule-choice:${task.sessionID}`);
+    if(pending){
+      try{
+        const selection:unknown=JSON.parse(text(pending,'value'));
+        if(isModelRef(selection))chosen=selection;
+      }catch{ /* No usable override: keep the session model. */ }
+    }else if(current?.providerID.startsWith('local-')){
+      // Older scheduled prompts could overwrite the catalogue after a successful
+      // manual switch. Recover only that chat's recorded explicit local choice.
+      const row=this.db.get(`SELECT CASE WHEN json_valid(payload) THEN json_extract(payload,'$.model') END AS selected FROM commands
+        WHERE session_id=? AND directory=? AND state='completed' AND (kind IN ('model.transition','model.set')
+          OR (kind='prompt' AND source='manual')) ORDER BY created DESC LIMIT 1`,task.sessionID,task.directory);
+      if(typeof row?.selected==='string'&&row.selected.startsWith('{')){
+        const saved:unknown=JSON.parse(row.selected);
+        if(isModelRef(saved)&&saved.providerID.startsWith('local-'))chosen=saved;
+      }
+    }
+    if(task.followChat===undefined&&(!task.model.providerID.startsWith('local-')||!chosen?.providerID.startsWith('local-')))return task.model;
+    return chosen??task.model;
   }
 
   private scheduleProblem(task: ScheduleDTO): string | null {

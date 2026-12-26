@@ -11,6 +11,39 @@ import { gate, harness, newSession, promptCommand, tempDir, type Harness } from 
 let h: Harness;
 afterEach(async () => { await h?.stop(); });
 
+it('recovers a legacy local timer after an older wake replaced the selected model; never infers cloud consent',async()=>{
+ h=await harness();const directory=h.project('legacy-timer');
+ const q={providerID:'local-qwen',modelID:'qwen38-flash-next',variant:'medium'},g={providerID:'local-glimmer',modelID:'muse-glimmer-1.5-30b-nvfp4',variant:'high'};
+ const sessionID=await newSession(h,directory,{model:q});
+ const t=h.runtime.scheduler.add({directory,sessionID,minutes:15,mode:'repeat',model:q,title:'job',prompt:'test'});
+ h.runtime.ledger.begin({id:'switch',kind:'model.transition',directory,sessionID,payload:{model:g}});
+ h.runtime.ledger.update('switch','completed');
+ const legacy={...t,followChat:undefined};expect(h.runtime.scheduleModel(legacy)).toEqual(g);
+ expect(h.runtime.scheduleModel({...legacy,followChat:false})).toEqual(q);
+ expect(h.runtime.scheduleModel({...legacy,model:h.model()})).toEqual(h.model());
+ const pending={...g,variant:'xhigh'};
+ const r=await h.request('POST',`/sessions/${sessionID}/schedule-choice?directory=${encodeURIComponent(directory)}`,{model:pending});
+ expect(r.status).toBe(200);expect(h.runtime.scheduleModel(t)).toEqual(pending);expect(h.runtime.catalog.get(sessionID)?.model).toEqual(q);
+});
+
+it('follows a changed chat including effort; a pinned wake never overwrites the chat choice',async()=>{
+  h=await harness();const dir=h.project('follow'),current={...h.model('large'),variant:'high'},sid=await newSession(h,dir,{model:h.model('medium')});
+  const make=(title:string)=>h.runtime.scheduler.add({directory:dir,sessionID:sid,minutes:1,mode:'once',model:h.model('medium'),title,prompt:'check'});
+  const follow=make('follow'),fixed=make('fixed');
+  h.runtime.catalog.update(sid,{model:current});
+  h.scripted.setResponses([fauxAssistantMessage('one'),fauxAssistantMessage('two')]);
+  const wake=async(id:string)=>{
+    h.runtime.db.run("UPDATE schedules SET body=json_set(body,'$.nextAt',1) WHERE id=?",id);
+    h.runtime.scheduler.tick();const key=`schedule-${id}-1`;await h.waitReceipt(key,['completed']);
+    return h.runtime.ledger.getRequest(key)?.payload;
+  };
+  expect(await wake(follow.id)).toMatchObject({model:current});
+  const edited=await h.request<{nextAt:number}>('PATCH',`/schedules/${fixed.id}`,{followChat:false});
+  expect(edited.body.nextAt).toBe(fixed.nextAt);
+  expect(await wake(fixed.id)).toMatchObject({model:h.model('medium')});
+  expect(h.runtime.catalog.get(sid)?.model).toEqual(current);
+});
+
 it("dispatches a due wake-up once, with the hidden wake marker", async () => {
   h = await harness();
   const dir = h.project("timer");
@@ -151,7 +184,7 @@ it("a vanished saved model or unsupported saved effort pauses the timer without 
     { title: "bad effort", model: { ...h.model("large"), variant: "turbo" }, vanish: false },
     { title: "no reasoning", model: { ...h.model("small"), variant: "high" }, vanish: false },
   ].map(({ title, model, vanish }) => {
-    const task = h.runtime.scheduler.add({ directory: dir, sessionID: sid, title, prompt: `keep ${title}`, minutes: 5, mode: "once", runAt: Date.now() + 1000, model });
+    const task = h.runtime.scheduler.add({ directory: dir, sessionID: sid, title, prompt: `keep ${title}`, minutes: 5, mode: "once", runAt: Date.now() + 1000, model, followChat:false });
     if (vanish) h.runtime.db.run("UPDATE schedules SET body=json_set(body,'$.model.modelID','vanished-model') WHERE id=?", task.id);
     h.runtime.db.run("UPDATE schedules SET body=json_set(body,'$.nextAt',1) WHERE id=?", task.id);
     return task.id;

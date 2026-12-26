@@ -8,7 +8,7 @@ import type {SchedulePatch} from '../schedule/scheduler.ts';
 import {MAX_MINUTES} from '../schedule/validation.ts';
 
 export function scheduleRevision(t:ScheduleDTO):string {
-  return createHash('sha256').update(JSON.stringify([t.id,t.directory,t.sessionID,t.title,t.prompt,t.minutes,t.mode,t.runAt??null,t.model.providerID,t.model.modelID,t.enabled])).digest('hex');
+  return createHash('sha256').update(JSON.stringify([t.id,t.directory,t.sessionID,t.title,t.prompt,t.minutes,t.mode,t.runAt??null,t.model.providerID,t.model.modelID,t.model.variant??null,t.followChat??null,t.enabled])).digest('hex');
 }
 export function scheduleSummary(t:ScheduleDTO) {
   return {id:t.id,title:t.title,minutes:t.minutes,mode:t.mode,enabled:t.enabled,nextAt:t.nextAt,lastAt:t.lastAt,state:t.state,detail:t.detail,revision:scheduleRevision(t)};

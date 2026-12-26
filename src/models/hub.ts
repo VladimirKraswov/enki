@@ -16,6 +16,14 @@ const nativeTransport: ModelHubTransport = {
   request: (path, body, scope) => capabilityNative("hub_request", {path: `model-services/${path}`, body: body ?? null, expected: scope}),
 };
 const CACHE = "arvela.model-coordinator.v1";
+export function switchDetail(state:SwitchStatus,context?:string){
+  const by=state.initiator;
+  if(!by||typeof by.device!=='string'||typeof by.local!=='boolean')return 'Общая видеокарта. Отправка возобновится после проверки модели.';
+  const session=typeof by.session==='string'&&/^[a-f0-9]{8}$/i.test(by.session)?by.session:'';
+  const kind=by.kind==='timer'?'По таймеру':by.kind==='select'?'Выбор модели':by.kind==='queue'?'Из очереди':by.kind==='compact'?'Сжатие контекста':'Запрос модели';
+  const chat=session?by.local&&context?.startsWith(session)?' · этот чат':` · ${by.local?'другой чат':'чат'} ${session}`:'';
+  return `${kind}${chat} · ${by.device.slice(0,80)}. Общая видеокарта.`;
+}
 
 /**
  * Display + explicit probes of the Hub model catalog. The Enki Runtime owns
@@ -52,7 +60,9 @@ export class HubModelServices {
   status(providerID: string, modelID: string, context?: string, agent?: string) {
     const route = this.route(providerID, modelID, agent);
     if (!route) return;
-    const state = this.shared.get(route.service) ?? this.states.get(this.stateKey(route, context));
+    const shared=this.shared.get(route.service);
+    const state = shared?.initiator && ['loading','warming','unloading','draining'].includes(shared.phase)
+      ? {...shared,detail:switchDetail(shared,context)} : shared ?? this.states.get(this.stateKey(route, context));
     const notices = [...this.recoveries.values()];
     const detail = notices[notices.length - 1];
     return detail ? {schema: 1 as const, operation_id: null, active_model: null, target_model: route.target,

@@ -203,6 +203,18 @@ class Coordination(unittest.TestCase):
         self.assertEqual(error.exception.status, 503)
         self.assertEqual(self.gateway.selected, [])
 
+    def test_inspect_names_only_the_actual_switch_initiator(self):
+        self.prepare('qwen','already-ready')
+        self.assertEqual(self.gateway.selected,[])
+        self.broker.api('POST','release',self.a,{'ticket':self.prepare('qwen','already-ready')['operation_id']})
+        self.prepare('artemis','timer:abcd1234:unique')
+        self.prepare('artemis','chat:deadbeef:unique',self.b)
+        inspect=lambda:self.broker.api('POST','inspect',self.b,dict(providerID='local-qwen',modelID='qwen',agent='opencode'))
+        self.assertEqual(inspect()['initiator'],{'device':'A','kind':'timer','session':'abcd1234','local':False})
+        self.assertEqual(self.gateway.selected,['artemis'])
+        self.gateway.current['operation_id']='external'
+        self.assertNotIn('initiator',inspect())
+
     def test_inspect_never_selects_or_creates_a_reservation(self):
         result = self.broker.api("POST", "inspect", self.a, dict(providerID="local-artemis", modelID="artemis", agent="opencode"))
         self.assertEqual(result["active_model"], "qwen")
