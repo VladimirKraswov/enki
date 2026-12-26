@@ -1,6 +1,6 @@
 # TASK — 2.0.337
 
-Timers follow current chat model/effort unless pinned; legacy recovery without cloud inference. Timed wake does not persist or announce as chat model. Hub names switch initiator and labels short IDs.
+Timers follow current chat model/effort unless pinned; legacy recovery without cloud inference. Timed wake does not persist or announce as chat model. Hub names switch initiator and labels short IDs. Targeted runtime, Hub, browser and UI regressions passed. Free search defaults to SearXNG and isolated Chromium, retaining both installed entrypoint names; real LAN search and real Chromium public result extraction verified on this Mac. No paid API requests in default search.
 
 # TASK — 2.0.336
 

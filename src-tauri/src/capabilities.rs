@@ -115,6 +115,14 @@ const FILES: &[(&str, &str)] = &[
         include_str!("../resources/shared/web-search-core.mjs"),
     ),
     (
+        "web-search-browser.mjs",
+        include_str!("../resources/shared/web-search-browser.mjs"),
+    ),
+    (
+        "web-search-plus.mjs",
+        include_str!("../resources/shared/web-search-plus.mjs"),
+    ),
+    (
         "web-search.mjs",
         include_str!("../resources/shared/web-search.mjs"),
     ),

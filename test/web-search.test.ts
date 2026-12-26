@@ -1,11 +1,26 @@
 import {describe,it,expect} from 'vitest';
 // @ts-expect-error App-owned Node module is exercised directly.
 import {createSearch,parseMcp,parseRss} from '../src-tauri/resources/shared/web-search-core.mjs';
+// @ts-expect-error App-owned Node module is exercised directly.
+import {browserResults,resultLink} from '../src-tauri/resources/shared/web-search-browser.mjs';
+it('extracts actual destination links without following tracking, rejecting invalid results',()=>{
+ const target='https://nodejs.org/docs/';const tracker='https://www.bing.com/ck/a?u=a1'+Buffer.from(target).toString('base64url');
+ expect(resultLink(tracker)).toBe(target);expect(resultLink('javascript:alert(1)')).toBeUndefined();expect(resultLink('https://name:pass@example.org/')).toBeUndefined();
+ expect(browserResults([{title:'node',url:tracker},{title:'duplicate',url:target},{title:'bad',url:'file:///tmp/a'}],3)).toEqual([{title:'node',url:target,snippet:''}]);
+});
 const rss='<rss><channel><item><title>Node &amp; JS</title><link>https://nodejs.org/</link><description>Docs</description></item></channel></rss>';
 describe('shared resilient search',()=>{
+ it('defaults to LAN search and isolated browser, never paid endpoints',async()=>{
+  const calls:string[]=[];const s=createSearch({fetcher:async(url:string)=>{calls.push(url);return new Response('',{status:403});},browser:async()=>[{title:'Node docs',url:'https://nodejs.org/',snippet:'Node'}]});
+  const result=await s.search({query:'Node documentation'});expect(result.provider).toBe('browser');expect(calls).toHaveLength(1);expect(calls[0]).toContain(':8888/search');expect(s.status().map((p:{provider:string})=>p.provider)).toEqual(['searxng','browser','github']);
+ });
+ it('returns verified free meta-search results, without opening the browser',async()=>{
+  const s=createSearch({fetcher:async()=>Response.json({results:[{title:'Node docs',url:'https://nodejs.org/',content:'Node'},{title:'unsafe',url:'javascript:alert(1)'}]}),browser:async()=>{throw Error('unexpected browser')}});
+  expect(await s.search({query:'Node documentation'})).toMatchObject({provider:'searxng',results:[{title:'Node docs',url:'https://nodejs.org/',snippet:'Node'}],failures:[]});
+ });
  it('falls back on403 and skips denied services during cooldown',async()=>{
   const calls:string[]=[];let time=1000;
-  const s=createSearch({now:()=>time,fetcher:async(url:string)=>{calls.push(url);return url.includes('bing')?new Response(rss):new Response('Denied',{status:403});}});
+  const s=createSearch({providers:['parallel','exa','bing','github'],now:()=>time,fetcher:async(url:string)=>{calls.push(url);return url.includes('bing')?new Response(rss):new Response('Denied',{status:403});}});
   const a=await s.search({query:'Node documentation'});expect(a.provider).toBe('bing');expect(a.failures).toHaveLength(2);expect(a.results[0].url).toBe('https://nodejs.org/');
   await s.search({query:'Node documentation'});expect(calls).toHaveLength(4);
   time+=600001;await s.search({query:'Node documentation'});expect(calls).toHaveLength(7);
@@ -29,7 +44,7 @@ describe('shared resilient search',()=>{
   const s=createSearch({providers:['bing'],fetcher:async()=>new Response('<rss><channel></channel></rss>')});expect((await s.search({query:'rare'})).results).toEqual([]);
  });
  it('falls back on a bounded timeout and HTTP200 MCP error',async()=>{
-  const s=createSearch({timeoutMs:20,fetcher:async(url:string,options:{signal:AbortSignal})=>{
+  const s=createSearch({providers:['parallel','exa','bing'],timeoutMs:20,fetcher:async(url:string,options:{signal:AbortSignal})=>{
    if(url.includes('parallel')) return await new Promise<Response>((_,reject)=>options.signal.addEventListener('abort',()=>reject(Error('aborted')),{once:true}));
    if(url.includes('exa')) return new Response('{"result":{"isError":true,"content":[]}}');
    return new Response(rss);

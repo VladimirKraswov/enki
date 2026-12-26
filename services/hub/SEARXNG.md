@@ -13,8 +13,6 @@ not replace the Hub listener or its 512 MiB memory limit.
   dependency.
 - JSON is enabled; `contact_url` is set; the limiter is disabled for the trusted
   LAN instance.
-- `web-search-plus` calls SearXNG first, then Brave (if a key exists), then
-  Bing RSS/GitHub. The MCP bridge's checked `web-search-core.mjs` is **not**
-  modified; the companion uses `web-search-plus-core.mjs`.
+- Since 2.0.337 both shipped search entrypoints use SearXNG first and an independent public search in the installed Chromium browser as fallback. No paid API credentials are read. GitHub repository discovery remains scoped explicitly. The browser uses a fresh isolated context, not user tabs or logins; a missing browser, challenge or access error is reported, not bypassed. `ENKI_SEARXNG_URL` overrides the home LAN endpoint. Upstream engine limits remain outside Enki's control.
 - Health: `GET /healthz` returns 200. Search quality depends on the upstream
   engines; DuckDuckGo currently returns CAPTCHA and is cooled down by SearXNG.
