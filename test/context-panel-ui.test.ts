@@ -147,7 +147,7 @@ it("saving a recurrence keeps its chat and reasoning model in the runtime withou
  });
  await act(async()=>document.querySelector("form")!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true})));
  await vi.waitFor(()=>expect(fx.made("POST","/schedules")).toHaveLength(1));
- expect(fx.made("POST","/schedules")[0].body).toEqual({directory:"/project",sessionID:"s",title:"CI check",prompt:"Check CI",minutes:15,mode:"repeat",model:{providerID:"p",modelID:"m",variant:"medium"}});
+ expect(fx.made("POST","/schedules")[0].body).toEqual({directory:"/project",sessionID:"s",title:"CI check",prompt:"Check CI",minutes:15,mode:"repeat",followChat:true,model:{providerID:"p",modelID:"m",variant:"medium"}});
  await vi.waitFor(()=>expect(document.body.textContent).toContain("Следующий запуск"));
  expect(fake.setDraft).not.toHaveBeenCalled();
  expect(fx.made("POST","/commands")).toEqual([]);
