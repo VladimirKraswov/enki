@@ -1,3 +1,7 @@
+# TASK — 2.0.340
+
+Glimmer on Basalt 0.11.0: retain verified vendor sampling (1.0/.95/64), four real efforts, separate 16/32/48/64K caps and 8/24/36/48K numeric budgets. SDK-fitted/summary limits stay smaller. Hub catalog v18 CAS/readback verified: only Glimmer 32K→64K and native mid-conversation system capability. Actual /apply-template kept system roles and reasoning for all strengths; none maps to Low. 58 focused Vitest cases, 13 offline evaluation tests (including real SDK on synthetic Glimmer endpoint), typecheck, build, docs, architecture and bundle passed. Live quality comparison not run on the shared GPU.
+
 # TASK — 2.0.339
 
 Flash Next: separate mode-specific sampling, 16/16/32/64K response caps and numerical reasoning ceilings, never enlarge SDK fit; existing Strata late-system handling retained. Pinned SDK request fixtures and offline comparison proxy added. Live quality comparison requires isolated reserved endpoint announcing xhigh; not run during this model's active Workshop turn. Hub catalog v17 verified via CAS/readback: only Flash Next maxTokens 16384→65536. 55 focused tests, typecheck, build, architecture/bundle/docs and offline evaluation checks passed.

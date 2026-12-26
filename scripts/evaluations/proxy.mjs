@@ -4,15 +4,17 @@ import { randomUUID } from 'node:crypto';
 // The real credential never enters an agent's environment/config/argv or report.
 // Paired agents pass through the same model/effort/output/budget policy.
 export function providerPolicy(provider = 'deepseek', baseUrl, effort = 'medium') {
-  if (!(provider === 'local-qwen' ? ['off', 'low', 'medium', 'xhigh'] : ['off', 'medium']).includes(effort)) throw Error('Unsupported evaluation effort');
   if (provider === 'deepseek') {
+    if (!['off', 'medium'].includes(effort)) throw Error('Unsupported evaluation effort');
     if (baseUrl) throw Error('DeepSeek endpoint cannot be overridden');
-    return { endpoint: 'https://api.deepseek.com/chat/completions', effectiveEffort: effort === 'off' ? 'off' : 'high', timeoutMs: 90000 };
+    return { endpoint: 'https://api.deepseek.com/chat/completions', effectiveEffort: effort === 'off' ? 'off' : 'high', timeoutMs: 90000, model: 'deepseek-flash', local: false };
   }
-  if (provider !== 'local-qwen') throw Error('Unsupported evaluation provider');
+  if (!['local-qwen', 'local-glimmer'].includes(provider)) throw Error('Unsupported evaluation provider');
+  const glimmer = provider === 'local-glimmer';
+  if (!(glimmer ? ['low', 'medium', 'high', 'xhigh'] : ['off', 'low', 'medium', 'xhigh']).includes(effort)) throw Error('Unsupported evaluation effort');
   const url = new URL(baseUrl);
-  if (url.protocol !== 'http:' || !['127.0.0.1', '[::1]'].includes(url.hostname) || url.username || url.password || url.search || url.hash || url.pathname !== '/v1') throw Error('Local Qwen requires a credential-free loopback /v1 endpoint');
-  return { endpoint: `${url.href}/chat/completions`, effectiveEffort: effort, timeoutMs: 240000 };
+  if (url.protocol !== 'http:' || !['127.0.0.1', '[::1]'].includes(url.hostname) || url.username || url.password || url.search || url.hash || url.pathname !== '/v1') throw Error('Local evaluation requires a credential-free loopback /v1 endpoint');
+  return { endpoint: `${url.href}/chat/completions`, effectiveEffort: effort, timeoutMs: 240000, model: glimmer ? 'muse-glimmer-1.5-30b-nvfp4' : 'qwen38-flash-next', local: true };
 }
 
 export async function startProxy({ key, model, effort, budget, limits, provider = 'deepseek', baseUrl }) {
@@ -53,6 +55,12 @@ export async function startProxy({ key, model, effort, budget, limits, provider 
       if (provider === 'deepseek') {
         body.thinking = { type: effort === 'off' ? 'disabled' : 'enabled' };
         body.reasoning_effort = 'high';
+      } else if (provider === 'local-glimmer') {
+        delete body.thinking; delete body.chat_template_kwargs; delete body.reasoning;
+        body.reasoning_effort = effort;
+        body.temperature = 1; body.top_p = 0.95; body.top_k = 64;
+        for (const name of ['min_p', 'presence_penalty', 'repetition_penalty', 'frequency_penalty', 'thinking_budget_tokens', 'reasoning_budget']) delete body[name];
+        body.reasoning_budget_tokens = Math.min({low:8192, medium:24576, high:36864, xhigh:49152}[effort], Math.floor(limits.outputTokens * 0.75));
       } else {
         delete body.thinking;
         body.reasoning_effort = effort;
@@ -65,14 +73,14 @@ export async function startProxy({ key, model, effort, budget, limits, provider 
       if (body.stream) body.stream_options = { include_usage: true };
       const upstream = await fetch(policy.endpoint, {
         method: 'POST', headers: { ...(key ? { Authorization: `Bearer ${key}` } : {}), 'Content-Type': 'application/json' }, redirect: 'error',
-        body: JSON.stringify(body), signal: AbortSignal.any([controller.signal, AbortSignal.timeout(provider === 'local-qwen' && limits.outputTokens > 4096 ? Math.max(policy.timeoutMs, (limits.perTrialSeconds ?? 240) * 1000) : policy.timeoutMs)]),
+        body: JSON.stringify(body), signal: AbortSignal.any([controller.signal, AbortSignal.timeout(policy.local && limits.outputTokens > 4096 ? Math.max(policy.timeoutMs, (limits.perTrialSeconds ?? 240) * 1000) : policy.timeoutMs)]),
       });
       if (!upstream.ok) { usage.errors++; res.writeHead(upstream.status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: { message: `Provider HTTP ${upstream.status}`, type: 'provider_error' } })); return; }
       res.writeHead(200, { 'Content-Type': body.stream ? 'text/event-stream' : 'application/json' });
       const charge = data => {
         if(timing.firstResponseMs==null && data?.choices?.some(c=>[c.delta?.content,c.delta?.reasoning_content,c.message?.content,c.message?.reasoning_content].some(v=>typeof v==='string'&&v.length>0)||c.delta?.tool_calls?.length||c.message?.tool_calls?.length)) timing.firstResponseMs=performance.now()-timing.started;
         if (typeof data?.model === 'string' && !usage.servedModels.includes(data.model)) usage.servedModels.push(data.model);
-        if (provider === 'local-qwen' && typeof data?.model === 'string' && data.model !== model && !usage.modelMismatch) { usage.modelMismatch = true; usage.errors++; }
+        if (policy.local && typeof data?.model === 'string' && data.model !== model && !usage.modelMismatch) { usage.modelMismatch = true; usage.errors++; }
         if (!data?.usage || charged) return;
         const u = data.usage;
         if (![u.prompt_tokens, u.completion_tokens].every(x => Number.isFinite(x) && x >= 0)) return;

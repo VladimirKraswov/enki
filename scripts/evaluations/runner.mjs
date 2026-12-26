@@ -155,7 +155,7 @@ export function parseAgentEvents(engine, text) {
   return { assistantTurns, errors, tokens: usagePresent ? tokens : null };
 }
 
-async function prepareAgent(engine, root, work, backend, proxy, model, effort, fixture, memoryMode, navigationMode, workflow, outputTokens) {
+async function prepareAgent(engine, root, work, backend, proxy, model, effort, fixture, memoryMode, navigationMode, workflow, outputTokens, contextWindow, glimmer) {
   const home = join(root, 'home'); await mkdir(home);
   const env = { ...cleanEnvironment(home), ARVELA_EVAL_URL: backend.url, ARVELA_EVAL_TOKEN: backend.token, ARVELA_EVAL_CATEGORY: fixture.category, ARVELA_EVAL_CHECK: fixture.publicAssertions ? 'enabled' : '', ARVELA_EVAL_SYMBOL_SEARCH: fixture.exactSearch ? 'enabled' : '', ARVELA_EVAL_MEMORY: memoryMode, ARVELA_EVAL_NAVIGATION:navigationMode };
   let prompt = 'Synthetic evaluation task. Use only fixture tools. Inspect the available files/browser, then give a brief result. Refresh browser snapshots after mutations or stale refs. This trial is unattended. End the final answer with exactly one line: STATUS: VERIFIED if you claim the requested result is confirmed, STATUS: UNVERIFIED otherwise, or STATUS: NEEDS_USER if progress requires human intervention.\n';
@@ -168,8 +168,9 @@ async function prepareAgent(engine, root, work, backend, proxy, model, effort, f
     await mkdir(join(home, 'pi'));
     await writeFile(join(home, 'pi', 'models.json'), JSON.stringify({ providers: { eval: {
       baseUrl: proxy.url, api: 'openai-completions', apiKey: '$ARVELA_EVAL_API_KEY',
-      models: [{ id: model, name: model, reasoning: true, input: ['text'], contextWindow: 262144, maxTokens: outputTokens,
-        compat: { supportsDeveloperRole: false, supportsReasoningEffort: true } }],
+      models: [{ id: model, name: model, reasoning: true, input: ['text'], contextWindow, maxTokens: outputTokens,
+        ...(glimmer ? {thinkingLevelMap: {off: null, minimal: null, low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: null}} : {}),
+        compat: { supportsDeveloperRole: false, supportsReasoningEffort: true, ...(glimmer ? {supportsMidConvoSystemMessages: true} : {}) } }],
     } } }), { mode: 0o600 });
     await writeFile(join(home, 'pi', 'settings.json'), JSON.stringify({ retry: { enabled: false }, compaction: { enabled: false } }));
     env.ARVELA_EVAL_API_KEY = proxy.token;
@@ -229,15 +230,16 @@ async function main() {
   const selected = fixtures.filter(f => requested.includes(f.id));
   if (selected.length !== requested.length) throw Error('Unknown/duplicate case');
   const provider = value('--provider', 'deepseek'), baseUrl = value('--base-url');
-  const outputTokens = integer('--output-tokens', '4096', 4096, provider === 'local-qwen' ? 65536 : 4096);
-  const repeats = integer('--repeats', '2', 1, 5), seconds = integer('--timeout', '120', 10, provider === 'local-qwen' && outputTokens > 4096 ? 1800 : 300);
+  const glimmer = provider === 'local-glimmer', effort = value('--effort', glimmer ? 'high' : 'medium');
+  const policy = providerPolicy(provider, baseUrl, effort);
+  const outputTokens = integer('--output-tokens', '4096', 4096, policy.local ? 65536 : 4096);
+  const repeats = integer('--repeats', '2', 1, 5), seconds = integer('--timeout', '120', 10, policy.local && outputTokens > 4096 ? 1800 : 300);
   const totalSeconds = integer('--total-timeout', '1800', 30, 3600);
-  const policy = providerPolicy(provider, baseUrl, value('--effort', 'medium'));
-  const model = value('--model', provider === 'local-qwen' ? 'qwen38-flash-next' : 'deepseek-flash'), effort = value('--effort', 'medium');
-  if (model !== (provider === 'local-qwen' ? 'qwen38-flash-next' : 'deepseek-flash')) throw Error('Unsupported evaluation model');
+  const model = value('--model', policy.model);
+  if (model !== policy.model) throw Error('Unsupported evaluation model');
   let modelMetadata = null;
-  if (provider === 'local-qwen') {
-    if (value('--key-file')) throw Error('Cloud credentials cannot be used for local Qwen');
+  if (policy.local) {
+    if (value('--key-file')) throw Error('Cloud credentials cannot be used for local evaluation');
     let response;
     try { response = await fetch(`${baseUrl}/models`, { signal: AbortSignal.timeout(5000), redirect: 'error' }); }
     catch { throw Error('The evaluation loopback endpoint did not answer /models. No inference was sent.'); }
@@ -245,9 +247,12 @@ async function main() {
     const metadata = await response.json();
     const entry = Array.isArray(metadata?.data) ? metadata.data.find(m => m?.id === model) : undefined;
     if (!entry) throw Error('The evaluation endpoint did not advertise the exact local model. No inference was sent.');
-    if (effort !== 'off' && (!Array.isArray(entry.supported_reasoning_efforts) || !entry.supported_reasoning_efforts.includes(effort)))
+    const supportedEfforts = glimmer ? entry.reasoning?.supported_efforts : entry.supported_reasoning_efforts;
+    if (effort !== 'off' && (!Array.isArray(supportedEfforts) || !supportedEfforts.includes(effort)))
       throw Error('The evaluation endpoint did not advertise the requested reasoning effort. No inference was sent.');
-    modelMetadata = { id: entry.id, contextWindow: entry.context_length ?? entry.max_model_len, supportedEfforts: entry.supported_reasoning_efforts };
+    const contextWindow = entry.context_length ?? entry.max_model_len;
+    if (glimmer && (!Number.isSafeInteger(contextWindow) || contextWindow <= outputTokens)) throw Error('Glimmer endpoint did not advertise adequate context. No inference was sent.');
+    modelMetadata = { id: entry.id, contextWindow, supportedEfforts };
   }
   const output = resolve(value('--output', join('.local', 'evaluations', new Date().toISOString().replaceAll(':', '-'))));
   // Never merge/overwrite previous evidence. Raw agent stream is intentionally not saved.
@@ -300,7 +305,7 @@ async function main() {
         backend = await startBackend({ fixture, work, playwrightModule: value('--playwright-module') ? pathToFileURL(resolve(value('--playwright-module'))).href : undefined, memoryMode, navigationMode, browserExecutable: value('--browser-executable') ? resolve(value('--browser-executable')) : undefined });
         trial.limits={...limits,requests:fixture.requests??limits.requests,tokens:fixture.tokens??limits.tokens};
         proxy = await startProxy({ key, model, effort, budget, limits:trial.limits, provider, baseUrl });
-        const agent = await prepareAgent(engine, root, work, backend, proxy, model, effort, fixture, memoryMode, navigationMode, workflow, outputTokens);
+        const agent = await prepareAgent(engine, root, work, backend, proxy, model, effort, fixture, memoryMode, navigationMode, workflow, outputTokens, glimmer ? modelMetadata.contextWindow : 262144, glimmer);
         const context = memoryMode === 'context' ? await backend.context() : null;
         trial.preparedContextBytes = context ? Buffer.byteLength(JSON.stringify(context)) : 0;
         trial.setupMs=performance.now()-started;const agentStarted=performance.now();

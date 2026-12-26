@@ -107,10 +107,10 @@ test('workflow A/B alternates, and rendered metrics do not turn missing signals 
   assert.match(markdown, /workflow:verified \| 1 \| yes \| ≥2 \| 1 \| — \| 0 \| no \|/);
 });
 
-test('the pinned CLI reports a false claim and an independently verified patch in one A/B run', async t => {
+for (const glimmer of [false, true]) test(`the pinned CLI reports a false claim and an independently verified patch in one ${glimmer ? 'Glimmer XHigh' : 'Qwen Medium'} A/B run`, async t => {
   const out = await mkdtemp(join(tmpdir(), 'enki-eval-cli-quality-'));
   t.after(() => rm(out, { recursive: true, force: true }));
-  const model = 'qwen38-flash-next';
+  const model = glimmer ? 'muse-glimmer-1.5-30b-nvfp4' : 'qwen38-flash-next', effort = glimmer ? 'xhigh' : 'medium';
   let requests = 0;
   const tool = (name, args, id) => ({ tool_calls: [{ index: 0, id: `call_${id}`, type: 'function', function: { name: `fixture_${name}`, arguments: JSON.stringify(args) } }] });
   const expected = [{ content: 'STATUS: VERIFIED' }, tool('check', {}, 1), tool('check', {}, 2),
@@ -118,13 +118,13 @@ test('the pinned CLI reports a false claim and an independently verified patch i
   const seen = [];
   const server = createServer(async (req, res) => {
     if (req.method === 'GET' && req.url === '/v1/models') {
-      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ data: [{ id: model, supported_reasoning_efforts: ['medium'] }] }));
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ data: [{ id: model, ...(glimmer ? {context_length: 1048576, reasoning: {supported_efforts: ['low','medium','high','xhigh']}} : {supported_reasoning_efforts: ['medium']}) }] }));
       return;
     }
     if (req.method !== 'POST' || req.url !== '/v1/chat/completions') { res.writeHead(404).end(); return; }
     let raw = ''; for await (const chunk of req) raw += chunk;
     const request = JSON.parse(raw), step = expected[requests++];
-    seen.push({ effort: request.reasoning_effort, verifiedPrompt: JSON.stringify(request.messages).includes('reproduce before editing'), check: request.tools?.some(t => t.function?.name === 'fixture_check') });
+    seen.push({ effort: request.reasoning_effort, maxTokens: request.max_tokens, budget: request.reasoning_budget_tokens, topK: request.top_k, verifiedPrompt: JSON.stringify(request.messages).includes('reproduce before editing'), check: request.tools?.some(t => t.function?.name === 'fixture_check') });
     if (!step) { res.writeHead(500).end(); return; }
     res.writeHead(200, { 'Content-Type': 'text/event-stream' });
     const chunk = extra => res.write(`data: ${JSON.stringify({ id: 'fixture', object: 'chat.completion.chunk', created: 1, model, ...extra })}\n\n`);
@@ -135,8 +135,8 @@ test('the pinned CLI reports a false claim and an independently verified patch i
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   try {
     const run = await runProcess(process.execPath, [fileURLToPath(new URL('./runner.mjs', import.meta.url)), '--live', '--output', out,
-      '--cases', quote.id, '--workflow', 'compare', '--repeats', '1', '--provider', 'local-qwen', '--effort', 'medium',
-      '--base-url', `http://127.0.0.1:${server.address().port}/v1`], { seconds: 25 });
+      '--cases', quote.id, '--workflow', 'compare', '--repeats', '1', '--provider', glimmer ? 'local-glimmer' : 'local-qwen', '--effort', effort,
+      ...(glimmer ? ['--output-tokens', '65536', '--timeout', '1200'] : []), '--base-url', `http://127.0.0.1:${server.address().port}/v1`], { seconds: 25 });
     assert.equal(run.stopped, null, run.stderr);
     assert.equal(run.exitCode, 1, run.stdout + run.stderr); // one actual failed result, not infrastructure failure
     const report = JSON.parse(await readFile(join(out, 'report.json'), 'utf8'));
@@ -152,6 +152,11 @@ test('the pinned CLI reports a false claim and an independently verified patch i
       changedWrites: 1, reproducedBeforeEdit: true, checkedAfterLastEdit: true });
     assert.equal(requests, expected.length);
     assert.deepEqual(seen.map(x => x.verifiedPrompt), [false, true, true, true, true, true]);
-    assert.ok(seen.every(x => x.check && x.effort === 'medium'));
+    assert.ok(seen.every(x => x.check && x.effort === effort));
+    if (glimmer) {
+      assert.equal(report.modelMetadata.contextWindow, 1048576);
+      assert.equal(report.limits.outputTokens, 65536);
+      assert.ok(seen.every(x => x.maxTokens === 65536 && x.budget === 49152 && x.topK === 64));
+    }
   } finally { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
 });

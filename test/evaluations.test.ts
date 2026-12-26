@@ -229,6 +229,23 @@ describe('cloud admission limits and paired request policy', () => {
     } finally { await proxy.close(); }
     expect(() => providerPolicy('deepseek', undefined, 'xhigh')).toThrow();
   });
+  it.each([16384, 32768, 65536])('Glimmer XHigh evaluation retains vendor sampling at cap %s', async outputTokens => {
+    const realFetch = globalThis.fetch; let sent: any;
+    vi.stubGlobal('fetch', async (url: string, options: any) => {
+      if (String(url) !== 'http://127.0.0.1:18019/v1/chat/completions') return realFetch(url, options);
+      sent = JSON.parse(options.body);
+      return new Response(JSON.stringify({ model: 'muse-glimmer-1.5-30b-nvfp4', usage: { prompt_tokens: 3, completion_tokens: 2 } }));
+    });
+    const proxy = await startProxy({ provider: 'local-glimmer', baseUrl: 'http://127.0.0.1:18019/v1', model: 'muse-glimmer-1.5-30b-nvfp4', effort: 'xhigh', budget: { requests: 0, input: 0, output: 0 }, limits: {...limits, outputTokens} });
+    try {
+      const r = await fetch(`${proxy.url}/chat/completions`, { method: 'POST', headers: { Authorization: `Bearer ${proxy.token}` }, body: JSON.stringify({ reasoning_effort: 'low', max_tokens: 1, thinking: {budget_tokens: 1}, chat_template_kwargs: {enable_thinking: false}, messages: [] }) }); await r.text();
+      expect(sent).toMatchObject({max_tokens: outputTokens, reasoning_effort: 'xhigh', reasoning_budget_tokens: outputTokens * 0.75, temperature: 1, top_p: 0.95, top_k: 64});
+      expect(sent.thinking).toBeUndefined(); expect(sent.chat_template_kwargs).toBeUndefined();
+      expect(proxy.usage.modelMismatch).toBe(false);
+    } finally { await proxy.close(); }
+    expect(() => providerPolicy('local-glimmer', 'http://127.0.0.1:18019/v1', 'off')).toThrow();
+    expect(() => providerPolicy('local-glimmer', 'http://192.168.31.71:1919/v1', 'xhigh')).toThrow();
+  });
   it('normalizes both agents, counts chunked UTF-8 SSE usage once and refuses excess requests', async () => {
     const realFetch = globalThis.fetch;
     let sent: any;
