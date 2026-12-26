@@ -1,3 +1,7 @@
+# TASK — 2.0.339
+
+Flash Next: separate mode-specific sampling, 16/16/32/64K response caps and numerical reasoning ceilings, never enlarge SDK fit; existing Strata late-system handling retained. Pinned SDK request fixtures and offline comparison proxy added. Live quality comparison requires isolated reserved endpoint announcing xhigh; not run during this model's active Workshop turn. Hub catalog v17 verified via CAS/readback: only Flash Next maxTokens 16384→65536. 55 focused tests, typecheck, build, architecture/bundle/docs and offline evaluation checks passed.
+
 # TASK — 2.0.338
 
 Local summary profile and one bounded split/merge recovery on length; same model, scoped exact SDK transcript shape, no partial summary persisted. Pinned SDK summarization contract and context regressions verified without live inference. Previous model-services deployment staged, waiting for free GPU.

@@ -50,6 +50,7 @@ import type { InferenceProgress } from '../inference-progress.ts';
 import { providerFetch } from "./local-transport.ts";
 import { modelBudget, isLocalProvider } from '../context-budget.ts';
 import {recoverLocalSummary} from './summary-recovery.ts';
+import { flashNextPayload } from './flash-next-profile.ts';
 
 export type SdkSession = AgentSession;
 export type SdkSessionRuntime = AgentSessionRuntime;
@@ -375,7 +376,11 @@ export async function openAgentSession(options: OpenSessionOptions): Promise<Ope
     if (compactionPolicy) applyPolicy(compactionPolicy);
     created.session.agent.streamFunction = (model, context, request) => {
       applyBudget(model);
-      return stream(model, context, request);
+      if (options.inference) return stream(model, context, request);
+      return stream(model, context, { ...request, onPayload: async (original, selected) => {
+        const modified = await request?.onPayload?.(original, selected);
+        return flashNextPayload(model, modified === undefined ? original : modified);
+      } });
     };
     if (options.inference) {
       const observer = new InferenceObserver(options.inference.update);
@@ -399,7 +404,7 @@ export async function openAgentSession(options: OpenSessionOptions): Promise<Ope
         return stream(model, context, { ...request,
           onPayload: async (original, selected) => {
             const modified = await request?.onPayload?.(original, selected);
-            let payload = modified === undefined ? original : modified;
+            let payload = flashNextPayload(model, modified === undefined ? original : modified);
             if (supported || (model.api === 'openai-completions' && isLocalProvider(model.provider))) payload = stableTools(payload);
             if (supported && payload && typeof payload === 'object') payload = { ...payload, return_progress: true };
             observed?.end(); observed = observer.begin(payload, request?.signal, queue, collect ? (sample,id)=>collect(model,sample,id):undefined);

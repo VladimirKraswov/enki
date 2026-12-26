@@ -213,6 +213,22 @@ describe('cloud admission limits and paired request policy', () => {
       expect(proxy.usage.responsesWithCacheUsage).toBe(1);
     } finally { await proxy.close(); }
   });
+  it.each([16384, 32768, 65536])('evaluates the same XHigh sampling with output cap %s', async outputTokens => {
+    const realFetch = globalThis.fetch; let sent: any;
+    vi.stubGlobal('fetch', async (url: string, options: any) => {
+      if (String(url) !== 'http://127.0.0.1:18019/v1/chat/completions') return realFetch(url, options);
+      sent = JSON.parse(options.body);
+      return new Response(JSON.stringify({ model: 'qwen38-flash-next', usage: { prompt_tokens: 3, completion_tokens: 2 } }));
+    });
+    const proxy = await startProxy({ provider: 'local-qwen', baseUrl: 'http://127.0.0.1:18019/v1', model: 'qwen38-flash-next', effort: 'xhigh', budget: { requests: 0, input: 0, output: 0 }, limits: {...limits, outputTokens} });
+    try {
+      const r = await fetch(`${proxy.url}/chat/completions`, { method: 'POST', headers: { Authorization: `Bearer ${proxy.token}` }, body: JSON.stringify({ reasoning_effort: 'low', max_tokens: 1, thinking_budget: 1, messages: [] }) }); await r.text();
+      expect(sent).toMatchObject({max_tokens: outputTokens, reasoning_effort: 'xhigh', reasoning_budget_tokens: outputTokens * 0.75, temperature: 1, top_p: 0.95, top_k: 20});
+      expect(sent.thinking_budget).toBeUndefined();
+      expect(proxy.usage.modelMismatch).toBe(false);
+    } finally { await proxy.close(); }
+    expect(() => providerPolicy('deepseek', undefined, 'xhigh')).toThrow();
+  });
   it('normalizes both agents, counts chunked UTF-8 SSE usage once and refuses excess requests', async () => {
     const realFetch = globalThis.fetch;
     let sent: any;

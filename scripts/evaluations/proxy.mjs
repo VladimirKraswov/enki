@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 // The real credential never enters an agent's environment/config/argv or report.
 // Paired agents pass through the same model/effort/output/budget policy.
 export function providerPolicy(provider = 'deepseek', baseUrl, effort = 'medium') {
-  if (!['off', 'medium'].includes(effort)) throw Error('Unsupported evaluation effort');
+  if (!(provider === 'local-qwen' ? ['off', 'low', 'medium', 'xhigh'] : ['off', 'medium']).includes(effort)) throw Error('Unsupported evaluation effort');
   if (provider === 'deepseek') {
     if (baseUrl) throw Error('DeepSeek endpoint cannot be overridden');
     return { endpoint: 'https://api.deepseek.com/chat/completions', effectiveEffort: effort === 'off' ? 'off' : 'high', timeoutMs: 90000 };
@@ -57,13 +57,15 @@ export async function startProxy({ key, model, effort, budget, limits, provider 
         delete body.thinking;
         body.reasoning_effort = effort;
         body.chat_template_kwargs = { enable_thinking: effort !== 'off', preserve_thinking: true };
-        body.temperature = 1; body.top_p = 0.95; body.top_k = 20;
-        body.min_p = 0; body.repetition_penalty = 1; body.presence_penalty = 0;
+        body.temperature = effort === 'off' ? 0.7 : 1; body.top_p = effort === 'off' ? 0.8 : 0.95; body.top_k = 20;
+        body.min_p = 0; body.repetition_penalty = 1; body.presence_penalty = effort === 'off' ? 1.5 : 0;
+        for (const name of ['reasoning_budget_tokens', 'thinking_token_budget', 'thinking_budget', 'thinking_budget_tokens']) delete body[name];
+        if (effort === 'xhigh') body.reasoning_budget_tokens = Math.floor(limits.outputTokens * 0.75);
       }
       if (body.stream) body.stream_options = { include_usage: true };
       const upstream = await fetch(policy.endpoint, {
         method: 'POST', headers: { ...(key ? { Authorization: `Bearer ${key}` } : {}), 'Content-Type': 'application/json' }, redirect: 'error',
-        body: JSON.stringify(body), signal: AbortSignal.any([controller.signal, AbortSignal.timeout(policy.timeoutMs)]),
+        body: JSON.stringify(body), signal: AbortSignal.any([controller.signal, AbortSignal.timeout(provider === 'local-qwen' && limits.outputTokens > 4096 ? Math.max(policy.timeoutMs, (limits.perTrialSeconds ?? 240) * 1000) : policy.timeoutMs)]),
       });
       if (!upstream.ok) { usage.errors++; res.writeHead(upstream.status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: { message: `Provider HTTP ${upstream.status}`, type: 'provider_error' } })); return; }
       res.writeHead(200, { 'Content-Type': body.stream ? 'text/event-stream' : 'application/json' });
