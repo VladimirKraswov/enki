@@ -97,7 +97,7 @@ function verifiedSmallSummaryFit(h: Harness, sid: string, after: number, operati
 
 /** One once-timer occurrence to `model`, ticked and waited for; returns its operation id. */
 async function wake(h: Harness, sid: string, prompt: string, model: ReturnType<Harness["model"]>): Promise<{ id: string; operation: string }> {
-  const created = await h.request<{ id: string; nextAt: number }>("POST", "/schedules", { directory: h.runtime.catalog.get(sid)!.directory, sessionID: sid, title: "wake", prompt, minutes: 5, mode: "once", runAt: Date.now() + 10, model });
+  const created = await h.request<{ id: string; nextAt: number }>("POST", "/schedules", { directory: h.runtime.catalog.get(sid)!.directory, sessionID: sid, title: "wake", prompt, minutes: 5, mode: "once", runAt: Date.now() + 10, model, followChat:false });
   expect(created.status).toBe(200);
   await new Promise((r) => setTimeout(r, 30));
   h.runtime.scheduler.tick();
@@ -151,7 +151,8 @@ it("a queued prompt and a timer wake use the same source-first transition", asyn
   const { id: taskId, operation } = await wake(h, sid2, prompt, h.model("medium"));
   expect((await h.waitReceipt(operation, ["completed", "failed", "rejected"])).state).toBe("completed");
   sourceThenTarget(h, timerCalls, h.scripted.models.medium);
-  expect(h.runtime.catalog.get(sid2)?.model?.modelID).toBe(h.scripted.models.medium);
+  // A pinned timer uses its exact target without replacing the chat selection.
+  expect(h.runtime.catalog.get(sid2)?.model?.modelID).toBe(h.scripted.models.large);
   const phases = transitions(h, sid2, cursor, operation);
   const planning = phases.find((p) => p.phase === "planning")!, ready = phases.find((p) => p.phase === "ready")!;
   expect(phases.map((p) => p.phase)).toEqual(["planning", "summary_model", "summarizing", "verifying", "target_model", "ready"]);
