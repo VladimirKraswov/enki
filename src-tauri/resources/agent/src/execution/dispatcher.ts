@@ -15,6 +15,7 @@ import type { HubLeases, HubModelAlias } from "../models/hub.ts";
 import type { SessionCatalog } from "../sessions/catalog.ts";
 import type { SessionRegistry } from "../sessions/registry.ts";
 import { ContextTransitionError, type ModelReadiness } from "../sessions/worker.ts";
+import {summaryError} from '../sdk/summary-recovery.ts';
 
 export type ReceiptListener = (receipt: CommandReceipt, request: CommandRequest) => void;
 
@@ -269,7 +270,7 @@ export class Dispatcher {
           this.emit(this.ledger.update(request.id, "completed"), request);
         } catch (error) {
           // Stop or a lost Hub reservation cancelled the summary: not a model failure.
-          const message = error instanceof Error ? error.message : String(error);
+          const message = summaryError(error instanceof Error ? error.message : String(error));
           this.emit(this.ledger.update(request.id, signal.aborted ? "cancelled" : "failed",
             { error: signal.aborted ? `${abortText(signal) ?? "Сжатие остановлено."} История не изменена.` : message }), request);
         }

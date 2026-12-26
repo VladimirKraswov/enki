@@ -49,6 +49,7 @@ import { InferenceObserver, ModelSlotQueue, stableTools } from './inference-tran
 import type { InferenceProgress } from '../inference-progress.ts';
 import { providerFetch } from "./local-transport.ts";
 import { modelBudget, isLocalProvider } from '../context-budget.ts';
+import {recoverLocalSummary} from './summary-recovery.ts';
 
 export type SdkSession = AgentSession;
 export type SdkSessionRuntime = AgentSessionRuntime;
@@ -411,6 +412,7 @@ export async function openAgentSession(options: OpenSessionOptions): Promise<Ope
         });
       };
     }
+    created.session.agent.streamFunction=recoverLocalSummary(created.session.agent.streamFunction);
     activeSession = created.session;
     return { ...created, services, diagnostics: [] };
   };

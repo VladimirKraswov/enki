@@ -39,6 +39,7 @@ export * from "./run-outcome.ts";
 import type { GoalWakes } from '../schedule/goal-wakes.ts';
 
 import {claimWorkshop,type WorkshopTurn} from './workshop-turn.ts';
+import {summaryError} from '../sdk/summary-recovery.ts';
 export interface WorkerDeps {
   workshopBroker?:import('../control/broker.ts').Broker;
   goalWakes?: GoalWakes;
@@ -1211,7 +1212,7 @@ export class SessionWorker {
         if (error instanceof ContextTransitionError) throw error;
         problem = availabilityProblem(classifyModelFailure(error));
         if (!problem)
-          throw new ContextTransitionError("compaction_failed", `Текущая модель ${sourceRef.providerID}/${sourceRef.modelID} не смогла сжать историю: ${error instanceof Error ? error.message : String(error)}. История сохранена, модель не переключена; повторите, сбросьте контекст или начните новый чат с ограниченной передачей.`, ["retry", "larger_model", "new_session_handoff", "reset_context"]);
+          throw new ContextTransitionError("compaction_failed", `Текущая модель ${sourceRef.providerID}/${sourceRef.modelID} не смогла сжать историю: ${summaryError(error instanceof Error ? error.message : String(error))}. История сохранена, модель не переключена; повторите, сбросьте контекст или начните новый чат с ограниченной передачей.`, ["retry", "larger_model", "new_session_handoff", "reset_context"]);
       }
     }
     if (!compaction) {
@@ -1244,7 +1245,7 @@ export class SessionWorker {
         fenced();
         await this.restoreResidency(sourceRef);
         if (error instanceof ContextTransitionError) throw error;
-        throw new ContextTransitionError("compaction_failed", `Модель ${candidate.name} тоже не смогла сжать историю: ${error instanceof Error ? error.message : String(error)}. История сохранена, модель не переключена.`, ["retry", "larger_model", "new_session_handoff", "reset_context"]);
+        throw new ContextTransitionError("compaction_failed", `Модель ${candidate.name} тоже не смогла сжать историю: ${summaryError(error instanceof Error ? error.message : String(error))}. История сохранена, модель не переключена.`, ["retry", "larger_model", "new_session_handoff", "reset_context"]);
       }
     }
     const restoreOffSource = async () => {

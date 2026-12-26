@@ -1,3 +1,7 @@
+# TASK — 2.0.338
+
+Local summary profile and one bounded split/merge recovery on length; same model, scoped exact SDK transcript shape, no partial summary persisted. Pinned SDK summarization contract and context regressions verified without live inference. Previous model-services deployment staged, waiting for free GPU.
+
 # TASK — 2.0.337
 
 Timers follow current chat model/effort unless pinned; legacy recovery without cloud inference. Timed wake does not persist or announce as chat model. Hub names switch initiator and labels short IDs. Targeted runtime, Hub, browser and UI regressions passed. Free search defaults to SearXNG and isolated Chromium, retaining both installed entrypoint names; real LAN search and real Chromium public result extraction verified on this Mac. No paid API requests in default search.

@@ -1,4 +1,5 @@
 import type { SdkAssistantMessage, SdkEvent } from "../sdk/adapter.ts";
+import {summaryError} from '../sdk/summary-recovery.ts';
 
 export interface RunOutcome {
   commandId: string | null; state: "completed" | "failed" | "cancelled"; error: string | null;
@@ -34,7 +35,7 @@ export function observeRun(facts: RunFacts, event: SdkEvent): void {
     facts.last = message;
     facts.produced ||= hasContent(message);
   } else if (event.type === "compaction_end") {
-    facts.compaction = { ok: !event.aborted && !!event.result, error: event.errorMessage ? event.errorMessage.slice(0, 500) : null };
+    facts.compaction = { ok: !event.aborted && !!event.result, error: event.errorMessage ? summaryError(event.errorMessage).slice(0, 500) : null };
   } else if (event.type === "auto_retry_end" && !event.success) {
     facts.retryError = event.finalError ?? "Повторные попытки исчерпаны.";
   }

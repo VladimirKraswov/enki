@@ -41,6 +41,7 @@ function role(message: SdkMessage | undefined): string {
   return (message as { role?: string } | undefined)?.role ?? "";
 }
 
+import {summaryError} from './summary-recovery.ts';
 export class StreamTranslator {
   private seq = 0;
   private historyRevision = 0;
@@ -169,7 +170,7 @@ export class StreamTranslator {
         return [this.status({ type: "waiting", message: "Сжатие контекста" })];
       case "compaction_end":
         if (event.errorMessage && !event.aborted)
-          return [this.status({ type: "busy" }), { type: "session.compaction", properties: { sessionID: this.sessionID, ok: false, error: event.errorMessage.slice(0, 500) } }];
+          return [this.status({ type: "busy" }), { type: "session.compaction", properties: { sessionID: this.sessionID, ok: false, error: summaryError(event.errorMessage).slice(0, 500) } }];
         return [{ type: "session.compaction", properties: { sessionID: this.sessionID, ok: !event.aborted && !!event.result,
           tokensBefore: event.result?.tokensBefore ?? null, tokensAfter: event.result?.estimatedTokensAfter ?? null } }];
       case "queue_update":
