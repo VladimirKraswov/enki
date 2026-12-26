@@ -2193,6 +2193,12 @@ kbd {
   cursor: pointer;
   list-style: none;
 }
+.context-trigger .decode-rate, .context-trigger .decode-last {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.context-trigger .decode-rate { color: var(--text); font-weight: 600; }
+.context-trigger .decode-last { color: var(--text-dim); }
 .context-trigger::-webkit-details-marker {
   display: none;
 }

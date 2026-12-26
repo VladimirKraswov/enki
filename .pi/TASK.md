@@ -1,3 +1,7 @@
+# TASK — 2.0.336
+
+Local decode: separate live estimate and labelled last rate across tool gaps and prefill. Short-burst and UI regressions red→green. SDK directory SSE fixture passed; isolated Chromium Composer verified live, historical and timeout at 920/360px. No live GPU prompt.
+
 # TASK — 2.0.335
 
 Shared Workshop: Hub turn fencing + bounded journal, explicit remote handoff waits for release, passive mail remains data. 15 Hub / 21 agent / 1 board targeted tests and isolated Chromium blocked→released with draft intact. Requires Hub + both clients. No owner prompts replayed.

@@ -23,7 +23,21 @@ it('clears current speed on silence, tool execution and idle; final usage belong
   send('message.part.updated',{part:{sessionID,messageID:'m',id:'t',type:'tool',tool:'bash',state:{status:'running'}}});expect(speed()).toBeUndefined();
   tick();send('session.idle',{sessionID});expect(speed()).toBeUndefined();
   send('session.decode',{sessionID,...model,tps:96.8,estimated:false});expect(speed()).toBeUndefined();
+  const last=()=>document.querySelector('.decode-last')?.textContent;
+  expect(last()).toBe('Последняя: 96,8 ток/с');
+  tick();expect(last()).toBeUndefined();expect(speed()).toContain('≈80');
+  act(()=>vi.advanceTimersByTime(2100));expect(speed()).toBeUndefined();expect(last()).toBe('Последняя: 96,8 ток/с');
   act(()=>document.querySelector<HTMLButtonElement>('.context-trigger')!.click());
   expect(document.querySelector('.context-popover')?.textContent).toContain('Последняя генерация96,8 ток/с');
+  act(()=>vi.advanceTimersByTime(600001));expect(last()).toBeUndefined();
+  const glimmer={providerID:'local-glimmer',modelID:'muse-glimmer-1.5-30b-nvfp4'};
+  vi.mocked(store.getModelChoice).mockReturnValue(glimmer);
+  send('session.performance',{sessionID,...glimmer,requestID:'first',sample:{decode:145}});
+  expect(last()).toBe('Последняя: 145 ток/с');
+  send('session.performance',{sessionID,...glimmer,requestID:'second',sample:{}});
+  expect(last()).toBe('Последняя: 145 ток/с');
+  send('session.decode',{sessionID,...glimmer,tps:180,estimated:true});expect(speed()).toContain('≈180');
+  send('session.idle',{sessionID});expect(speed()).toBeUndefined();expect(last()).toBe('Последняя: 145 ток/с');
+  act(()=>vi.advanceTimersByTime(600001));expect(last()).toBeUndefined();
  }finally{act(()=>root.unmount());}
 });

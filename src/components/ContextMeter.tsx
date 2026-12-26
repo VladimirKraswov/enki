@@ -32,14 +32,15 @@ export function ContextMeter({blocked=false}:{blocked?:boolean}={}) {
     return ()=>window.clearTimeout(timer);
   },[expires]);
   const live=rate?.estimated&&!c.compacting?`≈${rate.tps.toLocaleString('ru-RU')} ток/с`:'';
-  const last=data?.decode??(rate&&!rate.estimated?rate.tps:undefined);
+  const last=rate&&!rate.estimated?rate.tps:undefined;
   const speed=live||(last!==undefined?`${last.toLocaleString('ru-RU',{maximumFractionDigits:1})} ток/с`:'');
+  const historical=!live&&speed&&choice?.providerID.startsWith('local-')?`Последняя: ${speed}`:'';
   const fallback = c.source === 'fallback' || (choice && store.modelInfo(choice.providerID, choice.modelID)?.limit?.contextIsDefault);
   const origin = c.source === 'profile' ? 'Профиль' : c.source === 'catalog' ? 'Каталог' : fallback ? 'Резервное окно' : 'Контекст';
   const budgetHint = c.limit && c.auto ? `${origin}: ${n(c.limit)} · Резерв: ${n(c.reserve)} · Порог: ${n(c.threshold)}` : origin;
   const title = `Контекст: ${n(c.used)} / ${n(c.limit)} токенов${fallback ? ' (резервное окно)' : ''}`;
   return <div className="context-meter">
-    <button ref={ref} className="context-trigger" aria-label={live?`${title} · ${live}`:title} title={title}
+    <button ref={ref} className="context-trigger" aria-label={live||historical?`${title} · ${live||historical}`:title} title={title}
       aria-expanded={open} aria-haspopup="dialog" onClick={() => setOpen(!open)}>
       <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
         <circle cx="12" cy="12" r="9" fill="none" stroke="var(--border)" strokeWidth="2.5"/>
@@ -49,6 +50,7 @@ export function ContextMeter({blocked=false}:{blocked?:boolean}={}) {
       </svg>
       <span>{c.compacting ? 'Сжатие…' : c.used === null || !c.limit ? 'Контекст' : `${c.percent}%`}</span>
       {live && <span className="decode-rate" aria-label={`Генерация: ${live}`}>{live}</span>}
+      {historical && <span className="decode-last" title="Скорость предыдущей генерации, не текущая нагрузка">{historical}</span>}
     </button>
     {open && <FloatingPopover anchor={ref.current} width={glimmer?360:300} className={glimmer?'context-popover glimmer-metrics':'context-popover'} role="dialog"
       label="Контекст диалога" onClose={() => setOpen(false)}>

@@ -25,6 +25,16 @@ it.each(['thinking_delta','text_delta','toolcall_delta'])('reports %s promptly a
   expect(delta(5000)).toBeUndefined();delta(5100);expect(delta(5450)).toEqual(first);
  }finally{clock.mockRestore();}
 });
+it('samples short local bursts and reports usage before the old 250 ms cutoff',()=>{
+ const t=new StreamTranslator('local');const clock=vi.spyOn(performance,'now');
+ const msg={role:'assistant',model:'m',provider:'local-glimmer',content:[],usage:{output:41},stopReason:'toolUse'};
+ const delta=(at:number)=>{clock.mockReturnValue(at);return t.translate({type:'message_update',assistantMessageEvent:{type:'toolcall_delta',delta:'a'.repeat(80),contentIndex:0}} as never);};
+ try{
+  t.translate({type:'message_start',message:msg} as never);delta(1000);
+  expect(delta(1160).find(e=>e.type==='session.decode')?.properties).toMatchObject({estimated:true,tps:125});
+  clock.mockReturnValue(1200);expect(t.translate({type:'message_end',message:msg} as never).find(e=>e.type==='session.decode')?.properties).toMatchObject({estimated:false,tps:200});
+ }finally{clock.mockRestore();}
+});
 import type { MessagePartDTO, ServerEventDTO } from "../src/protocol.ts";
 import type { SdkEntry } from "../src/sdk/adapter.ts";
 import { boundedDetails, entriesPage, entriesToMessages, pageMessages, toolOutputText } from "../src/sdk/history.ts";

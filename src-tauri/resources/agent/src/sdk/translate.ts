@@ -54,7 +54,8 @@ export class StreamTranslator {
   private decodeModel?: {providerID:string;modelID:string};
   private rate(now:number, tokens:number, estimated:boolean):ServerEventDTO[] {
     const start=estimated?this.windowStart:this.decodeStart;
-    if(!this.decodeModel || start===null || now-start<250 || !(tokens>1))return [];
+    const local=this.decodeModel?.providerID?.startsWith('local-');
+    if(!this.decodeModel || start===null || now-start<(local?100:250) || !(tokens>1))return [];
     const tps=Math.round((tokens-1)*10000/(now-start))/10;
     return Number.isFinite(tps)&&tps>0?[{type:'session.decode',properties:{sessionID:this.sessionID,...this.decodeModel,tps,estimated}}]:[];
   }
@@ -127,7 +128,8 @@ export class StreamTranslator {
             this.decodeChars=0;
           }else{
             this.decodeChars+=d.delta.length;
-            if(now-this.decodeReported>=400){
+            const firstLocal=this.decodeModel?.providerID?.startsWith('local-')&&this.decodeReported===this.windowStart;
+            if(now-this.decodeReported>=(firstLocal?150:400)){
               const sample=this.rate(now,1+this.decodeChars/4,true);
               if(sample.length){
                 events.push(...sample);this.decodeReported=now;

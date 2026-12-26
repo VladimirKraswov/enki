@@ -32,7 +32,7 @@ export interface ScriptedRuntime {
   calls(): number;
 }
 
-export async function scriptedRuntime(agentDir: string, options: { altProvider?: boolean } = {}): Promise<ScriptedRuntime> {
+export async function scriptedRuntime(agentDir: string, options: { altProvider?: boolean; tokensPerSecond?:number } = {}): Promise<ScriptedRuntime> {
   const modelRuntime = await createModelRuntime({ agentDir, credentials: { kind: "memory" }, allowNetwork: false });
   const faux = fauxProvider({
     provider: "enki-scripted",
@@ -47,7 +47,7 @@ export async function scriptedRuntime(agentDir: string, options: { altProvider?:
       { id: "scripted-medium", name: "Scripted medium", contextWindow: 16_000, maxTokens: 512, reasoning: false, input: ["text"] },
       { id: "scripted-vision", name: "Scripted vision", contextWindow: 64_000, maxTokens: 2_000, reasoning: false, input: ["text", "image"] },
     ],
-    tokensPerSecond: 100_000,
+    tokensPerSecond: options.tokensPerSecond??100_000,
     // Exercise the real SDK delta stream without thousands of sub-millisecond
     // sleeps: Windows rounds them to ~15 ms. Turn ordering/cancellation tests
     // use explicit gates rather than depending on simulated model bandwidth.

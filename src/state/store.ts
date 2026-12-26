@@ -3886,6 +3886,13 @@ class Store {
     return entry&&Date.now()-entry.at<600000?entry.data:undefined;
   }
   private rates = new Map<string,{tps:number;estimated:boolean;at:number;expires:number}>();
+  private lastRates = new Map<string,{tps:number;estimated:false;at:number;expires:number}>();
+  private rememberDecode(key:string,tps:number){
+    const at=Date.now();
+    this.lastRates.delete(key);
+    this.lastRates.set(key,{tps,estimated:false,at,expires:at+600000});
+    if(this.lastRates.size>128)this.lastRates.delete(this.lastRates.keys().next().value!);
+  }
   private stopLiveRate(event:ServerEvent){
     const p=event.properties;
     const part=p?.part as {type?:string;sessionID?:string;state?:{status?:string}}|undefined;
@@ -3901,8 +3908,10 @@ class Store {
     if(changed&&session===this.state.activeSessionId)this.mutate({ui:{...this.state.ui}});
   }
   decodeRate(session:string,provider:string,id:string){
-    const rate=this.rates.get(JSON.stringify([this.state.prefs.endpoint,this.state.directory,session,provider,id]));
-    return rate && Date.now()<rate.expires?rate:undefined;
+    const key=JSON.stringify([this.state.prefs.endpoint,this.state.directory,session,provider,id]);
+    const rate=this.rates.get(key),last=this.lastRates.get(key),now=Date.now();
+    if(rate&&now<rate.expires)return rate;
+    return last&&now<last.expires?last:undefined;
   }
   private handleEvent(event: ServerEvent): void {
     this.stopLiveRate(event);
@@ -3914,6 +3923,7 @@ class Store {
       const old=this.inferenceStats.get(key);
       if(!Object.keys(sample).length)this.rates.delete(key);
       else if(old&&old.requestID!==p.requestID)return;
+      if(sample.decode && sample.decode>0)this.rememberDecode(key,sample.decode);
       this.inferenceStats.delete(key);
       this.inferenceStats.set(key,{at:Date.now(),requestID:p.requestID,data:sample});
       if(this.inferenceStats.size>128)this.inferenceStats.delete(this.inferenceStats.keys().next().value!);
@@ -3925,8 +3935,11 @@ class Store {
       if(typeof p?.sessionID!=='string'||typeof p.providerID!=='string'||typeof p.modelID!=='string'||typeof p.tps!=='number'||!Number.isFinite(p.tps)||p.tps<=0||typeof p.estimated!=='boolean')return;
       const key=JSON.stringify([this.state.prefs.endpoint,this.state.directory,p.sessionID,p.providerID,p.modelID]);
       const at=Date.now();
-      this.rates.delete(key);this.rates.set(key,{tps:p.tps,estimated:p.estimated,at,expires:at+(p.estimated?2000:600000)});
-      if(this.rates.size>128)this.rates.delete(this.rates.keys().next().value!);
+      this.rates.delete(key);
+      if(p.estimated){
+        this.rates.set(key,{tps:p.tps,estimated:true,at,expires:at+2000});
+        if(this.rates.size>128)this.rates.delete(this.rates.keys().next().value!);
+      }else this.rememberDecode(key,this.inferenceStats.get(key)?.data.decode||p.tps);
       if(p.sessionID===this.state.activeSessionId)this.mutate({ui:{...this.state.ui}});
       return;
     }
