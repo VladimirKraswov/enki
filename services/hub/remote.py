@@ -108,8 +108,17 @@ class Remote:
             c.execute('UPDATE devices SET seen=?,app_version=? WHERE id=?',
                       (now,str(overview.get('version',''))[:40],actor['id']))
             watch = c.execute('SELECT session FROM remote_watch WHERE device=?',(actor['id'],)).fetchone()
-            rows = c.execute("SELECT * FROM remote_commands WHERE device=? AND state IN ('queued','delivered') ORDER BY created LIMIT 20",
-                             (actor['id'],)).fetchall()
+            # Explicit cross-device handoffs must not run until the source
+            # Workshop has yielded. Stop, replies and unrelated chats still flow.
+            blocked = []
+            if c.execute("SELECT 1 FROM workshop_turns WHERE state='running' AND expires>? AND device!=?",(now,actor['id'])).fetchone():
+                sessions = overview.get('sessions')
+                if isinstance(sessions,list):
+                    blocked = [s['id'] for s in sessions[:200] if isinstance(s,dict) and s.get('workshop') is True and isinstance(s.get('id'),str)]
+            rows = c.execute("""SELECT * FROM remote_commands WHERE device=? AND state IN ('queued','delivered')
+                AND NOT (state='queued' AND kind='prompt' AND session IS NOT NULL AND session IN (SELECT value FROM json_each(?))
+                         AND COALESCE(json_extract(payload,'$.modelPolicy'),'')='handoff') ORDER BY created LIMIT 20""",
+                             (actor['id'],json.dumps(blocked))).fetchall()
             for row in rows:
                 c.execute("UPDATE remote_commands SET state='delivered',updated=? WHERE id=? AND state='queued'",(now,row['id']))
         if changed:

@@ -9,6 +9,7 @@ import { ModelSwitchStatus } from "./ModelSwitchStatus";
 import { ModelSelectionDialog } from "./ModelSelectionDialog";
 import { HostPicker } from "./WorkspacePicker";
 import { ContextMeter } from "./ContextMeter";
+import {WorkshopBoard,useWorkshopBoard} from './WorkshopBoard';
 import { PendingCorrections } from "./PendingCorrections";
 import { VoiceInput } from "./VoiceInput";
 import { accessOptions, type AccessMode } from "../state/access";
@@ -150,6 +151,7 @@ export function Composer() {
   const liveStatus=session?s.chat.sessions[session.id]?.status:undefined;
   const busy=(value:typeof status)=>value?.type === "busy" || value?.type === "retry" || value?.type === "waiting";
   const running = busy(status)||busy(liveStatus);
+  const shared=useWorkshopBoard(session?.workshop?session.id:undefined);
   // The engine that will run the prompt decides readiness, not OpenCode alone.
   const connected = store.engineReady();
 
@@ -295,7 +297,7 @@ export function Composer() {
     });
   };
   const send = () => {
-    if (switching || selection?.pending || invalidEffort) return;
+    if (shared.blocked || switching || selection?.pending || invalidEffort) return;
     if (zipPending) return;
     if (archive) return;
     const text = store.getDraft();
@@ -324,6 +326,7 @@ export function Composer() {
 
   return (
     <div className="composer-wrap">
+      {session?.workshop&&<WorkshopBoard {...shared}/>}
       {selection && <ModelSelectionDialog {...selection}
         question={selection.pending && s.activeSessionId
           ? Object.values(s.chat.questions).find(q => q.sessionID === s.activeSessionId)?.questions[0]?.question ?? null : null}
@@ -527,7 +530,7 @@ export function Composer() {
             aria-label={queueEdit ? "Применить изменения" : running ? "Добавить в очередь" : "Send prompt"}
             title={queueEdit ? "Применить изменения к запросу в очереди" : undefined}
             disabled={
-              archive || switching || !!selection?.pending || invalidEffort ||
+              shared.blocked || archive || switching || !!selection?.pending || invalidEffort ||
               (!queueEdit && !connected) ||
               zipPending || finishWithoutGoal || (!draft.trim() && !attachments.length && !kept.length) ||
               s.ui.sending ||

@@ -38,7 +38,9 @@ import { observeRun, runOutcome, needsContinuation, CONTINUE_AFTER_EMPTY, CLOSED
 export * from "./run-outcome.ts";
 import type { GoalWakes } from '../schedule/goal-wakes.ts';
 
+import {claimWorkshop,type WorkshopTurn} from './workshop-turn.ts';
 export interface WorkerDeps {
+  workshopBroker?:import('../control/broker.ts').Broker;
   goalWakes?: GoalWakes;
   stageDelegated?(params:{sessionID:string;directory:string;messageID:string;vision:boolean}):Promise<void>;
   taskStore?: Pick<TaskScope,'db'|'host'>;
@@ -614,6 +616,17 @@ export class SessionWorker {
     this.deps.catalog.update(this.id, { model, touch: false });
   }
 
+  private sharedTurn?:WorkshopTurn;
+  workshopContext(){return this.sharedTurn?.context;}
+  workshopAllowed(){return this.sharedTurn?.valid()===true;}
+  private async releaseWorkshop(state:string,reply?:string){
+    const turn=this.sharedTurn;this.sharedTurn=undefined;
+    if(!turn)return;
+    try{await turn.finish(state,reply);}catch{
+      this.deps.journal.append(this.directory,this.id,{type:'session.error',properties:{sessionID:this.id,error:{name:'WorkshopSync',message:'Hub не подтвердил завершение хода. Блокировка истечёт автоматически; не повторяйте задание.'}}});
+    }
+  }
+
   /**
    * Start a turn. Resolves when the SDK accepted (or refused) the prompt in
    * preflight; the turn itself continues asynchronously.
@@ -629,11 +642,18 @@ export class SessionWorker {
       this.preparing = true;
       try {
         input = promptInput(command.payload.parts);
+        if(this.deps.workshopBroker && this.deps.catalog.get(this.id)?.workshop){
+          const task=command.payload.parts.flatMap(p=>p.type==='text'&&!p.synthetic?[p.text]:[]).join('\n');
+          this.sharedTurn=await claimWorkshop(this.deps.workshopBroker,this.id,task,()=>{
+            void this.abort('Потеряна связь с общей Мастерской. Работа остановлена.').catch(()=>{});
+          });
+          if(epoch!==this.operationEpoch)throw Error('Подготовка отменена.');
+        }
         // Manual, queued and scheduled prompts share this one transition: a
         // smaller target is reached only after the SOURCE model summarized.
         await this.prepareModel(command.payload.model, { epoch, input, readiness, operation: command.id });
         this.assertOpen();
-        if (epoch !== this.operationEpoch) return this.deps.ledger.update(command.id, "cancelled", { error: "Подготовка отменена. Запрос не отправлен." })!;
+        if (epoch !== this.operationEpoch || this.sharedTurn?.valid()===false) throw Error('Подготовка отменена. Запрос не отправлен.');
         // Delegated turns bypass the desktop composer. Stage only their own
         // text-only request after admission, never the parent or an active turn.
         const handoff=command.payload.source==='queue'&&command.payload.sourceId?.startsWith('handoff-')?command.payload.sourceId:undefined;
@@ -645,8 +665,10 @@ export class SessionWorker {
         resumed = this.deps.goalWakes?.claim(command);
         if (objective && !resumed) this.deps.goalWakes?.cancel(this.id);
       } catch (error) {
+        await this.releaseWorkshop('rejected');
         return this.deps.ledger.update(command.id, epoch === this.operationEpoch ? "rejected" : "cancelled", { error: error instanceof Error ? error.message : String(error) })!;
       } finally { this.preparing = false; }
+      try {
       // From here a crash means the outcome is uncertain: recorded before the SDK call.
       this.deps.ledger.update(command.id, "dispatching");
       this.activeCommand = command.id;
@@ -725,7 +747,7 @@ export class SessionWorker {
         resolveAccepted(run.preflight === true);
       })().finally(() => {
         clearTimeout(timer);
-        this.finishRun(command.id, run.preflight === true, run.failure);
+        return this.finishRun(command.id, run.preflight === true, run.failure);
       });
       const ok = await accepted;
       if (ok) {
@@ -733,10 +755,14 @@ export class SessionWorker {
         this.deps.ledger.update(command.id, "running");
       } else await this.run.catch(() => undefined);
       return this.deps.ledger.get(command.id)!;
+      } catch(error){
+        if(!this.run)await this.releaseWorkshop('failed');
+        throw error;
+      }
     });
   }
 
-  private finishRun(commandId: string, accepted: boolean, failure: string | null): void {
+  private async finishRun(commandId: string, accepted: boolean, failure: string | null): Promise<void> {
     this.dictatedMessage = undefined;
     const goal = this.finishGoal, model = this.goalModel;
     this.goalModel = undefined;
@@ -748,7 +774,6 @@ export class SessionWorker {
     // replay it. Steering without a confirmed entry retains its uncertain state.
     if (this.transcriptFailure?.command === commandId) failure ??= this.transcriptFailure.error;
     this.transcriptFailure = null;
-    this.run = null;
     this.settled = undefined;
     this.activeCommand = null;
     const facts = this.runFacts ?? { produced: false, compaction: null, retryError: null };
@@ -803,6 +828,11 @@ export class SessionWorker {
         task.save(goal);
       } catch {verification='Не удалось сохранить проверку результата.';}
     }
+    if(this.sharedTurn){
+      const reply=assistant?.stopReason==='stop'?assistant.content.flatMap(p=>p.type==='text'?[p.text]:[]).join(''):'';
+      await this.releaseWorkshop(outcome.reason==='goal_waiting'?'waiting':outcome.state,reply);
+    }
+    this.run=null;
     // Refused in preflight = provably not executed; anything after acceptance keeps its real outcome.
     this.deps.ledger.update(commandId, accepted ? outcome.state : "rejected", { error: outcome.error });
     // Durable per-run outcome for automation/diagnostics (delivery ≠ success).

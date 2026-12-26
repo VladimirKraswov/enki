@@ -27,6 +27,46 @@ class Exchange(unittest.TestCase):
         return self.h.api('POST' if data is not None else 'GET', '/api/workshop/'+route,
                           query or {}, actor or self.mac, data or {})
 
+    def test_shared_turn_excludes_other_device_and_defers_explicit_prompt(self):
+        a=dict(mode='acquire',session='one',agent='enki',turn='uuid-a',task='Fix upload password=hidden')
+        b=dict(a,session='two',turn='uuid-b')
+        lock=lambda actor,data:self.call('lock',actor,data)
+        self.assertTrue(lock(self.mac,a)['granted'])
+        self.assertTrue(lock(self.mac,a)['granted'])
+        self.assertNotIn('hidden',str(self.call('board',self.win)))
+        self.assertFalse(lock(self.win,b)['granted'])
+        with self.assertRaises(m.Fault):lock(self.win,dict(a,mode='release',state='completed'))
+        with self.assertRaises(m.Fault):lock(self.mac,dict(a,mode='release',turn='stale',state='completed'))
+        sync=lambda:self.h.remote.sync(self.win,{'overview':{'sessions':[{'id':'two','workshop':True}]}})['commands']
+        sync()
+        for sid in ['two','plain']:
+            self.h.remote.command(dict(id='job-'+sid,device=self.win['id'],session=sid,kind='prompt',payload={'text':'test','modelPolicy':'handoff'}))
+        self.assertEqual([r['session'] for r in sync()],['plain'])
+        self.assertTrue(lock(self.mac,dict(a,mode='renew'))['granted'])
+        release=dict(a,mode='release',state='completed',reply='Verified')
+        lock(self.mac,release)
+        self.assertIn('two',[r['session'] for r in sync()])
+        history=lock(self.win,b)['history']
+        self.assertEqual([x['state'] for x in history],['running','completed'])
+        self.assertEqual(history[1]['reply'],'Verified')
+        lock(self.mac,release)  # lost receipt must not unlock a later owner
+        self.assertEqual(self.call('board')['lock']['device'],self.win['id'])
+        with self.h.connection() as c:c.execute('UPDATE workshop_turns SET expires=1 WHERE state="running"')
+        self.assertTrue(lock(self.mac,dict(a,turn='next'))['granted'])
+        with self.assertRaises(m.Fault):lock(self.win,dict(b,mode='renew'))
+        self.assertEqual(self.call('board')['history'][1]['state'],'expired')
+
+    def test_workshop_mail_is_visible_only_at_target_without_execution(self):
+        msg=dict(self.message(),recipientAgent='enki')
+        receipt=self.call('messages',data=msg)
+        def mail(device,session):return self.call('board',device,query={'session':[session]})['letters']
+        self.assertEqual(mail(self.mac,'win-session'),[])
+        self.assertEqual(mail(self.win,'unrelated'),[])
+        self.assertEqual(mail(self.win,'win-session')[0]['text'],msg['text'])
+        self.assertEqual(self.call('board',self.win)['history'],[])
+        self.call('ack',self.win,dict(id=receipt['id'],agent='enki',session='win-session'))
+        self.assertEqual(mail(self.win,'win-session'),[])
+
     def change(self):
         return dict(requestId='push-1', agent='workshop', session='mac-session',
                     baseCommit='a'*40, commit='b'*40, summary='Reviewed timeout default',

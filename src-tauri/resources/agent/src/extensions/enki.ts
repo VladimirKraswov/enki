@@ -42,6 +42,8 @@ export interface SessionScope {
   directory: string;
   rules(): readonly PermissionRule[];
   workshop(): boolean;
+  workshopContext?(): string|undefined;
+  workshopAllowed?():boolean;
 }
 
 export interface ExtensionDeps {
@@ -225,6 +227,7 @@ export function enkiExtensions(scope: SessionScope, deps: ExtensionDeps): SdkExt
     factory: (pi) => createToolGate({
       prepare: prepareToolPaths,
       decide: (toolName, input, cwd, temporary): GateVerdict => {
+        if(scope.workshop()&&scope.workshopAllowed?.()===false)return {decision:'deny',reason:'Нет действующей блокировки Мастерской.'};
         // Asking the user is not a privileged action: never ask permission to ask.
         // An explicit deny rule (for example "*" → deny) is still honoured.
         if (toolName === QUESTION_TOOL)
@@ -311,8 +314,9 @@ export function enkiExtensions(scope: SessionScope, deps: ExtensionDeps): SdkExt
         else if (imageToolsPresent(toolNames)) blocks.push(imageToolsReminder(scope.sessionID));
         return { systemPrompt: `${event.systemPrompt}\n\n${[...blocks, ...(project ? [project] : [])].join("\n\n")}` };
       });
-      if (deps.lessons) pi.on("context", event => {
-        if (!advice) return;
+      pi.on("context", event => {
+        const context=[advice,scope.workshop()?scope.workshopContext?.():undefined].filter(Boolean).join('\n');
+        if (!context) return;
         // The SDK transforms a request-local copy, not the session history.
         // Anchor to the newest user message, before any assistant/tool pairs.
         const index = event.messages.findLastIndex(message => message.role === "user");
@@ -320,7 +324,7 @@ export function enkiExtensions(scope: SessionScope, deps: ExtensionDeps): SdkExt
         if (user?.role !== "user") return;
         const content = typeof user.content === "string" ? [{ type: "text" as const, text: user.content }] : user.content;
         const messages = [...event.messages];
-        messages[index] = { ...user, content: [...content, { type: "text", text: advice }] };
+        messages[index] = { ...user, content: [...content, { type: "text", text: context }] };
         return { messages };
       });
     },

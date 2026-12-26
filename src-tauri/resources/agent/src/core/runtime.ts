@@ -444,6 +444,8 @@ export class Runtime {
           sessionID: record.id, directory: record.directory,
           rules: () => this.catalog.toolRules(record.id, record.directory),
           workshop: () => this.catalog.get(record.id)?.workshop ?? false,
+          workshopContext:()=>this.registry.live(record.id)?.workshopContext(),
+          workshopAllowed:()=>this.config.broker.kind==='none'||this.registry.live(record.id)?.workshopAllowed()===true,
         }, { broker: this.interactions, journal: this.journal, pool: this.pool, scheduler: this.scheduler, defaultPolicy: () => this.settings().defaultPolicy, capabilities: caps,
           requestedMcp:()=>{
             const value=this.db.get('SELECT value FROM meta WHERE key=?',`mcp-request:${record.id}`)?.value;
@@ -688,6 +690,7 @@ export class Runtime {
       resources: (record) => this.resources(record),
       promptProgress: model => this.hub.route(model.provider, model.id)?.promptProgress === 'prompt-progress-v1',
       modelSlots: this.modelSlots, goalWakes: this.goalWakes,
+      workshopBroker:this.config.broker.kind==='none'?undefined:this.config.broker,
       taskStore:{db:this.db,host:this.hostId},
       stageDelegated:this.config.host==='local'&&this.config.broker.available()?async params=>{
         await this.config.broker.call('image.delegated',params,undefined,10000);

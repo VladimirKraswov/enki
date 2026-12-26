@@ -1,3 +1,7 @@
+# TASK — 2.0.335
+
+Shared Workshop: Hub turn fencing + bounded journal, explicit remote handoff waits for release, passive mail remains data. 15 Hub / 21 agent / 1 board targeted tests and isolated Chromium blocked→released with draft intact. Requires Hub + both clients. No owner prompts replayed.
+
 # TASK — 2.0.334
 
 Decode: live bursts only in the footer, final usage in details. Red/green SDK text/thinking/tool deltas and store idle/tool/silence tests (29 targeted passed). Isolated Chromium verified timer, terminal and final popover; build and budgets passed.

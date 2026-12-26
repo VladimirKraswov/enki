@@ -8,34 +8,8 @@ import hashlib
 import json
 import re
 import time
-import os
 
-WORKSHOP_LOCK = '/var/lib/enki-hub/workshop-lock.json'
-
-def _workshop_lock():
-    try:
-        raw = open(WORKSHOP_LOCK, encoding='utf-8').read()
-        if len(raw) > 4096: raise ValueError()
-        return json.loads(raw)
-    except Exception:
-        return None
-
-def _write_workshop_lock(value):
-    tmp = WORKSHOP_LOCK + '.tmp'
-    if value is None:
-        try: os.unlink(WORKSHOP_LOCK)
-        except FileNotFoundError: pass
-        return
-    with open(tmp, 'w', encoding='utf-8') as f:
-        json.dump(value, f, ensure_ascii=False)
-        f.flush(); os.fsync(f.fileno())
-    os.replace(tmp, WORKSHOP_LOCK)
-
-def workshop_lock_held_for(actor_id):
-    lock = _workshop_lock()
-    if not lock: return None
-    if lock.get('device') == actor_id: return None
-    return lock
+TURN_MS = 120_000
 
 from pathlib import PurePosixPath
 
@@ -56,6 +30,11 @@ class Workshop:
                     ON workshop_exchange(recipient,recipient_agent,acknowledged,seq);
                 CREATE INDEX IF NOT EXISTS workshop_session
                     ON workshop_exchange(device,session,seq);
+                CREATE TABLE IF NOT EXISTS workshop_turns(
+                    seq INTEGER PRIMARY KEY, device TEXT NOT NULL, session TEXT NOT NULL,
+                    turn TEXT NOT NULL, task TEXT NOT NULL, reply TEXT DEFAULT '', state TEXT NOT NULL,
+                    since INTEGER NOT NULL, expires INTEGER NOT NULL, UNIQUE(device,session,turn));
+                CREATE UNIQUE INDEX IF NOT EXISTS workshop_single_writer ON workshop_turns(state) WHERE state='running';
                 CREATE TABLE IF NOT EXISTS workshop_agents(
                     device TEXT REFERENCES devices(id), agent TEXT, session TEXT,
                     seen INTEGER NOT NULL, PRIMARY KEY(device,agent,session));
@@ -174,6 +153,49 @@ class Workshop:
         if not c.execute('SELECT id FROM devices WHERE id=? AND revoked=0', (device,)).fetchone():
             raise self.Fault(403, 'Устройство не подключено или отозвано.')
 
+    def board(self, actor, data=None, session=None):
+        with self.lock, self.connection() as c:
+            c.execute('BEGIN IMMEDIATE')
+            self.active(c,actor['id'])
+            now = int(time.time()*1000)
+            c.execute("UPDATE workshop_turns SET state='expired' WHERE state='running' AND expires<=?",(now,))
+            granted = False
+            if data is not None:
+                if not isinstance(data,dict) or data.get('mode') not in ('acquire','renew','release'):
+                    raise self.Fault(400,'Неизвестная операция Мастерской.')
+                mode = data['mode']
+                owner = (actor['id'], self.identity(data.get('session')), self.identity(data.get('turn')))
+                previous = c.execute('SELECT * FROM workshop_turns WHERE device=? AND session=? AND turn=?',owner).fetchone()
+                task = self.text(data.get('task',''),1500)
+                if mode=='acquire' and not previous:
+                    if not c.execute("SELECT 1 FROM workshop_turns WHERE state='running'").fetchone():
+                        c.execute("INSERT INTO workshop_turns(device,session,turn,task,state,since,expires) VALUES(?,?,?,?,'running',?,?)",(*owner,task,now,now+TURN_MS))
+                        granted = True
+                elif previous and previous['state']=='running':
+                    if mode=='release':
+                        state=data.get('state')
+                        if state not in ('completed','failed','cancelled','waiting','rejected'):
+                            raise self.Fault(400,'Нет результата хода.')
+                        c.execute('UPDATE workshop_turns SET state=?,reply=?,expires=? WHERE seq=?',
+                                  (state,self.text(data.get('reply',''),3000),now,previous['seq']))
+                    else:
+                        if mode=='acquire' and previous['task']!=task: raise self.Fault(409,'Идентификатор хода занят.')
+                        c.execute('UPDATE workshop_turns SET expires=? WHERE seq=?',(now+TURN_MS,previous['seq']))
+                        granted = True
+                elif not (previous and mode=='release' and previous['state']==data.get('state')):
+                    raise self.Fault(409,'Блокировка не принадлежит этому ходу Мастерской.')
+                if mode=='renew':return {'granted':granted}
+            rows=[dict(r) for r in c.execute('''SELECT t.seq,t.device,t.session,t.since,t.expires,t.state,t.task,t.reply,
+                COALESCE(a.alias,d.name) AS name FROM workshop_turns t JOIN devices d ON d.id=t.device
+                LEFT JOIN device_aliases a ON a.device=t.device ORDER BY seq DESC LIMIT 30''')]
+            result = {'granted':granted,'device':actor['id'],'lock':next((r for r in rows if r['state']=='running'),None),'history':rows}
+            if session:
+                result['letters']=[{'created':r['created'],'text':json.loads(r['payload'])['text']} for r in c.execute('''
+                    SELECT created,payload FROM workshop_exchange WHERE kind='messages' AND acknowledged IS NULL
+                    AND recipient=? AND recipient_session=? AND recipient_agent='enki' ORDER BY seq DESC LIMIT 10''',
+                    (actor['id'],self.identity(session)))]
+            return result
+
     def api(self, method, route, query, actor, data):
         with self.connection() as c: self.active(c, actor['id'])
         if method == 'GET' and route == 'status':
@@ -183,23 +205,13 @@ class Workshop:
                     WHERE d.revoked=0 ORDER BY name,d.id''')]
                 agents = [dict(r) for r in c.execute('''SELECT a.* FROM workshop_agents a JOIN devices d ON d.id=a.device
                     WHERE d.revoked=0 ORDER BY a.seen DESC LIMIT 201''')]
+            held=self.board(actor)['lock']
             return {'schema': 1, 'device': actor['id'], 'devices': devices, 'execution': False,
                     'agents': agents[:200], 'agentsTruncated': len(agents)>200,
-                    'capabilities': ['changes', 'messages', 'logs', 'ack', 'presence', 'lock'], 'lock': _workshop_lock()}
-        if method == 'POST' and route == 'lock':
-            if not isinstance(data, dict) or data.get('mode') not in ('acquire', 'release'):
-                raise self.Fault(400, 'Нужен режим acquire/release.')
-            if data['mode'] == 'release':
-                _write_workshop_lock(None)
-                return {'lock': None}
-            held = _workshop_lock()
-            if held and held.get('device') != actor['id']:
-                raise self.Fault(409, 'Мастерская уже занята на другом устройстве.')
-            lock = {'device': actor['id'], 'agent': self.identity(data.get('agent', ''), 32),
-                    'session': self.identity(data.get('session', ''), 160),
-                    'reason': self.text(data.get('reason', ''), 500), 'since': int(time.time()*1000)}
-            _write_workshop_lock(lock)
-            return {'lock': lock}
+                    'capabilities': ['changes', 'messages', 'logs', 'ack', 'presence', 'lock'],
+                    'lock': {k:held[k] for k in ('device','name','session','since','expires')} if held else None}
+        if method == 'GET' and route == 'board':return self.board(actor,session=query.get('session',[None])[0])
+        if method == 'POST' and route == 'lock':return self.board(actor,data)
         if method == 'POST' and route == 'presence':
             if (not isinstance(data, dict) or set(data) - {'agent', 'session', 'records'}
                     or not {'agent', 'session'} <= set(data)):
@@ -333,3 +345,4 @@ class Workshop:
         with self.lock, self.connection() as c:
             c.execute('DELETE FROM workshop_exchange WHERE created<?', (cutoff,))
             c.execute('DELETE FROM workshop_agents WHERE seen<?', (cutoff,))
+            c.execute("DELETE FROM workshop_turns WHERE state!='running' AND (since<? OR seq < (SELECT MAX(seq)-499 FROM workshop_turns))",(cutoff,))

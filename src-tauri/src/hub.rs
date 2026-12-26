@@ -371,6 +371,12 @@ fn request(c: &Config, path: &str, body: Option<Value>) -> Result<Value, String>
         .header("X-Enki-Platform", std::env::consts::OS);
     if let Some(mut b) = body {
         if !c.share_text {
+            if path == "workshop/lock" {
+                if let Some(fields) = b.as_object_mut() {
+                    fields.remove("task");
+                    fields.remove("reply");
+                }
+            }
             if let Some(records) = b["records"].as_array_mut() {
                 for r in records {
                     strip_text(r);
@@ -441,11 +447,13 @@ fn workshop_path(path: &str, write: bool) -> bool {
                 | "workshop/logs"
                 | "workshop/ack"
                 | "workshop/presence"
+                | "workshop/lock"
         ) && !path.contains('?');
     }
     matches!(
         route,
         "workshop/status"
+            | "workshop/board"
             | "workshop/changes"
             | "workshop/inbox"
             | "workshop/messages"
@@ -987,6 +995,10 @@ mod tests {
     #[test]
     fn workshop_paths_never_open_release_admin_or_arbitrary_transport_routes() {
         assert!(workshop_path("workshop/status", false));
+        assert!(workshop_path("workshop/board", false));
+        assert!(!workshop_path("workshop/board", true));
+        assert!(workshop_path("workshop/lock", true));
+        assert!(!workshop_path("workshop/lock", false));
         assert!(workshop_path("workshop/inbox?agent=enki&session=s", false));
         assert!(workshop_path("workshop/messages", true));
         assert!(workshop_path("workshop/presence", true));
