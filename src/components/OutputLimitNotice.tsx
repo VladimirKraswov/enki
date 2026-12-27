@@ -20,7 +20,7 @@ export default function OutputLimitNotice({sessionId, message, parts}: {sessionI
       const order = now.chat.sessions[sessionId]?.messageOrder;
       if (now.activeSessionId === sessionId && order && order[order.length - 1] === message.id
           && !now.ui.sending && !store.getDraft() && !store.getQueueEdit() && !store.isRunning(sessionId))
-        store.setDraft('Продолжи прежнюю задачу с места остановки. Сначала проверь результат последней операции, не повторяй уже выполненные действия. Разбей оставшуюся работу на небольшие проверяемые шаги.');
+        store.setDraft('Продолжи с места обрыва, не повторяй уже выданный текст и выполненные действия. Сначала проверь результат последней операции. Если оборвался вызов, не дописывай обрезанный JSON: заново сформируй только невыполненную часть с полными аргументами. Большие файлы меняй небольшими проверяемыми фрагментами.');
     }}>Подготовить продолжение</button>}
     {canCompact && <button className="btn small" disabled={busy} onClick={async () => {
       setBusy(true);

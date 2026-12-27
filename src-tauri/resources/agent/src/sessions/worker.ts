@@ -4,6 +4,7 @@
 // durably recorded, so HTTP handlers never wait for a whole turn.
 
 import fs from "node:fs";
+import { GenerationWatch, watchedModel } from './generation-watch.ts';
 import path from 'node:path';
 import { SessionUi, type WorkerUiPorts } from "../plugin-ui/runtime.ts";
 import type { CommandReceipt, MessageDTO, ModelRef, PromptCommand, PromptPart, SessionStatusDTO } from "../protocol.ts";
@@ -231,6 +232,12 @@ export class SessionWorker {
   extensionErrors: Array<{ path: string; error: string }> = [];
   /** Facts of the prompt run in flight (null between runs). */
   private runFacts: RunFacts | null = null;
+  private watch?: GenerationWatch;
+  private publishGeneration(){
+    const watch=this.watch;
+    if(!watch || !this.activeCommand || this.closed || this.invalidating)return;
+    this.deps.journal.append(this.directory,this.id,{type:'session.generation',properties:{sessionID:this.id,providerID:watch.provider,modelID:watch.model,sample:watch.snapshot()}},true);
+  }
   private run: Promise<void> | null = null;
   private activeCommand: string | null = null;
   /** The exact run Enki itself ended (explicit Stop, Hub lease loss, or an
@@ -323,6 +330,11 @@ export class SessionWorker {
           return { work: instance.workProgress, last: instance.runFacts.last,version:task?.data.version };
         })] },
       inference: { supported: model => deps.promptProgress?.(model) === true,
+        generation(model,payload){
+          if(!instance?.activeCommand||instance.closed||instance.invalidating||instance.stopRequested||instance.session.isCompacting)return;
+          const watch=instance.watch;
+          if(watch && watch.provider===model.provider && watch.model===model.id){watch.request(payload);instance.publishGeneration();}
+        },
         metrics(model,sample,requestID){
           if(!instance||instance.closed||instance.invalidating||!instance.busy()||instance.stopRequested)return;
           deps.journal.append(record.directory,record.id,{type:'session.performance',properties:{sessionID:record.id,providerID:model.provider,modelID:model.id,requestID,sample}},true);
@@ -531,6 +543,11 @@ export class SessionWorker {
       if(this.task && ((event.type==='tool_execution_end' && event.isError) ||
         (event.type==='message_end' && event.message.role==='toolResult' && event.message.isError))) this.task.pauseRecovery=true;
       if (this.runFacts) observeRun(this.runFacts, event);
+      if(this.watch && this.activeCommand && !this.session.isCompacting && !this.stopRequested && !this.closed && !this.invalidating){
+        const reason=this.watch.observe(event);
+        if(reason || event.type==='message_end' || event.type==='auto_retry_start')this.publishGeneration();
+        if(reason)void this.abort(reason).catch(()=>{});
+      }
       if (event.type === "agent_start") { this.sdkStarted = true; this.task?.save(this.finishGoal); this.surface?.setRunning(true); }
       if (event.type === "agent_settled") {
         try { reconcile(); }
@@ -673,6 +690,8 @@ export class SessionWorker {
       // From here a crash means the outcome is uncertain: recorded before the SDK call.
       this.deps.ledger.update(command.id, "dispatching");
       this.activeCommand = command.id;
+      const {providerID,modelID}=command.payload.model;
+      this.watch=watchedModel(providerID,modelID)?new GenerationWatch(providerID,modelID):undefined;
       this.stopRequested = null;
       this.transcriptFailure = null;
       this.correlations.push({ command: command.id, text: input.text, dictated: input.dictated });
@@ -776,6 +795,7 @@ export class SessionWorker {
     if (this.transcriptFailure?.command === commandId) failure ??= this.transcriptFailure.error;
     this.transcriptFailure = null;
     this.settled = undefined;
+    this.publishGeneration();this.watch=undefined;
     this.activeCommand = null;
     const facts = this.runFacts ?? { produced: false, compaction: null, retryError: null };
     this.runFacts = null;

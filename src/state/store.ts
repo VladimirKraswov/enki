@@ -1,5 +1,5 @@
 import { recoveryText, requestModelTransition, transitionText, type ContextTransitionProgress, type TransitionRecovery } from "./modelTransition";
-import {parseStats,type PerformanceStats} from './performance';
+import {parseStats,type PerformanceStats,type GenerationSample} from './performance';
 import {McpNotices} from '../capabilities/notices';
 import { isMcpStartupNotice } from '../capabilities/recovery';
 import type { RuntimeServerStatus } from '../capabilities/registry';
@@ -3885,6 +3885,11 @@ class Store {
     }
   }
 
+  private generationStats=new Map<string, {at:number; sample:GenerationSample}>();
+  generationSample(session:string,provider:string,id:string){
+    const entry=this.generationStats.get(JSON.stringify([this.state.prefs.endpoint,this.state.directory,session,provider,id]));
+    return entry && Date.now()-entry.at<600000 ? entry.sample : undefined;
+  }
   private inferenceStats=new Map<string,{requestID:string;at:number;data:PerformanceStats}>();
   modelPerformance(session:string,provider:string,id:string){
     const entry=this.inferenceStats.get(JSON.stringify([this.state.prefs.endpoint,this.state.directory,session,provider,id]));
@@ -3920,6 +3925,19 @@ class Store {
   }
   private handleEvent(event: ServerEvent): void {
     this.stopLiveRate(event);
+    if(event.type==='session.generation'){
+      const p=event.properties;
+      if(typeof p?.sessionID!=='string'||!((p.providerID==='local-glimmer'&&p.modelID==='muse-glimmer-1.5-30b-nvfp4')||(p.providerID==='local-qwen'&&p.modelID==='qwen38-flash-next')))return;
+      const s=p.sample as Record<string,unknown>;
+      const fields=['calls','limits','retries','repeats','cap','output','reasoning','elapsed'];
+      if(!s||typeof s.stopped!=='boolean'||Object.keys(s).length!==fields.length+1||fields.some(k=>!Number.isSafeInteger(s[k])||Number(s[k])<0))return;
+      const key=JSON.stringify([this.state.prefs.endpoint,this.state.directory,p.sessionID,p.providerID,p.modelID]);
+      this.generationStats.delete(key);
+      this.generationStats.set(key,{at:Date.now(),sample:s as GenerationSample});
+      if(this.generationStats.size>128)this.generationStats.delete(this.generationStats.keys().next().value!);
+      if(p.sessionID===this.state.activeSessionId)this.mutate({ui:{...this.state.ui}});
+      return;
+    }
     if(event.type==='session.performance'){
       const p=event.properties;
       if(typeof p?.sessionID!=='string'||p.providerID!=='local-glimmer'||p.modelID!=='muse-glimmer-1.5-30b-nvfp4'||typeof p.requestID!=='string'||!p.requestID||p.requestID.length>128)return;

@@ -14,6 +14,7 @@ vi.mock("../src/state/store", () => ({
     engineIdFor: () => "pi", isRunning: () => fake.running,
     conversation: () => ({ capabilities: { compaction: true } }),
     compactSession: fake.compact,
+    generationSample:()=>undefined,
     decodeRate: () => ({tps:79.5,estimated:true}),
     modelPerformance:()=>({prefill:4820,ttft:2.3,reused:94,fresh:12386,accepted:4.8,proposed:15,used:30515,total:32768,load:98,watts:518,temp:74}),
     contextInfo: () => ({ limit: 262144, threshold: 229376, used: 1000, percent: 0, auto: false, compacting: false }),

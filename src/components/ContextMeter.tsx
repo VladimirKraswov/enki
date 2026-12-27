@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { GenerationStats } from './GenerationStats';
 import { ModelPerformance } from './ModelPerformance';
 import { FloatingPopover } from './FloatingPopover';
 import { store, useAppState } from '../state/store';
@@ -24,6 +25,7 @@ export function ContextMeter({blocked=false}:{blocked?:boolean}={}) {
   const rate=activeSessionId && choice ? store.decodeRate(activeSessionId,choice.providerID,choice.modelID):undefined;
   const glimmer=choice?.providerID==='local-glimmer'&&choice.modelID==='muse-glimmer-1.5-30b-nvfp4';
   const data=activeSessionId&&glimmer?store.modelPerformance(activeSessionId,choice.providerID,choice.modelID):undefined;
+  const generation=open&&activeSessionId&&choice?store.generationSample(activeSessionId,choice.providerID,choice.modelID):undefined;
   const [,refresh]=useState(0);
   const expires=rate?.expires;
   useEffect(()=>{
@@ -52,7 +54,7 @@ export function ContextMeter({blocked=false}:{blocked?:boolean}={}) {
       {live && <span className="decode-rate" aria-label={`Генерация: ${live}`}>{live}</span>}
       {historical && <span className="decode-last" title="Скорость предыдущей генерации, не текущая нагрузка">{historical}</span>}
     </button>
-    {open && <FloatingPopover anchor={ref.current} width={glimmer?360:300} className={glimmer?'context-popover glimmer-metrics':'context-popover'} role="dialog"
+    {open && <FloatingPopover anchor={ref.current} width={glimmer||generation?360:300} className={glimmer||generation?'context-popover glimmer-metrics':'context-popover'} role="dialog"
       label="Контекст диалога" onClose={() => setOpen(false)}>
       {glimmer&&<strong>Производительность Glimmer 1.5</strong>}
       <div className="kv"><span>{fallback ? 'Резервное окно' : 'Контекст'}</span><b>{n(c.used)} / {n(c.limit)}</b></div>
@@ -60,6 +62,7 @@ export function ContextMeter({blocked=false}:{blocked?:boolean}={}) {
         <div className="kv"><span>Заполнение</span><b>{c.used===null||!c.limit?'—':`${c.percent}%`}</b></div>
         <ModelPerformance data={data} speed={speed} live={!!live}/>
       </>:speed && <div className="kv"><span>{live?'Сейчас · оценка':'Последняя генерация'}</span><b>{speed}</b></div>}
+      {generation && <GenerationStats sample={generation}/>}
       <div className="kv" title={budgetHint}><span>Автосжатие</span><b>{!c.auto ? 'Выключено' : c.limit ? `при ${Math.round(c.threshold / c.limit * 100)}%` : 'Включено'}</b></div>
       <div className="btn-row">
         {store.conversation().capabilities.compaction && <button className="btn small"

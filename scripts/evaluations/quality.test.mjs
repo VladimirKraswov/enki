@@ -156,7 +156,7 @@ for (const glimmer of [false, true]) test(`the pinned CLI reports a false claim 
     if (glimmer) {
       assert.equal(report.modelMetadata.contextWindow, 1048576);
       assert.equal(report.limits.outputTokens, 65536);
-      assert.ok(seen.every(x => x.maxTokens === 65536 && x.budget === 49152 && x.topK === 64));
+      assert.ok(seen.every(x => x.maxTokens === 65536 && x.budget === undefined && x.topK === 64));
     }
   } finally { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
 });

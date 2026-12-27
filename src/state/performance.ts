@@ -1,4 +1,5 @@
 const fields=['ttft','decode','prefill','fresh','reused','accepted','proposed','used','total','load','watts','temp'] as const;
+export type GenerationSample = { calls:number; limits:number; retries:number; repeats:number; cap:number; output:number; reasoning:number; elapsed:number; stopped:boolean };
 export type PerformanceStats=Partial<Record<typeof fields[number],number>>;
 export function parseStats(value:unknown):PerformanceStats|undefined {
   if(!value||typeof value!=='object'||Array.isArray(value))return;

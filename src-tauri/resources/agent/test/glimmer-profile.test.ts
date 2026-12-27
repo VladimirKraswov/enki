@@ -10,7 +10,7 @@ const model: Model<'openai-completions'> = {
   samplingParams: {temperature: 1, top_p: 0.95, top_k: 64},
 };
 const request = (reasoning_effort: string | undefined, max_tokens = 65536) => ({model: model.id, reasoning_effort, max_tokens, ...model.samplingParams, messages: [{role: 'user', content: 'fixture'}]});
-const cases = [['low', 16384, 8192], ['medium', 32768, 24576], ['high', 49152, 36864], ['xhigh', 65536, 49152]] as const;
+const cases = ['low','medium','high','xhigh'] as const;
 
 function fixtureFetch(capture: (body: Record<string, unknown>) => void): NonNullable<SimpleStreamOptions['fetch']> {
   return async (_url, init) => {
@@ -21,23 +21,25 @@ function fixtureFetch(capture: (body: Record<string, unknown>) => void): NonNull
 }
 
 describe('Glimmer Basalt profile', () => {
-  it.each(cases)('sets %s budget, without changing the model-card sampling or history', async (effort, total, budget) => {
+  it.each(cases)('sets %s budget, without changing the model-card sampling or history', async effort => {
     let sent: unknown;
     const result = await streamSimple(model, normalizeContext({messages: [{role: 'user', content: 'fixture', timestamp: 1}]}), {apiKey: 'fixture', reasoning: effort, onPayload: payload => glimmerPayload(model, payload), fetch: fixtureFetch(body => sent = body)}).result();
     expect(result.stopReason).toBe('stop');
     expect(result.content).toContainEqual({type: 'text', text: 'OK'});
-    expect(sent).toMatchObject({reasoning_effort: effort, max_tokens: total, reasoning_budget_tokens: budget, temperature: 1, top_p: 0.95, top_k: 64});
+    expect(sent).toMatchObject({reasoning_effort: effort, max_tokens: 65536, temperature: 1, top_p: 0.95, top_k: 64});
+    expect(sent).not.toHaveProperty('reasoning_budget_tokens');
+    expect(glimmerPayload(model, request(effort, 131072))).toMatchObject({max_tokens:131072});
   });
   it('uses Low for an omitted level; there is no real Off and no silent default XHigh', () => {
-    for (const effort of [undefined, 'none', 'off', 'minimal']) expect(glimmerPayload(model, request(effort))).toMatchObject({reasoning_effort: 'low', max_tokens: 16384, reasoning_budget_tokens: 8192});
+    for (const effort of [undefined, 'none', 'off', 'minimal']) expect(glimmerPayload(model, request(effort))).toMatchObject({reasoning_effort: 'low', max_tokens: 65536});
     const unknown = request('unknown'); expect(glimmerPayload(model, unknown)).toBe(unknown);
   });
   it('keeps a smaller context/summary cap, explicit lower budget and explicit sampling', () => {
     const original = {...request('high', 4096), temperature: 0.2, thinking_budget_tokens: 1000};
     const result = glimmerPayload(model, original);
-    expect(result).toMatchObject({max_tokens: 4096, reasoning_budget_tokens: 1000, temperature: 0.2, messages: original.messages});
-    expect(result).not.toHaveProperty('thinking_budget_tokens');
-    expect(glimmerPayload(model, request('xhigh', 4000))).toMatchObject({max_tokens: 4000, reasoning_budget_tokens: 3000});
+    expect(result).toMatchObject({max_tokens: 4096, thinking_budget_tokens: 1000, temperature: 0.2, messages: original.messages});
+    expect(result).not.toHaveProperty('reasoning_budget_tokens');
+    expect(glimmerPayload(model, request('xhigh', 4000))).toEqual(request('xhigh', 4000));
     expect(glimmerPayload(model, request('xhigh', 1))).not.toHaveProperty('reasoning_budget_tokens');
     expect(original.thinking_budget_tokens).toBe(1000);
     expect(glimmerPayload({...model, provider: 'local-qwen'}, original)).toBe(original);

@@ -223,13 +223,14 @@ describe('cloud admission limits and paired request policy', () => {
     const proxy = await startProxy({ provider: 'local-qwen', baseUrl: 'http://127.0.0.1:18019/v1', model: 'qwen38-flash-next', effort: 'xhigh', budget: { requests: 0, input: 0, output: 0 }, limits: {...limits, outputTokens} });
     try {
       const r = await fetch(`${proxy.url}/chat/completions`, { method: 'POST', headers: { Authorization: `Bearer ${proxy.token}` }, body: JSON.stringify({ reasoning_effort: 'low', max_tokens: 1, thinking_budget: 1, messages: [] }) }); await r.text();
-      expect(sent).toMatchObject({max_tokens: outputTokens, reasoning_effort: 'xhigh', reasoning_budget_tokens: outputTokens * 0.75, temperature: 1, top_p: 0.95, top_k: 20});
+      expect(sent).toMatchObject({max_tokens: outputTokens, reasoning_effort: 'xhigh', temperature: 1, top_p: 0.95, top_k: 20});
+      expect(sent).not.toHaveProperty('reasoning_budget_tokens');
       expect(sent.thinking_budget).toBeUndefined();
       expect(proxy.usage.modelMismatch).toBe(false);
     } finally { await proxy.close(); }
     expect(() => providerPolicy('deepseek', undefined, 'xhigh')).toThrow();
   });
-  it.each([16384, 32768, 65536])('Glimmer XHigh evaluation retains vendor sampling at cap %s', async outputTokens => {
+  it.each([16384, 32768, 65536, 131072])('Glimmer XHigh evaluation retains vendor sampling at cap %s', async outputTokens => {
     const realFetch = globalThis.fetch; let sent: any;
     vi.stubGlobal('fetch', async (url: string, options: any) => {
       if (String(url) !== 'http://127.0.0.1:18019/v1/chat/completions') return realFetch(url, options);
@@ -239,7 +240,8 @@ describe('cloud admission limits and paired request policy', () => {
     const proxy = await startProxy({ provider: 'local-glimmer', baseUrl: 'http://127.0.0.1:18019/v1', model: 'muse-glimmer-1.5-30b-nvfp4', effort: 'xhigh', budget: { requests: 0, input: 0, output: 0 }, limits: {...limits, outputTokens} });
     try {
       const r = await fetch(`${proxy.url}/chat/completions`, { method: 'POST', headers: { Authorization: `Bearer ${proxy.token}` }, body: JSON.stringify({ reasoning_effort: 'low', max_tokens: 1, thinking: {budget_tokens: 1}, chat_template_kwargs: {enable_thinking: false}, messages: [] }) }); await r.text();
-      expect(sent).toMatchObject({max_tokens: outputTokens, reasoning_effort: 'xhigh', reasoning_budget_tokens: outputTokens * 0.75, temperature: 1, top_p: 0.95, top_k: 64});
+      expect(sent).toMatchObject({max_tokens: outputTokens, reasoning_effort: 'xhigh', temperature: 1, top_p: 0.95, top_k: 64});
+      expect(sent).not.toHaveProperty('reasoning_budget_tokens');
       expect(sent.thinking).toBeUndefined(); expect(sent.chat_template_kwargs).toBeUndefined();
       expect(proxy.usage.modelMismatch).toBe(false);
     } finally { await proxy.close(); }

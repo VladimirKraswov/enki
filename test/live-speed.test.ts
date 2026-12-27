@@ -7,6 +7,16 @@ import {store} from '../src/state/store';
 import {runtimeFixture,bindStore} from './helpers/runtime-fixture';
 vi.hoisted(()=>{Object.defineProperty(window,'matchMedia',{configurable:true,value:()=>({matches:false,addEventListener(){},removeEventListener(){}})});});
 afterEach(()=>{vi.restoreAllMocks();vi.useRealTimers();vi.unstubAllGlobals();document.body.innerHTML='';});
+it('scopes actual generation counts to the matching chat and model and ignores malformed data',()=>{
+ const sessionID='generation-counts', model={providerID:'local-qwen',modelID:'qwen38-flash-next'};
+ bindStore(store,runtimeFixture(),{activeSessionId:sessionID,directory:'/fixture'});
+ const sample={calls:2,limits:1,retries:1,repeats:0,output:2400,reasoning:400,cap:65536,elapsed:3000,stopped:false};
+ const send=(value:object)=>(store as unknown as {handleEvent(e:object):void}).handleEvent({type:'session.generation',properties:{sessionID,...model,sample:value}});
+ send(sample);send({...sample,output:-1});send({...sample,private:'ignored'});
+ expect(store.generationSample(sessionID,model.providerID,model.modelID)).toEqual(sample);
+ expect(store.generationSample('other',model.providerID,model.modelID)).toBeUndefined();
+ expect(store.generationSample(sessionID,'local-glimmer','muse-glimmer-1.5-30b-nvfp4')).toBeUndefined();
+});
 it('clears current speed on silence, tool execution and idle; final usage belongs in details only',()=>{
  vi.useFakeTimers();vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);vi.stubGlobal('ResizeObserver',class{observe(){} unobserve(){} disconnect(){}});
  const sessionID='live-rate',model={providerID:'local-qwen',modelID:'qwen38-flash-next'};

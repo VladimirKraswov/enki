@@ -1,3 +1,7 @@
+# TASK — 2.0.341
+
+Flash Next/Glimmer: SDK fit independent of effort, engine answer reserve, explicit caps intact; Low 2K access check, 16K summaries. Per-command counters and conservative periodic reasoning/read guard. Real SDK loopback verified Glimmer Low 128K, one retry on truncated calls, no write, cancellation and 2K access probe. Basalt 0.11.0 fit/reserve dry-run at 713031 input: 131072/32768. Chromium fixture checked stats. No full-length GPU run or quality claim. Requires Hub catalog 128K for Glimmer.
+
 # TASK — 2.0.340
 
 Glimmer on Basalt 0.11.0: retain verified vendor sampling (1.0/.95/64), four real efforts, separate 16/32/48/64K caps and 8/24/36/48K numeric budgets. SDK-fitted/summary limits stay smaller. Hub catalog v18 CAS/readback verified: only Glimmer 32K→64K and native mid-conversation system capability. Actual /apply-template kept system roles and reasoning for all strengths; none maps to Low. 58 focused Vitest cases, 13 offline evaluation tests (including real SDK on synthetic Glimmer endpoint), typecheck, build, docs, architecture and bundle passed. Live quality comparison not run on the shared GPU.

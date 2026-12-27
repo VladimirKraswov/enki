@@ -213,6 +213,7 @@ export interface OpenSessionOptions {
   inference?: {
     supported(model: SdkModel): boolean;
     update(progress: InferenceProgress): void;
+    generation?(model:SdkModel,payload:unknown):void;
     metrics?(model:SdkModel,sample:import('./performance.ts').PerformanceSample,requestID:string):void;
     /** FIFO registry of single-slot services; slotKey returns the service's
      * slot only for models whose operator profile is one-request FIFO. */
@@ -410,6 +411,7 @@ export async function openAgentSession(options: OpenSessionOptions): Promise<Ope
             let payload = localInferencePayload(model, modified === undefined ? original : modified);
             if (supported || (model.api === 'openai-completions' && isLocalProvider(model.provider))) payload = stableTools(payload);
             if (supported && payload && typeof payload === 'object') payload = { ...payload, return_progress: true };
+            options.inference!.generation?.(model,payload);
             observed?.end(); observed = observer.begin(payload, request?.signal, queue, collect ? (sample,id)=>collect(model,sample,id):undefined);
             latest = observed;
             return payload;

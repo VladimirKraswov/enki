@@ -232,7 +232,7 @@ async function main() {
   const provider = value('--provider', 'deepseek'), baseUrl = value('--base-url');
   const glimmer = provider === 'local-glimmer', effort = value('--effort', glimmer ? 'high' : 'medium');
   const policy = providerPolicy(provider, baseUrl, effort);
-  const outputTokens = integer('--output-tokens', '4096', 4096, policy.local ? 65536 : 4096);
+  const outputTokens = integer('--output-tokens', '4096', 4096, glimmer ? 131072 : policy.local ? 65536 : 4096);
   const repeats = integer('--repeats', '2', 1, 5), seconds = integer('--timeout', '120', 10, policy.local && outputTokens > 4096 ? 1800 : 300);
   const totalSeconds = integer('--total-timeout', '1800', 30, 3600);
   const model = value('--model', policy.model);

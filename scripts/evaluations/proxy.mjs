@@ -60,7 +60,7 @@ export async function startProxy({ key, model, effort, budget, limits, provider 
         body.reasoning_effort = effort;
         body.temperature = 1; body.top_p = 0.95; body.top_k = 64;
         for (const name of ['min_p', 'presence_penalty', 'repetition_penalty', 'frequency_penalty', 'thinking_budget_tokens', 'reasoning_budget']) delete body[name];
-        body.reasoning_budget_tokens = Math.min({low:8192, medium:24576, high:36864, xhigh:49152}[effort], Math.floor(limits.outputTokens * 0.75));
+        delete body.reasoning_budget_tokens; delete body.thinking_token_budget; delete body.thinking_budget;
       } else {
         delete body.thinking;
         body.reasoning_effort = effort;
@@ -68,7 +68,7 @@ export async function startProxy({ key, model, effort, budget, limits, provider 
         body.temperature = effort === 'off' ? 0.7 : 1; body.top_p = effort === 'off' ? 0.8 : 0.95; body.top_k = 20;
         body.min_p = 0; body.repetition_penalty = 1; body.presence_penalty = effort === 'off' ? 1.5 : 0;
         for (const name of ['reasoning_budget_tokens', 'thinking_token_budget', 'thinking_budget', 'thinking_budget_tokens']) delete body[name];
-        if (effort === 'xhigh') body.reasoning_budget_tokens = Math.floor(limits.outputTokens * 0.75);
+        delete body.reasoning_budget;
       }
       if (body.stream) body.stream_options = { include_usage: true };
       const upstream = await fetch(policy.endpoint, {
