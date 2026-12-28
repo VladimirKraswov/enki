@@ -1,3 +1,7 @@
+# TASK — 2.0.344
+
+Shared Grok Responses relay (trusted Hub LAN, subscription grant stays server-side), paired certificate for Runtime, dedicated picker section. Verified SDK catalog, Grok 4.7 ephemeral prompt and SSE function request. Sidebar consumes confirmed interaction replies even if global close was lost; bounded replay guard. No pending question is cleared by elapsed time.
+
 # TASK — 2.0.343
 
 Desktop chat picker grouped by GPU/provider, loopback Codex separate. Connected DeepSeek Flash/Pro stay disabled with an actionable balance reason when confirmed. No entitlement changes. Offline balance + refresh, picker selection and Cyrillic search tests passed; isolated Chromium verified both disabled rows and one explanation.

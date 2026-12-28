@@ -27,6 +27,7 @@ _release_module = _load('enki_releases', 'releases.py')
 _native_module = _load('enki_native_updates', 'native_updates.py')
 _catalog_module = _load('enki_model_catalog', 'model_catalog.py')
 _services_module = _load('enki_model_services', 'model_services.py')
+_grok_module = _load('enki_grok', 'grok.py')
 _images_module = _load('enki_images', 'images.py')
 _cache_module = _load('enki_build_cache', 'build_cache.py')
 _workshop_module = _load('enki_workshop', 'workshop.py')
@@ -214,6 +215,7 @@ class Hub:
         self.build_cache = _cache_module.BuildCache(root / 'build-cache')
         self.model_catalog = _catalog_module.ModelCatalog(root, self.lock, Fault)
         self.model_services = _services_module.ModelServices(root, self.model_catalog, Fault)
+        self.grok = _grok_module.Grok(root, self.model_services, Fault)
         self.images = _images_module.Images(root, self.model_services.image_slot)
 
     def close(self):
@@ -803,6 +805,8 @@ class Handler(BaseHTTPRequestHandler):
                 if not download_slot:raise Fault(429,'Загрузка обновлений занята. Повторите позже.')
             if self.command=='POST' and path in ('/api/remote/asr','/api/remote/asr-preview'):
                 return self.server.hub.remote.asr(self, preview=path.endswith('asr-preview'))
+            if path.startswith('/api/grok/'):
+                return self.server.hub.grok.handle(self)
             if path.startswith('/api/images/'):
                 # Hub is the authenticated image gateway; ComfyUI remains inside the inference VM.
                 return self.server.hub.images.handle(self, path.removeprefix('/api/images/'))

@@ -980,6 +980,7 @@ class Store {
       if (key !== currentKey && !adopt) {
         this.activityDirectories.clear();
         this.pendingAsks.clear();
+        this.closedAsks.clear();
       }
       // Revalidate persisted attention on every connection, including the same runtime.
       this.activitySessions.clear();
@@ -3660,6 +3661,7 @@ class Store {
       try {
         await backend.replyPermission(req.id, reply);
         if (current()) {
+          this.observePendingAsk(req.sessionID, req.id, false);
           this.mutate(s => { const permissions = { ...s.chat.permissions }; delete permissions[req.id]; return { chat: { ...s.chat, permissions } }; });
           await this.refreshPermissionSnapshot(backend, generation, directory, req.id);
         }
@@ -3714,6 +3716,7 @@ class Store {
       }
       // Runtime `question` tool → POST /questions/:id/reply (400 for an invalid answer, 404 once closed).
       await backend.replyQuestion(req.id, answers, directory, parts);
+      if (backend === this.runtime && generation === this.connectionGeneration) this.observePendingAsk(req.sessionID, req.id, false);
       if (generation !== this.connectionGeneration || directory !== this.state.directory) return true;
       ++this.interactionSnapshotVersion;
       this.mutate((s) => {
@@ -3752,6 +3755,7 @@ class Store {
     if (!directory || !backend) return;
     try {
       await backend.rejectQuestion(req.id, directory);
+      if (backend === this.runtime && generation === this.connectionGeneration) this.observePendingAsk(req.sessionID, req.id, false);
       if (backend !== this.runtime || generation !== this.connectionGeneration || directory !== this.state.directory) return;
       ++this.interactionSnapshotVersion;
       this.mutate((s) => {
@@ -4172,6 +4176,7 @@ class Store {
   /** Sessions blocked on the person: a question, permission or dialog is open.
    * The spinner would claim "working" while nothing can progress without him. */
   private pendingAsks = new Map<string, Set<string>>();
+  private closedAsks = new Set<string>();
 
   /** Announced completion per session, tied to that turn's `session.updated`.
    * A redelivered idle carries the same stamp, so it never announces twice —
@@ -4186,6 +4191,14 @@ class Store {
 
   private observePendingAsk(id: string, requestID: string, open: boolean, directory?: string): void {
     if (directory && !this.activityDirectories.has(id)) this.activityDirectories.set(id, directory);
+    // Local ACK can precede (or replace) the global reply event. A delayed
+    // duplicate ask must not put the sidebar back into the waiting state.
+    const key = JSON.stringify([id, requestID]);
+    if (open && this.closedAsks.has(key)) return;
+    if (!open) {
+      this.closedAsks.add(key);
+      if (this.closedAsks.size > 512) this.closedAsks.delete(this.closedAsks.values().next().value!);
+    }
     const open_asks = this.pendingAsks.get(id) ?? new Set<string>();
     const wasBlocked = open_asks.size > 0;
     if (open) open_asks.add(requestID); else open_asks.delete(requestID);

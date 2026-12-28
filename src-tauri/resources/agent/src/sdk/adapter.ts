@@ -48,6 +48,7 @@ import { applyHeaders, type ConfigProjection } from "../models/config.ts";
 import { InferenceObserver, ModelSlotQueue, stableTools } from './inference-transport.ts';
 import type { InferenceProgress } from '../inference-progress.ts';
 import { providerFetch } from "./local-transport.ts";
+import { grokFetch } from './grok-transport.ts';
 import { modelBudget, isLocalProvider } from '../context-budget.ts';
 import {recoverLocalSummary} from './summary-recovery.ts';
 import { flashNextPayload } from './flash-next-profile.ts';
@@ -381,6 +382,7 @@ export async function openAgentSession(options: OpenSessionOptions): Promise<Ope
     if (compactionPolicy) applyPolicy(compactionPolicy);
     created.session.agent.streamFunction = (model, context, request) => {
       applyBudget(model);
+      if (model.provider === 'hub-grok') request = { ...request, fetch: grokFetch(request?.fetch ?? globalThis.fetch, model.baseUrl) };
       if (options.inference) return stream(model, context, request);
       return stream(model, context, { ...request, onPayload: async (original, selected) => {
         const modified = await request?.onPayload?.(original, selected);

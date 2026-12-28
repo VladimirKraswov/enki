@@ -494,6 +494,14 @@ fn data_dir() -> Result<PathBuf, String> {
 
 fn command(artifact: &Artifact) -> Result<Command, String> {
     let mut command = Command::new(&artifact.node);
+    command
+        .env_remove("ENKI_GROK_ORIGIN")
+        .env_remove("ENKI_GROK_CA");
+    if let Some((origin, pem)) = crate::hub::tls_anchor() {
+        command
+            .env("ENKI_GROK_ORIGIN", origin)
+            .env("ENKI_GROK_CA", pem);
+    }
     // Bound the long-lived agent host separately from tools/tests it starts.
     command.arg("--max-old-space-size=1536");
     command.arg(&artifact.entry);

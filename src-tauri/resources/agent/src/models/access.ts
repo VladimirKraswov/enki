@@ -3,6 +3,8 @@ import { isIP } from "node:net";
 import type { ModelInfoDTO } from "../protocol.ts";
 import { catalogueRequest, type SdkModel, type SdkModelRuntime } from "../sdk/adapter.ts";
 
+import { grokFetch } from '../sdk/grok-transport.ts';
+
 type Access = NonNullable<ModelInfoDTO["access"]>;
 type Fetch = typeof fetch;
 interface Entry { until: number; checkedAt: number; rows: Map<string, "paid" | "free">; account: boolean; allowFree: boolean; exhausted?: boolean }
@@ -89,7 +91,7 @@ export async function catalogueAccess(runtime: SdkModelRuntime, models: readonly
       const model = models[cursor++]; if (!model) return;
       const id = modelKey(model.provider, model.id);
       if (!available.has(id)) { out.set(id, { state: "unavailable", reason: "Нет настроенного доступа" }); continue; }
-      if (managed(model.provider, model.id) || localApi(model.baseUrl)) { out.set(id, { state: "available", kind: "local" }); continue; }
+      if (model.provider !== 'hub-grok' && (managed(model.provider, model.id) || localApi(model.baseUrl))) { out.set(id, { state: "available", kind: "local" }); continue; }
       try {
         const privateRequest = await catalogueRequest(runtime, model, signal);
         signal.throwIfAborted();
@@ -100,7 +102,7 @@ export async function catalogueAccess(runtime: SdkModelRuntime, models: readonly
         if (!entry || entry.until <= Date.now()) {
           let job = pending.get(key);
           if (!job) {
-            job = discover(baseURL, model.api, headers, AbortSignal.any([signal, AbortSignal.timeout(8000)]), request)
+            job = discover(baseURL, model.api, headers, AbortSignal.any([signal, AbortSignal.timeout(8000)]), model.provider === 'hub-grok' ? grokFetch(request, baseURL) : request)
               .then(result => ({ ...result, until: Date.now() + 5 * 60_000 }))
               .catch(() => {
                 signal.throwIfAborted();
@@ -112,7 +114,7 @@ export async function catalogueAccess(runtime: SdkModelRuntime, models: readonly
           if (cache!.size >= 64) cache!.delete(cache!.keys().next().value!); cache!.set(key, entry);
         }
         const kind = entry.rows.get(model.id), usable = !!kind && (kind === "free" ? entry.allowFree : entry.account);
-        out.set(id, { state: usable ? "available" : "unavailable", ...(kind ? { kind: subscription ? "subscription" : kind } : {}), checkedAt: entry.checkedAt, ...(!usable ? { reason: kind && entry.exhausted ? 'Нет доступных средств. Пополните баланс и обновите список.' : "API не подтвердил доступ к этой модели" } : {}) });
+        out.set(id, { state: usable ? "available" : "unavailable", ...(kind ? { kind: subscription || model.provider === 'hub-grok' ? "subscription" : kind } : {}), checkedAt: entry.checkedAt, ...(!usable ? { reason: kind && entry.exhausted ? 'Нет доступных средств. Пополните баланс и обновите список.' : "API не подтвердил доступ к этой модели" } : {}) });
       } catch {
         signal.throwIfAborted();
         out.set(id, { state: "unavailable", reason: "Не удалось подтвердить доступ к API. Обновите список или проверьте настройки." });
@@ -143,7 +145,7 @@ export class CatalogueAccess {
     const result = new Map<string, Access>();
     for (const model of this.runtime.getAvailableSnapshot()) {
       const key = modelKey(model.provider, model.id);
-      const local = this.managed(model.provider, model.id) || localApi(model.baseUrl);
+      const local = model.provider !== 'hub-grok' && (this.managed(model.provider, model.id) || localApi(model.baseUrl));
       result.set(key, local ? { state: "available", kind: "local" } : this.lastAt && Date.now() - this.lastAt < 5 * 60_000 ? this.value.get(key) ?? { state: "unknown" } : { state: "unknown" });
     }
     return result;

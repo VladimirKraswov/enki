@@ -40,6 +40,13 @@ it('separates physical GPUs and proxy, keeps DeepSeek diagnostic rows out of run
   expect(refreshed.find(m=>m.modelID==='deepseek-flash')?.disabled).toBeFalsy();
 });
 
+it('groups the Hub Grok relay as an xAI subscription, not a local GPU',()=>{
+  const providerID='hub-grok',id='grok-4.7';
+  const providers:ProviderInfo[]=[{id:providerID,models:{[id]:{id,providerID,access:{state:'available',kind:'subscription'}}}}];
+  const choices=availablePickerModels(providers,[providerID],()=>false);
+  expect(chatPickerSections(choices,providers,[providerID])).toMatchObject([{section:'Grok · xAI',detail:'Доступ по подписке'}]);
+});
+
 it("revoking a key hides even previously available cloud models without modifying source data", () => {
   const provider: ProviderInfo = { id: "cloud", models: { m: { id: "m", providerID: "cloud", access: { state: "available", kind: "paid" } } } };
   const before = JSON.stringify(provider);

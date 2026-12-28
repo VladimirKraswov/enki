@@ -384,9 +384,14 @@ it('question replies arriving during a fallback snapshot cannot reappear from it
 it('a confirmed question answer invalidates older snapshots even if its event was lost',async()=>{
   await store.setDirectory('/work/a');await store.selectSession('ses_a');
   const req={id:'question-ack',sessionID:'ses_a',questions:[{question:'Fixture?'}]};local.emit({type:'question.asked',properties:req} as never);
+  local.emitGlobal({type:'question.asked',properties:req} as never,'/work/a');
+  await vi.waitFor(()=>expect(store.sessionNeedsAnswer('ses_a')).toBe(true));
   const {emptySnapshot}=await import('./helpers/runtime-fixture');let finish!:(v:unknown)=>void,started=false;const snapshot=new Promise(resolve=>{finish=resolve;});
   local.on('GET','/snapshot',()=>{started=true;return snapshot;});const restoring=store.restorePiRuntime('/work/a');await vi.waitFor(()=>expect(started).toBe(true));
   local.on('POST','/questions/:id/reply',()=>undefined);expect(await store.replyQuestion(req,[['yes']])).toBe(true);
+  expect(store.sessionNeedsAnswer('ses_a')).toBe(false);
+  local.emitGlobal({type:'question.asked',properties:req} as never,'/work/a');
+  expect(store.sessionNeedsAnswer('ses_a')).toBe(false);
   finish({...emptySnapshot(),questions:[req]});await restoring;expect(store.pendingInteraction('ses_a').questions).toEqual([]);
 });
 

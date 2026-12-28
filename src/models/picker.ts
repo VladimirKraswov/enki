@@ -23,13 +23,13 @@ export function chatPickerSections(available: PickerModel[], providers: Provider
     const gpu = route === 'local-glimmer/muse-glimmer-1.5-30b-nvfp4' || route === 'local-qwen/qwen38-flash-next' ? 'RTX 5090'
       : route === 'local-qwen4/qwen4-35b-a3b' ? 'Tesla V100' : null;
     const section = gpu ? `Локальные · ${gpu}` : m.providerID === 'kz-codex' ? 'Codex · прокси'
-      : m.providerID === 'deepseek' ? 'DeepSeek' : m.providerID === 'kimi-coding' ? 'Kimi Coding'
+      : m.providerID === 'hub-grok' ? 'Grok · xAI' : m.providerID === 'deepseek' ? 'DeepSeek' : m.providerID === 'kimi-coding' ? 'Kimi Coding'
       : `${m.section} · ${p?.name || m.providerID}`;
     const detail = m.disabled ? m.detail : gpu ? '' : m.providerID === 'kz-codex' ? 'Через прокси' : m.detail.split(' · ').slice(1).join(' · ');
     if (!sections.has(section)) sections.set(section, []);
     sections.get(section)!.push({...m, section, detail});
   }
-  const order = ['Локальные · RTX 5090','Локальные · Tesla V100','DeepSeek','Kimi Coding','Codex · прокси'];
+  const order = ['Локальные · RTX 5090','Локальные · Tesla V100','DeepSeek','Grok · xAI','Kimi Coding','Codex · прокси'];
   const rank = (key:string) => order.includes(key) ? order.indexOf(key) : order.length;
   return [...sections].sort(([a],[b]) => rank(a)-rank(b)).flatMap(([,items]) => items);
 }
