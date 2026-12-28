@@ -5,7 +5,7 @@ import { catalogueRequest, type SdkModel, type SdkModelRuntime } from "../sdk/ad
 
 type Access = NonNullable<ModelInfoDTO["access"]>;
 type Fetch = typeof fetch;
-interface Entry { until: number; checkedAt: number; rows: Map<string, "paid" | "free">; account: boolean; allowFree: boolean }
+interface Entry { until: number; checkedAt: number; rows: Map<string, "paid" | "free">; account: boolean; allowFree: boolean; exhausted?: boolean }
 const caches = new WeakMap<SdkModelRuntime, Map<string, Entry>>();
 const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 const modelKey = (p: string, m: string) => JSON.stringify([p, m]);
@@ -46,10 +46,13 @@ async function discover(base: string, api: string, headers: Record<string, strin
   const router = url.origin === "https://openrouter.ai" && url.pathname.replace(/\/+$/, "") === "/api/v1";
   const target = new URL(url);
   target.pathname = deepseek ? "/models" : `${url.pathname.replace(/\/+$/, "")}${api === "anthropic-messages" && !url.pathname.replace(/\/+$/, "").endsWith("/v1") ? "/v1" : ""}/models${router ? "/user" : ""}`;
-  let account = true, allowFree = true;
+  let account = true, allowFree = true, exhausted = false;
   if (deepseek) {
     const balance = await readCatalogueJson(new URL("/user/balance", url), headers, signal, request);
     account = object(balance) && balance.is_available === true;
+    exhausted = object(balance) && balance.is_available === false && Array.isArray(balance.balance_infos)
+      && balance.balance_infos.length > 0 && balance.balance_infos.every(row => object(row)
+        && typeof row.total_balance === 'string' && /^-?\d+(?:\.\d+)?$/.test(row.total_balance) && Number(row.total_balance) <= 0);
   }
   if (router) {
     const key = await readCatalogueJson(new URL("/api/v1/key", url), headers, signal, request);
@@ -69,7 +72,7 @@ async function discover(base: string, api: string, headers: Record<string, strin
     const id = api === "google-generative-ai" && typeof row.name === "string" ? row.name.replace(/^models\//, "") : row.id;
     if (typeof id === "string" && id.length <= 512) rows.set(id, declaredFree(row) ? "free" : "paid");
   }
-  return { rows, account, allowFree, checkedAt: Date.now() };
+  return { rows, account, allowFree, exhausted, checkedAt: Date.now() };
 }
 
 /** Bounded read-only discovery. No completions, GPU loading, session creation,
@@ -109,7 +112,7 @@ export async function catalogueAccess(runtime: SdkModelRuntime, models: readonly
           if (cache!.size >= 64) cache!.delete(cache!.keys().next().value!); cache!.set(key, entry);
         }
         const kind = entry.rows.get(model.id), usable = !!kind && (kind === "free" ? entry.allowFree : entry.account);
-        out.set(id, { state: usable ? "available" : "unavailable", ...(kind ? { kind: subscription ? "subscription" : kind } : {}), checkedAt: entry.checkedAt, ...(!usable ? { reason: "API не подтвердил доступ к этой модели" } : {}) });
+        out.set(id, { state: usable ? "available" : "unavailable", ...(kind ? { kind: subscription ? "subscription" : kind } : {}), checkedAt: entry.checkedAt, ...(!usable ? { reason: kind && entry.exhausted ? 'Нет доступных средств. Пополните баланс и обновите список.' : "API не подтвердил доступ к этой модели" } : {}) });
       } catch {
         signal.throwIfAborted();
         out.set(id, { state: "unavailable", reason: "Не удалось подтвердить доступ к API. Обновите список или проверьте настройки." });

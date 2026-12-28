@@ -1,3 +1,7 @@
+# TASK — 2.0.343
+
+Desktop chat picker grouped by GPU/provider, loopback Codex separate. Connected DeepSeek Flash/Pro stay disabled with an actionable balance reason when confirmed. No entitlement changes. Offline balance + refresh, picker selection and Cyrillic search tests passed; isolated Chromium verified both disabled rows and one explanation.
+
 # TASK — 2.0.342
 
 Hub coordinates V100 Qwen4/ComfyUI and RTX5090 selection independently. Desktop and Remote show residency mismatch; manual Qwen4 wake only. Catalog v20 verified. Live Qwen4 SSE under lease → Code Mode PNG 8/8 with matching SHA → asleep Qwen4, blocked run, no auto-return. Two-client fixture, Chromium selection UI and Hub tests passed. No live reverse switch or physical two-device UI test.

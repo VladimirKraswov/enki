@@ -4,7 +4,7 @@ import { RuntimeStartupStatus } from './RuntimeStartupStatus';
 import { localEfforts } from '../state/modelChoice';
 import { modelServices, isSwitching } from "../models/services";
 import { compactModelName } from "../models/display";
-import { availablePickerModels, withCurrentSelection } from "../models/picker";
+import { availablePickerModels, chatPickerSections, withCurrentSelection } from "../models/picker";
 import { ResidentChoice } from './ResidentChoice';
 import { ModelSwitchStatus } from "./ModelSwitchStatus";
 import { ModelSelectionDialog } from "./ModelSelectionDialog";
@@ -242,8 +242,8 @@ export function Composer() {
   useEffect(() => () => { selectionScopeRef.current = ""; selectionTicket.current++; refreshTicket.current++; }, []);
 
   const modelList = useMemo(() => withCurrentSelection(
-    availablePickerModels(providers, s.connectedProviderIds,
-      (provider, model) => modelServices.manages(provider, model) && modelServices.visible(provider, model, engineId))
+    chatPickerSections(availablePickerModels(providers, s.connectedProviderIds,
+      (provider, model) => modelServices.manages(provider, model) && modelServices.visible(provider, model, engineId)), providers, s.connectedProviderIds)
       .filter(m => modelServices.visible(m.providerID, m.modelID, engineId))
       .map(m => ({ ...m, label: compactModelName(m.label) })),
     providers, choice),
@@ -478,12 +478,13 @@ export function Composer() {
               ? compactModelName(store.modelInfo(choice.providerID, choice.modelID)?.name ?? choice.modelID)
               : "Выберите доступную модель"}
             options={modelList.map((m) => {
-              const peak = m.providerID === "deepseek" ? deepseekPeakStatus(priceNow) : null;
+              const peak = !m.disabled && m.providerID === "deepseek" ? deepseekPeakStatus(priceNow) : null;
               return {
                 value: `${m.providerID}/${m.modelID}`,
                 label: m.label,
                 detail: m.detail,
                 section: m.section,
+                disabled: m.disabled,
                 peak: peak?.peak && peak.untilMs != null ? { note: `дешевле через ${formatUntilCheap(peak.untilMs)}` } : undefined,
               };
             })}

@@ -1945,6 +1945,14 @@ kbd {
   font-size: 0.714286rem;
   margin-top: 3px;
 }
+.model-catalog-popover .select-options { max-height:min(55vh,510px); scroll-padding-top:32px; overscroll-behavior:contain; }
+.model-catalog-popover .select-section-title { position:sticky; top:0; z-index:1; background:var(--bg-raised); color:var(--text); font-size:.8rem; padding:8px 9px; }
+.model-catalog-popover .select-options button { min-height:36px; padding:7px 10px; overflow-wrap:anywhere; }
+.model-catalog-popover .select-options button:disabled { opacity:1; color:var(--text-dim); cursor:not-allowed; background:transparent; }
+.select-group-reason { margin:0 9px 4px; color:var(--err); font-size:.78rem; line-height:1.4; }
+.model-catalog-popover .select-options small { color:var(--text-dim); }
+.model-catalog-popover .select-options button:disabled small { color:var(--err); font-size:.78rem; }
+.model-catalog-popover .select-options button[aria-selected=true]:not(:disabled) { background:var(--accent-soft); }
 .select-options button.select-option-peak {
   background: color-mix(in srgb, var(--peak) 10%, transparent);
 }

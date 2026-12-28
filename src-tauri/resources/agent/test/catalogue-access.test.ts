@@ -26,6 +26,19 @@ it("checks the DeepSeek account and actual model IDs with GET only; credits do n
   expect(request).toHaveBeenCalledTimes(2);
 });
 
+it('distinguishes confirmed exhausted DeepSeek credit from missing IDs and recovers on refresh',async()=>{
+  const m=model('deepseek-flash'),other=model('not-listed'),r=runtime([m,other]);
+  privateAuth.mockResolvedValue({baseURL:m.baseUrl,headers:{Authorization:'Bearer fixture'},subscription:false});
+  let funded=false;
+  const request:typeof fetch=async url=>String(url).endsWith('/user/balance')?json({is_available:funded,balance_infos:[{total_balance:funded?'1.00':'0.00'}]}):json({data:[{id:m.id}]});
+  const service=new CatalogueAccess(r,()=>false,()=>{},true,request);
+  await service.refresh();
+  expect(accessFor(service.snapshot(),'deepseek',m.id)).toMatchObject({state:'unavailable',reason:expect.stringContaining('средств')});
+  expect(accessFor(service.snapshot(),'deepseek',other.id)?.reason).not.toContain('средств');
+  funded=true;await service.refresh(true);
+  expect(accessFor(service.snapshot(),'deepseek',m.id)?.state).toBe('available');
+});
+
 it("an invalid replacement key cannot reuse a prior successful entitlement or leak the API error body", async () => {
   const m = model("flash"), r = runtime([m]); let key = "first-private-key";
   privateAuth.mockImplementation(async () => ({ baseURL: m.baseUrl, headers: { Authorization: `Bearer ${key}` }, subscription: false }));

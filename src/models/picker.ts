@@ -1,7 +1,38 @@
 import type { ProviderInfo } from "../api/types";
 
 export const MODEL_SECTIONS = { local: "Мои локальные модели", paid: "Платные модели", free: "Бесплатные модели" } as const;
-export interface PickerModel { providerID: string; modelID: string; label: string; section: string; detail: string }
+export interface PickerModel { providerID: string; modelID: string; label: string; section: string; detail: string; disabled?: boolean }
+
+/** Presentation only. A proxy on loopback is not necessarily a local GPU.
+ * Keep diagnostic rows out of availablePickerModels (also used by timers). */
+export function chatPickerSections(available: PickerModel[], providers: ProviderInfo[], connected: readonly string[]): PickerModel[] {
+  const rows = [...available];
+  const deepseek = providers.find(p => p.id === 'deepseek');
+  if (deepseek && connected.includes(deepseek.id)) {
+    for (const id of ['deepseek-flash', 'deepseek-v4-pro']) {
+      const model = deepseek.models[id];
+      if (!model || model.access?.state === 'available' || rows.some(m => m.providerID === deepseek.id && m.modelID === id)) continue;
+      rows.push({ providerID: deepseek.id, modelID: id, label: model.name ?? id, section: 'DeepSeek', disabled: true,
+        detail: model.access?.reason || (model.access?.state === 'unavailable' ? 'Доступ не подтверждён' : 'Доступ уточняется. Обновите список.') });
+    }
+  }
+  const sections = new Map<string, PickerModel[]>();
+  for (const m of rows) {
+    const p = providers.find(p => p.id === m.providerID);
+    const route = `${m.providerID}/${m.modelID}`;
+    const gpu = route === 'local-glimmer/muse-glimmer-1.5-30b-nvfp4' || route === 'local-qwen/qwen38-flash-next' ? 'RTX 5090'
+      : route === 'local-qwen4/qwen4-35b-a3b' ? 'Tesla V100' : null;
+    const section = gpu ? `Локальные · ${gpu}` : m.providerID === 'kz-codex' ? 'Codex · прокси'
+      : m.providerID === 'deepseek' ? 'DeepSeek' : m.providerID === 'kimi-coding' ? 'Kimi Coding'
+      : `${m.section} · ${p?.name || m.providerID}`;
+    const detail = m.disabled ? m.detail : gpu ? '' : m.providerID === 'kz-codex' ? 'Через прокси' : m.detail.split(' · ').slice(1).join(' · ');
+    if (!sections.has(section)) sections.set(section, []);
+    sections.get(section)!.push({...m, section, detail});
+  }
+  const order = ['Локальные · RTX 5090','Локальные · Tesla V100','DeepSeek','Kimi Coding','Codex · прокси'];
+  const rank = (key:string) => order.includes(key) ? order.indexOf(key) : order.length;
+  return [...sections].sort(([a],[b]) => rank(a)-rank(b)).flatMap(([,items]) => items);
+}
 
 /** A chat's durable model choice is not an entitlement observation. A transient
  * discovery failure must not make the currently selected working model vanish

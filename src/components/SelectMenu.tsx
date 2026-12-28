@@ -53,9 +53,9 @@ export function SelectMenu({
   }, [open]);
   const selected = options.find((o) => o.value === value);
   const filtered = options.filter((o) =>
-    (o.label + " " + (o.detail ?? "") + " " + (o.section ?? ""))
+    (o.label + " " + (o.detail ?? "") + " " + (o.section ?? "") + " " + o.value)
       .toLowerCase()
-      .includes(query.trim().toLowerCase()),
+      .includes(query.trim().toLowerCase().replace(/дип[ -]?сик/g, 'deepseek')),
   );
   const sections = [...new Set(filtered.map(o => o.section))];
   return (
@@ -104,13 +104,13 @@ export function SelectMenu({
       </button>
       {open && (
         <FloatingPopover anchor={buttonRef.current} contentRef={popupRef}
-          className="select-popover" role={onRefresh ? "dialog" : "listbox"} label={label}
+          className={className === 'composer-model-picker' ? 'select-popover model-catalog-popover' : 'select-popover'} role={onRefresh ? "dialog" : "listbox"} label={label}
           width={options.some((o) => o.detail) ? 360 : 240}
           onClose={() => setOpen(false)}>
-          {options.length > 8 && (
+          {(options.length > 8 || className === 'composer-model-picker' && options.length > 0) && (
             <input
               autoFocus
-              placeholder="Поиск…"
+              placeholder={className === 'composer-model-picker' ? 'Модель, провайдер или видеокарта…' : 'Поиск…'}
               aria-label={`Поиск: ${label}`}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
@@ -118,12 +118,15 @@ export function SelectMenu({
           )}
           <div className="select-options" role={onRefresh ? "listbox" : undefined} aria-label={onRefresh ? label : undefined}>
             {sections.map(section => {
-              const rows = filtered.filter(o => o.section === section).map((o) => (
+              const group = filtered.filter(o => o.section === section);
+              const reason = section === 'DeepSeek' && group.every(o => o.disabled && o.detail === group[0].detail) ? group[0].detail : undefined;
+              const rows = group.map((o) => (
               <button
                 role="option"
                 className={o.peak ? "select-option-peak" : undefined}
                 aria-selected={o.value === value}
                 aria-disabled={o.disabled || undefined}
+                aria-description={reason}
                 disabled={o.disabled}
                 key={o.value}
                 onClick={() => {
@@ -135,14 +138,15 @@ export function SelectMenu({
               >
                 <span>
                   {o.label}
-                  {o.detail && <small>{o.detail}</small>}
+                  {o.detail && !reason && <small>{o.detail}</small>}
                   {o.peak && <small className="select-option-peak-note">дорого · {o.peak.note}</small>}
                 </span>
                 {o.value === value && <Icon name="check" size={15} />}
               </button>
               ));
               return section ? <div key={section} role="group" aria-label={section} className="select-section">
-                <div className="select-section-title" aria-hidden="true">{section}</div>{rows}
+                <div className="select-section-title" aria-hidden="true">{section}</div>
+                {reason && <div className="select-group-reason">{reason}</div>}{rows}
               </div> : <Fragment key="ungrouped">{rows}</Fragment>;
             })}
           </div>

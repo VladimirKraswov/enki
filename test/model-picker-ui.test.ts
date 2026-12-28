@@ -76,6 +76,22 @@ it("labels sections without making their headings selectable and removes empty s
   } finally { act(() => root.unmount()); }
 });
 
+it('searches for Дипсик and shows the shared denial once without enabling either model',()=>{
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);
+  vi.stubGlobal('ResizeObserver',class {observe(){} disconnect(){}});
+  const node=document.body.appendChild(document.createElement('div')),root=createRoot(node),select=vi.fn();
+  const options=['Flash','Pro'].map(label=>({label,value:'deepseek/'+label,disabled:true,section:'DeepSeek',detail:'Нет доступных средств'}));
+  try {
+    act(()=>root.render(createElement(SelectMenu,{label:'Модель',className:'composer-model-picker',value:'',options,onChange:select,onRefresh:vi.fn()})));
+    act(()=>node.querySelector('button')!.click());
+    const input=document.querySelector<HTMLInputElement>('input')!;
+    act(()=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(input,'Дипсик');input.dispatchEvent(new Event('input',{bubbles:true}));});
+    const rows=document.querySelectorAll<HTMLButtonElement>('[role=option]');expect(rows).toHaveLength(2);
+    expect(document.body.textContent?.match(/Нет доступных средств/g)).toHaveLength(1);
+    for(const row of rows){expect(row.disabled).toBe(true);row.click();}expect(select).not.toHaveBeenCalled();
+  }finally{act(()=>root.unmount());}
+});
+
 it("points the user to a consent question the waiting transition is blocked on", () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   HTMLDialogElement.prototype.showModal = vi.fn(function(this: HTMLDialogElement) { this.open = true; });
