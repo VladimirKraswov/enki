@@ -1,6 +1,7 @@
 import type { AppState } from './types';
 import type { Session } from '../api/types';
 export function localEfforts(providerID:string,modelID:string){
+  if(providerID==='local-qwen4'&&modelID==='qwen4-35b-a3b')return {levels:['off','low','high','xhigh'],initial:'low'};
   if(providerID==='local-glimmer'&&modelID==='muse-glimmer-1.5-30b-nvfp4')return {levels:['low','medium','high','xhigh'],initial:'high'};
   if(providerID==='local-qwen'&&modelID==='qwen38-flash-next')return {levels:['low','medium','xhigh'],initial:'medium'};
 }

@@ -214,7 +214,7 @@ class Hub:
         self.build_cache = _cache_module.BuildCache(root / 'build-cache')
         self.model_catalog = _catalog_module.ModelCatalog(root, self.lock, Fault)
         self.model_services = _services_module.ModelServices(root, self.model_catalog, Fault)
-        self.images = _images_module.Images(root)
+        self.images = _images_module.Images(root, self.model_services.image_slot)
 
     def close(self):
         """Stop Hub-owned background services during shutdown and test teardown."""

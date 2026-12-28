@@ -32,6 +32,7 @@ class ModelServices:
         self.transport = transport or self._request
         self.lock = threading.RLock()
         self.locks = {}
+        self.image_jobs = set()
         with self.db() as db:
             db.execute("""CREATE TABLE IF NOT EXISTS reservations (
                 id TEXT PRIMARY KEY, device TEXT NOT NULL, request_key TEXT NOT NULL,
@@ -243,6 +244,49 @@ class ModelServices:
             self.fail(502, "Сервис вернул неподдерживаемый прогресс модели.")
         return {"schema": 1, **{k: state[k] for k in required}, "error": "Ошибка загрузки на сервисе модели." if state["error"] else None}
 
+    @contextlib.contextmanager
+    def image_slot(self, cancelled):
+        """Only the image worker can claim the private ComfyUI target. Hold
+        the same gate as select through submission, queue processing and fetch.
+        No reverse switch, including failure, cancellation and worker shutdown.
+        """
+        service = self.services().get('v100-images')
+        if not service:
+            yield
+            return
+        resource = service['resource']
+        with self.lock:
+            gate = self.locks.setdefault(resource, threading.Lock())
+        deadline = time.monotonic() + 300
+        selected = False
+        while not cancelled() and time.monotonic() < deadline:
+            with self.gate(gate) as acquired:
+                if acquired:
+                    with self.db() as db:
+                        reserved = db.execute("SELECT 1 FROM reservations WHERE resource=? AND phase='ready' AND expires>? LIMIT 1", (resource, self.clock())).fetchone()
+                    if not reserved:
+                        state = self.state(service)
+                        if not state['active_requests'] and state['phase'] not in ('draining','unloading','loading','warming'):
+                            if state['ready'] and state['active_model'] == 'comfyui' and state['target_model'] == 'comfyui':
+                                with self.lock:
+                                    self.image_jobs.add(resource)
+                                try:
+                                    yield
+                                finally:
+                                    with self.lock:
+                                        self.image_jobs.discard(resource)
+                                return
+                            if selected:
+                                raise RuntimeError('ComfyUI не подтвердил освобождение видеопамяти.')
+                            if not cancelled():
+                                self.transport(service, 'select', {'model':'comfyui', 'agent':'pi'})
+                                selected = True
+            time.sleep(.5)
+        if cancelled():
+            yield
+            return
+        raise RuntimeError('V100 занята или ComfyUI не подтвердил готовность за 5 минут.')
+
     def api(self, method, action, actor, data):
         if action == "catalog" and method == "GET":
             return {"schema": 1, "routes": self.routes()}
@@ -259,6 +303,11 @@ class ModelServices:
         if action == "inspect":
             route, service = self.route(data)
             state = self.state(service)
+            with self.lock, self.db() as db:
+                owners = db.execute("SELECT device,phase FROM reservations WHERE resource=? AND expires>? AND phase NOT IN ('released','failed')", (service['resource'], self.clock())).fetchall()
+                state['activity'] = dict(running=sum(r['phase']=='ready' for r in owners),
+                    other=sum(r['phase']=='ready' and r['device']!=actor['id'] for r in owners),
+                    waiting=sum(r['phase']!='ready' for r in owners), images=service['resource'] in self.image_jobs)
             if state['phase'] in ('loading','unloading','draining','warming') and state['operation_id']:
                 with self.db() as db:
                     rows=db.execute("""SELECT device,request_key,mode,status FROM reservations
@@ -336,6 +385,11 @@ class ModelServices:
             gate = self.locks.setdefault(row["resource"], threading.Lock())
         with self.gate(gate) as acquired:
             if not acquired:
+                if row['mode']=='run' and row['resource'] in self.image_jobs:
+                    result=self.result(row,'failed',error='V100 занята генерацией изображений. Выберите другую модель или загрузите Qwen4 вручную после завершения.')
+                    with self.lock, self.db() as db:
+                        db.execute("UPDATE reservations SET phase='failed',status=? WHERE id=? AND phase!='released'",(json.dumps(result),ticket))
+                    return result
                 return self.result(row, "checking" if row["phase"] == "ready" else "waiting")
             services = self.services()
             service = services.get(row["service"])
@@ -363,6 +417,8 @@ class ModelServices:
                 # Another, non-Hub controller took the GPU. Never silently load a
                 # different model underneath an already dispatched agent turn.
                 result = self.result(row, "failed", error="Модель изменена вне Hub. Остановите задание и повторите явно.")
+            elif row['mode'] == 'run' and service.get('manualLoad') is True and not (state['ready'] and state['active_model'] == row['target']):
+                result = self.result(row, 'failed', state, error='Qwen4 сейчас выгружена. Загрузите её вручную в чате или выберите другую модель.')
             elif blocked or busy and state["target_model"] != row["target"]:
                 result = self.result(row, "waiting")
             else:
@@ -375,6 +431,8 @@ class ModelServices:
                         return self.result(row, "waiting")
                     state = self.state(service)
                     if state['target_model']==row['target']:initiated=state['operation_id']
+                    elif state['ready']:
+                        return self.result(row, 'waiting')
                 result = self.result(row, state["phase"], state)
             if result["phase"] != "ready" and now - row["created"] > MAX_WAIT:
                 result = self.result(row, "failed", error="Истекло время ожидания модели. Заявка сохранена; повторите явно.")

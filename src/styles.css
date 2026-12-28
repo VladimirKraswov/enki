@@ -2202,6 +2202,9 @@ kbd {
 .context-trigger::-webkit-details-marker {
   display: none;
 }
+.resident-choice { margin: 4px 0; padding: 9px 12px; border:1px solid var(--border); border-radius:12px; font-size:13px; overflow-wrap:anywhere; }
+.resident-choice .btn-row { display:flex; align-items:center; flex-wrap:wrap; gap:6px; margin-top:7px; }
+.resident-choice .btn { white-space:normal; }
 .context-popover {
   font-size: 0.785714rem;
   background: var(--bg-raised);

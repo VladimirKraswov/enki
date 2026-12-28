@@ -59,6 +59,8 @@ export interface WorkerDeps {
   settings(): SettingsSpec;
   resources(record: SessionRecord): Promise<ResourceSpec>;
   promptProgress?(model: SdkModel): boolean;
+  yieldImageGpu?(session:string):Promise<void>;
+  resumeImageGpu?(session:string,signal:AbortSignal):Promise<void>;
   /** FIFO tracking of single-slot model services: lets a chat honestly say
    * "the model is answering another chat" instead of going silent. */
   modelSlots?: ModelSlotQueue;
@@ -288,6 +290,7 @@ export class SessionWorker {
     const model = record.model ? findModel(deps.modelRuntime, record.model.providerID, record.model.modelID) : undefined;
     const resources = await deps.resources(record);
     let instance: SessionWorker | undefined;
+    let yielded:Promise<void>|undefined;
     const opened = await openAgentSession({
       cwd: record.directory,
       agentDir: deps.agentDir,
@@ -297,15 +300,21 @@ export class SessionWorker {
       settings: deps.settings(),
       resources: { ...resources, extensions: [
         {name:'enki-review-lock',factory:pi=>{
-          pi.on('tool_call',event=>{
+          pi.on('tool_call',async event=>{
             const task=instance?.task;
             if(task?.reviewing)return {block:true,terminate:true,reason:'Ревью выполняется без инструментов.'};
-            if(!task)return;
-            const reason=task.restrict(event.toolName,event.input);
-            if(reason){task.pauseRecovery=true;return {block:true,terminate:true,reason};}
-            if(task.needsRead(event.toolName,event.input)){
+            const reason=task?.restrict(event.toolName,event.input);
+            if(task && reason){task.pauseRecovery=true;return {block:true,terminate:true,reason};}
+            if(task?.needsRead(event.toolName,event.input)){
               task.pauseRecovery=true;
               return {block:true,terminate:true,reason:'Для проверки правки сначала нужен read указанного файла.'};
+            }
+            // Code Mode is a sandbox: do not infer its effect by parsing JS.
+            // Yield only this session's V100 ticket; actual image admission
+            // happens in the Hub worker. Re-check residency before any next HTTP call.
+            if(instance?.session.model?.provider==='local-qwen4' && deps.yieldImageGpu && deps.resumeImageGpu && /(?:^|_)(code_execute|generate_image|edit_image)$/.test(event.toolName)){
+              yielded??=deps.yieldImageGpu(record.id);
+              try {await yielded;} catch {yielded=undefined;return {block:true,terminate:true,reason:'Hub не подтвердил освобождение V100.'};}
             }
           });
         }},
@@ -330,6 +339,12 @@ export class SessionWorker {
           return { work: instance.workProgress, last: instance.runFacts.last,version:task?.data.version };
         })] },
       inference: { supported: model => deps.promptProgress?.(model) === true,
+        async beforeSend(model, signal){
+          if(!yielded || model.provider!=='local-qwen4')return;
+          await yielded;
+          await deps.resumeImageGpu!(record.id,signal);
+          yielded=undefined;
+        },
         generation(model,payload){
           if(!instance?.activeCommand||instance.closed||instance.invalidating||instance.stopRequested||instance.session.isCompacting)return;
           const watch=instance.watch;
@@ -616,6 +631,7 @@ export class SessionWorker {
   /** Apply the command's exact model and effort before the SDK sees the prompt. */
   private async select(model: ModelRef, epoch = this.operationEpoch, persist=true): Promise<void> {
     const current = this.session.model;
+    if (!model.variant && model.providerID==='local-qwen4' && model.modelID==='qwen4-35b-a3b') model={...model,variant:'low'};
     if (!model.variant && model.providerID==='local-glimmer' && model.modelID==='muse-glimmer-1.5-30b-nvfp4') model={...model,variant:'high'};
     if (!model.variant && model.providerID==='local-qwen' && model.modelID==='qwen38-flash-next') model={...model,variant:'medium'};
     if (current?.provider !== model.providerID || current?.id !== model.modelID) {
@@ -1090,7 +1106,8 @@ export class SessionWorker {
       throw new ContextTransitionError("cancelled", `${note}Подготовка отменена; модель не переключена, запрос не отправлен.`, [], result.compacted);
     };
     const original = { providerID: target.providerID, modelID: target.modelID };
-    const levels=target.providerID==='local-glimmer'&&target.modelID==='muse-glimmer-1.5-30b-nvfp4'?['low','medium','high','xhigh']:
+    const levels=target.providerID==='local-qwen4'&&target.modelID==='qwen4-35b-a3b'?['off','low','high','xhigh']:
+      target.providerID==='local-glimmer'&&target.modelID==='muse-glimmer-1.5-30b-nvfp4'?['low','medium','high','xhigh']:
       target.providerID==='local-qwen'&&target.modelID==='qwen38-flash-next'?['low','medium','xhigh']:null;
     if(levels&&target.variant&&!levels.includes(target.variant))throw new ContextTransitionError('variant_unavailable','Выберите доступный уровень рассуждения для этой модели. Запрос не отправлен.');
     // A detached browser startup can register tools AFTER before_agent_start

@@ -609,7 +609,8 @@ def progress_of(row: sqlite3.Row, steps_default: int | None = None) -> dict:
 
 
 class Images:
-    def __init__(self, root: Path):
+    def __init__(self, root: Path, image_slot=None):
+        self.image_slot = image_slot
         self.root = Path(root)
         self.files = self.root / "images"
         self.files.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -925,6 +926,13 @@ class Images:
             self.current = job_id
             self.current_prompt = None
             self._update(job_id, state="running", started=time.time(), phase="prepare", step=0)
+        def cancelled():
+            return self._state(job_id) == 'cancelled' or self._stopping.is_set()
+        with (self.image_slot(cancelled) if self.image_slot else contextlib.nullcontext()):
+            if not cancelled():
+                self._render(job_id, row)
+
+    def _render(self, job_id, row):
         prompts = json.loads(row["prompts"] or "[]")
         request = self._request_of(row)
         (self.files / job_id).mkdir(parents=True, exist_ok=True, mode=0o700)

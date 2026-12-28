@@ -5,6 +5,7 @@ import { localEfforts } from '../state/modelChoice';
 import { modelServices, isSwitching } from "../models/services";
 import { compactModelName } from "../models/display";
 import { availablePickerModels, withCurrentSelection } from "../models/picker";
+import { ResidentChoice } from './ResidentChoice';
 import { ModelSwitchStatus } from "./ModelSwitchStatus";
 import { ModelSelectionDialog } from "./ModelSelectionDialog";
 import { HostPicker } from "./WorkspacePicker";
@@ -264,7 +265,9 @@ export function Composer() {
     setSelection({ providerID, modelID, label, pending: true, error: "" });
     try {
       const variants = store.modelInfo(providerID, modelID)?.variants;
-      await store.selectModel(providerID, modelID, providerID==='local-glimmer'&&variants?.high ? 'high' : variants?.medium ? "medium" : null, undefined, progress => {
+      const same=choice?.providerID===providerID && choice.modelID===modelID;
+      const effort=same && choice?.variant ? choice.variant : localEfforts(providerID,modelID)?.initial ?? (variants?.medium ? 'medium' : null);
+      await store.selectModel(providerID, modelID, effort, undefined, progress => {
         if (selectionScopeRef.current === expected && ticket === selectionTicket.current) setSelection(value => value ? {...value, progress} : value);
       }, resetContext);
       if (selectionScopeRef.current === expected && ticket === selectionTicket.current) setSelection(null);
@@ -277,6 +280,8 @@ export function Composer() {
     }
   };
 
+  const mismatch=choice && !archive && !running && !store.currentHost() && (s.activeSessionId||choice.providerID==='local-qwen4')
+    ? modelServices.mismatch(choice.providerID,choice.modelID,engineId) : undefined;
   const profile=choice&&localEfforts(choice.providerID,choice.modelID);
   const variantOptions = store.effortOptions().filter(v=>!profile||profile.levels.includes(v));
   const invalidEffort=!!(profile && choice?.variant && !profile.levels.includes(choice.variant));
@@ -297,7 +302,7 @@ export function Composer() {
     });
   };
   const send = () => {
-    if (shared.blocked || switching || selection?.pending || invalidEffort) return;
+    if (shared.blocked || mismatch || switching || selection?.pending || invalidEffort) return;
     if (zipPending) return;
     if (archive) return;
     const text = store.getDraft();
@@ -359,6 +364,8 @@ export function Composer() {
       {!selection?.pending && switchState && (switching || switchState.error) && <ModelSwitchStatus state={switchState}
         modelName={modelList.find(m => m.modelID === (switchState.target_model ?? switchState.active_model))?.label
           ?? compactModelName(switchState.target_model ?? switchState.active_model ?? "Модель")}/>}
+      {mismatch && choice && connected && !selection?.pending && <ResidentChoice selected={choice} mismatch={mismatch} models={modelList}
+        disabled={s.ui.sending||switching||shared.blocked} choose={(provider,model)=>void selectModel(provider,model)}/>}
       {invalidEffort && <div className="composer-error" role="alert">Выберите доступный уровень рассуждения для этой модели.</div>}
       {switchError && !switchState?.error && <div className="composer-error" role="alert">{switchError}</div>}
       {attachmentProgress && <div className="workspace-progress" role="status">{attachmentProgress}</div>}
@@ -530,7 +537,7 @@ export function Composer() {
             aria-label={queueEdit ? "Применить изменения" : running ? "Добавить в очередь" : "Send prompt"}
             title={queueEdit ? "Применить изменения к запросу в очереди" : undefined}
             disabled={
-              shared.blocked || archive || switching || !!selection?.pending || invalidEffort ||
+              shared.blocked || !!mismatch || archive || switching || !!selection?.pending || invalidEffort ||
               (!queueEdit && !connected) ||
               zipPending || finishWithoutGoal || (!draft.trim() && !attachments.length && !kept.length) ||
               s.ui.sending ||

@@ -49,10 +49,20 @@ export class HubModelServices {
   configuredRoutes(): readonly HubRoute[] { return this.routes; }
   configured() { return this.enabled; }
   private shared = new Map<string,SwitchStatus>();
+  private residents = new Map<string,string>();
+  private activity = new Map<string,string>();
+  mismatch(provider:string,model:string,agent:string) {
+    const route=this.routes.find(r=>r.providerID===provider&&r.modelID===model&&r.agent===agent);
+    if(!route||this.shared.has(route.service))return;
+    const target=this.residents.get(route.service);
+    if(!target||target===route.target)return;
+    const active=this.routes.find(r=>r.service===route.service&&r.agent===agent&&r.target===target);
+    return {target,active,activity:this.activity.get(route.service)};
+  }
   private warming = new Set<string>();
   private timer?: ReturnType<typeof setTimeout>;
   private observing = false;
-  connectionChanged() { this.generation++; this.refreshing = undefined; this.recoveries.clear(); this.shared.clear(); this.warming.clear(); this.states.clear(); this.routes=[]; this.knownRoutes=[]; this.scope=''; this.emit(); }
+  connectionChanged() { this.generation++; this.refreshing = undefined; this.recoveries.clear(); this.residents.clear(); this.shared.clear(); this.warming.clear(); this.states.clear(); this.routes=[]; this.knownRoutes=[]; this.scope=''; this.emit(); }
   /** A model the Hub has ever routed stays Hub-owned for display (never "direct"). */
   route(providerID: string, modelID: string, agent?: string) {
     return [...this.routes, ...this.knownRoutes].find(r => r.providerID === providerID && r.modelID === modelID && (!agent || r.agent === agent));
@@ -102,7 +112,7 @@ export class HubModelServices {
     this.enabled = !!scope;
     if (!scope) throw new Error("Подключите Hub для переключения этой модели.");
     if (scope !== this.scope) {
-      this.scope = scope; this.routes = []; this.knownRoutes = []; this.states.clear();
+      this.scope = scope; this.routes = []; this.knownRoutes = []; this.states.clear(); this.residents.clear(); this.shared.clear();
       try {
         // Routes only. Cached leases/pending keys of older windows are ignored.
         const cache = JSON.parse(localStorage.getItem(CACHE) || "null");
@@ -129,7 +139,7 @@ export class HubModelServices {
       const seen=new Set<string>();
       for(const route of this.routes){
         const {service,providerID,modelID,agent}=route;
-        if(service!=='rtx5090'||seen.has(service)||this.warming.has(service))continue;
+        if(!['rtx5090','v100-images'].includes(service)||seen.has(service)||this.warming.has(service))continue;
         seen.add(service);
         const before=this.shared.get(service);
         const current=()=>generation===this.generation&&this.observing&&!this.warming.has(service)&&before===this.shared.get(service);
@@ -139,12 +149,17 @@ export class HubModelServices {
           if(!validStatus(state))throw Error('status');
           if(['loading','warming','unloading','draining'].includes(state.phase)&&!state.ready){
             this.shared.set(service,{...state,detail:'Общая видеокарта. Отправка возобновится после проверки модели.'});this.emit();
-          }else if(state.ready&&state.phase==='ready'&&state.active_model===state.target_model&&this.routes.some(r=>r.service===service&&r.target===state.active_model)){
-            if(this.shared.delete(service))this.emit();
+          }else if(state.ready&&state.phase==='ready'&&state.active_model&&state.active_model===state.target_model&&((service==='v100-images'&&state.active_model==='comfyui')||this.routes.some(r=>r.service===service&&r.target===state.active_model))){
+            const a=state.activity;
+            const activity=a?.images?'Идёт генерация изображений':a?.other?'Модель используется на другом устройстве':a?.running?'Модель используется в другом чате':a?.waiting?'Есть очередь на переключение':'';
+            const changed=this.residents.get(service)!==state.active_model||this.activity.get(service)!==activity;
+            this.activity.set(service,activity);
+            this.residents.set(service,state.active_model);
+            if(this.shared.delete(service)||changed)this.emit();
           }else if(state.phase==='failed'){
             this.shared.set(service,{...state,error:state.error||'Модель не загрузилась. Повторите выбор.'});this.emit();
           }
-        }catch{if(current()&&before&&!before.ready){this.shared.set(service,{...before,phase:'reconnecting',detail:'Ожидаем подтверждение от Hub…'});this.emit();}}
+        }catch{if(current()&&this.residents.delete(service))this.emit();if(current()&&before&&!before.ready){this.shared.set(service,{...before,phase:'reconnecting',detail:'Ожидаем подтверждение от Hub…'});this.emit();}}
       }
       if(this.observing)this.timer=setTimeout(tick,this.shared.size?1200:3500);
     };
@@ -153,7 +168,7 @@ export class HubModelServices {
   dispose() { this.observing=false;clearTimeout(this.timer);this.connectionChanged(); }
   async warmDraft(providerID:string,modelID:string,agent:string,signal?:AbortSignal){
     const route=this.routes.find(r=>r.agent===agent&&r.providerID===providerID&&r.modelID===modelID);
-    if(!route||route.service!=='rtx5090')return;
+    if(!route||!['rtx5090','v100-images'].includes(route.service))return;
     const {service,target}=route,scope=this.scope,generation=this.generation;
     if(this.warming.has(service))throw Error('Уже идёт выбор модели.');
     this.warming.add(service);
@@ -168,7 +183,7 @@ export class HubModelServices {
         if(state.error||state.phase==='failed')throw Error(state.error||'Не удалось загрузить модель.');
         if(state.ready){
           if(state.phase!=='ready'||state.active_model!==target)throw Error('Hub подтвердил другую модель.');
-          confirmed=true;ticket=null;return;
+          this.activity.delete(service);this.residents.set(service,target);confirmed=true;ticket=null;return;
         }
         this.shared.set(service,state);this.emit();
         await new Promise(resolve=>setTimeout(resolve,800));guard();

@@ -2489,6 +2489,7 @@ class Store {
   }
 
   private defaultVariant(providerID: string, modelID: string): string | null {
+    if(providerID==='local-qwen4'&&modelID==='qwen4-35b-a3b')return 'low';
     return this.modelInfo(providerID, modelID)?.variants?.medium
       ? "medium"
       : null;
@@ -2572,6 +2573,10 @@ class Store {
           // The runtime session now uses the target: record it for THAT chat even if the user moved on.
           if (backend !== this.runtime || this.state.prefs.endpoint !== transitionEndpoint) return false;
           this.commitSessionModelChoice(session, providerID, modelID, variant);
+          if(current() && !this.currentHost() && (providerID==='local-qwen4'||modelServices.mismatch(providerID,modelID,this.engineIdFor()))) {
+            progress?.('Ожидаем загрузку модели на видеокарте…');
+            await modelServices.warmDraft(providerID,modelID,this.engineIdFor(),signal);
+          }
           return current();
         case "deferred":
           if (!current()) return false;
@@ -2930,6 +2935,7 @@ class Store {
 
   async sendPrompt(text: string, attachments: DraftAttachment[] = [], onProgress: (label: string) => void = () => {}): Promise<boolean> {
     const routeChoice=this.getModelChoice();
+    if(routeChoice && this.state.activeSessionId && !this.currentHost() && !this.isRunning() && modelServices.mismatch(routeChoice.providerID,routeChoice.modelID,this.engineIdFor()))return false;
     if(routeChoice && isSwitching(modelServices.statusFor(routeChoice.providerID,routeChoice.modelID,this.state.activeSessionId??`@draft:${this.state.directory}`,this.engineIdFor()))) return false;
     if (
       !this.engineReady() ||

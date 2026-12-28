@@ -9,7 +9,8 @@ import { limitProvenance, type DeclaredLimits } from "./limits.ts";
 import { modelBudget, policyKey, type BudgetPolicy } from '../context-budget.ts';
 
 export function modelInfo(model: SdkModel, limits?: DeclaredLimits, policy?: BudgetPolicy): ModelInfoDTO {
-  const levels = modelThinkingLevels(model).filter((level) => level !== "off");
+  const qwen4=model.provider==='local-qwen4' && model.id==='qwen4-35b-a3b';
+  const levels = modelThinkingLevels(model).filter((level) => level !== "off" || qwen4);
   // Only an owner-provided `models.json` makes this answerable; built-in
   // catalogs state their own limits and need no caveat.
   const declared = limits ? limitProvenance(limits, model.provider, model.id) : undefined;

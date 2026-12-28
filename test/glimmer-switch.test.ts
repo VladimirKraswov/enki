@@ -40,6 +40,26 @@ it('identifies timer origin without attributing a remote session to the current 
  expect(switchDetail(state,'other')).toContain('другой чат abcdef12');
  expect(switchDetail({...state,initiator:{...initiator,local:false}},'abcdef12-123')).toContain('По таймеру · чат abcdef12 · Mac A');
 });
+it('two independent windows observe both cards and only explicit selection changes residency',async()=>{
+ vi.useFakeTimers();const v={providerID:'local-qwen4',modelID:'qwen4-35b-a3b',target:'qwen4-35b-a3b',agent:'pi',service:'v100-images',label:'V100'};
+ const cards:Record<string,string>={'v100-images':'comfyui',rtx5090:q.modelID};const selects:string[]=[];
+ const request=vi.fn(async(path:string,body:any)=>{
+  if(path==='catalog')return {schema:1,routes:[...routes,v]};
+  const card=body.providerID===v.providerID?v.service:'rtx5090';
+  if(path==='prepare'){expect(body.mode).toBe('select');selects.push(body.modelID);cards[card]=body.modelID;}
+  return {...ready,active_model:cards[card],target_model:cards[card],activity:{other:1}};
+ });
+ const clients=[1,2].map(()=>new HubModelServices({identity:async()=>'shared',request} as unknown as ModelHubTransport));
+ try{
+  for(const c of clients)c.start();await vi.advanceTimersByTimeAsync(20);
+  expect(clients[0].mismatch(v.providerID,v.modelID,'pi')?.target).toBe('comfyui');expect(selects).toEqual([]);
+  await clients[1].warmDraft(g.providerID,g.modelID,'pi');await vi.advanceTimersByTimeAsync(3600);
+  expect(clients[0].mismatch(q.providerID,q.modelID,'pi')).toMatchObject({active:g,activity:'Модель используется на другом устройстве'});
+  expect(clients[1].mismatch(v.providerID,v.modelID,'pi')?.target).toBe('comfyui');
+  await clients[0].warmDraft(v.providerID,v.modelID,'pi');await vi.advanceTimersByTimeAsync(3600);
+  expect(clients[1].mismatch(v.providerID,v.modelID,'pi')).toBeUndefined();expect(selects).toEqual([g.modelID,v.modelID]);
+ }finally{clients.forEach(c=>c.dispose());vi.useRealTimers();}
+});
 it('rejects wrong-model ready even if the service is healthy',async()=>{
  const request=vi.fn(async(path:string)=>path==='catalog'?{schema:1,routes}:{...ready,active_model:q.modelID});
  const h=new HubModelServices({identity:async()=>'fixture',request} as unknown as ModelHubTransport);await h.refresh();await expect(h.warmDraft(g.providerID,g.modelID,'pi')).rejects.toThrow(/друг/);expect(h.status(q.providerID,q.modelID,'other','pi')?.phase).toBe('reconnecting');h.dispose();

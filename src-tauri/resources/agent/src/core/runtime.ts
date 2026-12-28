@@ -688,6 +688,8 @@ export class Runtime {
       modelRuntime: this.modelRuntime, agentDir: this.paths.agentDir, settings: () => this.sdkSettings(),
       sessionDir: (d, sessionID) => { const record = sessionID ? this.catalog.get(sessionID) : null; return record ? this.sessionDirOf(record) : this.sessionDir(d); },
       resources: (record) => this.resources(record),
+      yieldImageGpu: session => this.hub.release(session),
+      resumeImageGpu: (session,signal) => this.hub.ensureRun('local-qwen4','qwen4-35b-a3b',session,signal),
       promptProgress: model => this.hub.route(model.provider, model.id)?.promptProgress === 'prompt-progress-v1',
       modelSlots: this.modelSlots, goalWakes: this.goalWakes,
       workshopBroker:this.config.broker.kind==='none'?undefined:this.config.broker,

@@ -122,6 +122,36 @@ class Coordination(unittest.TestCase):
         self.gateway.current = self.gateway.ready("artemis")
         self.assertTrue(self.poll(first)["ready"])
 
+    def test_two_devices_images_and_explicit_return_share_one_gpu_gate(self):
+        config=json.loads(self.config.read_text())
+        config['services']['v100']['manualLoad']=True
+        config['services']['v100-images']=config['services']['v100']
+        self.config.write_text(json.dumps(config))
+        first=self.prepare('qwen','llm-a')
+        self.assertTrue(first['ready'])
+        state=self.broker.api('POST','inspect',self.b,dict(providerID='local-qwen',modelID='qwen',agent='opencode'))
+        self.assertEqual(state['activity']['other'],1)
+        def progress(_):
+            if not self.gateway.selected:
+                self.release(first)
+            else:
+                self.assertEqual(self.gateway.selected,['comfyui'])
+                self.gateway.current=self.gateway.ready('comfyui')
+        with patch.object(m._services_module.time,'sleep',progress):
+            with self.broker.image_slot(lambda:False):
+                self.assertEqual(self.gateway.current['active_model'],'comfyui')
+                self.assertEqual(self.prepare('qwen','another-run',self.b)['phase'],'failed')
+                manual=self.prepare('qwen','explicit',self.b,mode='select')
+                self.assertEqual(manual['phase'],'waiting')
+        self.assertEqual(self.gateway.selected,['comfyui'])
+        self.assertEqual(self.poll(manual,self.b)['phase'],'loading')
+        self.gateway.current=self.gateway.ready('qwen')
+        self.assertTrue(self.poll(manual,self.b)['ready'])
+        self.assertEqual(self.gateway.selected,['comfyui','qwen'])
+        self.gateway.current=self.gateway.ready('comfyui')
+        self.assertEqual(self.prepare('qwen','timer:unknown:1')['phase'],'failed')
+        self.assertEqual(self.gateway.selected,['comfyui','qwen'])
+
     def test_whole_turn_lease_blocks_switch_even_between_http_requests(self):
         first = self.prepare("qwen", "run-a")
         self.assertTrue(first["ready"])

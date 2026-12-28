@@ -267,6 +267,7 @@ async function selectSession(id, options = {}) {
   recent.setDevice(state.deviceId); recent.visit(id, options.swipe); renderRecent();
   const selection = ++state.selection;
   state.sessionId = id; state.detail = null; state.nextModel = null;
+  $('gpu-choice').hidden=true; $('gpu-choice').replaceChildren();
   dictation.render();
   state.pendingFiles = id ? [...(state.fileDrafts.get(draftKey(state.deviceId, id)) || [])] : [];
   state.detailRevision = null; state.detailStale = false;
@@ -934,6 +935,7 @@ async function submitDraft(requested, expected) {
   if(view.disabled || action==='steer' && (!view.correction || view.correctionDisabled))return;
   const device = state.deviceId, session = state.sessionId, key = draftKey(device, session);
   if(action==='stop'){await command('stop',{},session);return;}
+  if(action!=='steer' && !$('gpu-choice').hidden && $('gpu-choice').dataset.model===$('model').value)return toast('Сначала выберите модель или дождитесь переключения.',true);
   const original = $('prompt').value, text = original.trim(), model = selectModel();
   const originalFiles = state.pendingFiles || [];
   if ((!text && !originalFiles.length) || !model) return toast(!model ? 'Нет доступной модели' : 'Введите задание или прикрепите файл', true);
@@ -965,7 +967,54 @@ async function submitDraft(requested, expected) {
     if (sessionStorage.getItem(key) === original) sessionStorage.removeItem(key);
   }
 }
+// The displayed device executes the chat. Residency and select-only tickets
+// belong to the Hub, not to the browser, and never submit a draft.
+async function gpuRequest(path,body){
+  const r=await fetch('/api/model-services/'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(10000)});
+  if(!r.ok)throw Error('Hub не подтвердил состояние видеокарты.');return r.json();
+}
+let switchingGpu=false;
+async function observeGpu(){
+  const box=$('gpu-choice'),model=selectModel(),selection=state.selection,key=$('model').value;
+  const current=()=>state.selection===selection&&key===$('model').value;
+  if(switchingGpu||document.hidden)return;
+  if(!state.sessionId||!model||!['local-qwen','local-glimmer','local-qwen4'].includes(model.providerID)||statusFor(state.sessionId)!=='idle'){box.hidden=true;return;}
+  try{
+    const s=await gpuRequest('inspect',{...model,agent:'pi'});
+    if(!current()||switchingGpu)return;
+    if(s.ready&&s.active_model===model.modelID){box.hidden=true;return;}
+    const active=availableModels().find(m=>m.modelID===s.active_model&&['local-qwen','local-glimmer'].includes(m.providerID));
+    const name=s.active_model==='comfyui'?'ComfyUI · изображения':active?.name||s.active_model||'переключение';
+    const label=s.ready?`Сейчас на GPU: ${name}. Загрузить ${$('model').selectedOptions[0]?.textContent}?`:'Подготовка GPU: '+(s.target_model||name);
+    if(!box.hidden&&box.dataset.model===key&&box.dataset.label===label)return;
+    box.dataset.model=key;box.dataset.label=label;box.hidden=false;box.replaceChildren(el('div','',label));
+    if(s.ready||s.phase==='failed')box.append(button('Да, загрузить',async()=>{
+      if(!current()||switchingGpu)return;
+      switchingGpu=true;let ticket;
+      try{
+        box.replaceChildren(el('div','','Ожидаем освобождение GPU и загрузку…'));
+        let r=await gpuRequest('prepare',{...model,agent:'pi',mode:'select',requestKey:crypto.randomUUID()});
+        const until=Date.now()+32*60000;
+        for(;;){
+          if(!r.operation_id||(ticket&&ticket!==r.operation_id)||r.target_model!==model.modelID||r.phase==='failed'||r.error)throw Error(r.error||'Hub не подтвердил загрузку.');
+          ticket=r.operation_id;
+          if(!current())return;
+          if(r.ready&&r.phase==='ready'&&r.active_model===model.modelID){ticket=null;return;}
+          if(Date.now()>until)throw Error('Время ожидания истекло.');
+          await new Promise(resolve=>setTimeout(resolve,1200));if(!current())return;
+          r=await gpuRequest('status',{ticket});
+        }
+      }catch(e){if(current())toast(e.message,true);}
+      finally{if(ticket)await gpuRequest('release',{ticket}).catch(()=>{});switchingGpu=false;box.hidden=true;void observeGpu();}
+    }));
+    if(active&&s.ready)box.append(button('Перейти на '+active.name,()=>{if(current()){$('model').value=active.providerID+'\n'+active.modelID;$('model').dispatchEvent(new Event('change'));}}));
+    box.append(button('Нет, выбрать другую',()=>{if(current()){$('model').focus();try{$('model').showPicker?.();}catch{ /* native picker remains available */ }}}));
+  }catch{if(current()&&!switchingGpu)box.hidden=true;}
+}
+async function gpuTick(){try{await observeGpu();}finally{setTimeout(gpuTick,3500);}}
+void gpuTick();
 $('model').addEventListener('change', async () => {
+  $('gpu-choice').hidden=true;
   const model = selectModel(), selection = state.selection;
   if (!model || !state.sessionId) return;
   state.nextModel = $('model').value;

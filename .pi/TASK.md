@@ -1,3 +1,7 @@
+# TASK — 2.0.342
+
+Hub coordinates V100 Qwen4/ComfyUI and RTX5090 selection independently. Desktop and Remote show residency mismatch; manual Qwen4 wake only. Catalog v20 verified. Live Qwen4 SSE under lease → Code Mode PNG 8/8 with matching SHA → asleep Qwen4, blocked run, no auto-return. Two-client fixture, Chromium selection UI and Hub tests passed. No live reverse switch or physical two-device UI test.
+
 # TASK — 2.0.341
 
 Flash Next/Glimmer: SDK fit independent of effort, engine answer reserve, explicit caps intact; Low 2K access check, 16K summaries. Per-command counters and conservative periodic reasoning/read guard. Real SDK loopback verified Glimmer Low 128K, one retry on truncated calls, no write, cancellation and 2K access probe. Basalt 0.11.0 fit/reserve dry-run at 713031 input: 131072/32768. Chromium fixture checked stats. No full-length GPU run or quality claim. Requires Hub catalog 128K for Glimmer.

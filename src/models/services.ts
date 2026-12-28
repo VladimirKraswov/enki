@@ -47,6 +47,7 @@ export interface ServiceModel {
   context_window?: number;
 }
 export interface SwitchStatus {
+  activity?:{running:number;other:number;waiting:number;images:boolean};
   initiator?:{device:string;local:boolean;kind:string;session:string|null};
   detail?: string;
   schema: 1;
@@ -156,8 +157,9 @@ export class ModelServices {
   }
   hubRoutes() { return this.hub?.configuredRoutes() ?? []; }
   async refreshHub() { await this.hub?.refresh(); }
+  mismatch(providerID:string,modelID:string,agent:string){ return this.hub?.mismatch(providerID,modelID,agent); }
   async warmDraft(providerID:string,modelID:string,agent:string,signal?:AbortSignal) {
-    if(!this.hub||!['local-glimmer','local-qwen','local-qwen-next'].includes(providerID))return;
+    if(!this.hub||!['local-glimmer','local-qwen','local-qwen-next','local-qwen4'].includes(providerID))return;
     if(!this.hub.route(providerID,modelID,agent))await this.hub.refresh();
     await this.hub.warmDraft(providerID,modelID,agent,signal);
   }
