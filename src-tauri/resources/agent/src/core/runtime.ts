@@ -11,6 +11,8 @@ import type { Broker, CapabilitiesScope } from "../control/broker.ts";
 import { Dispatcher } from "../execution/dispatcher.ts";
 import { ToolJournal } from "../execution/tools.ts";
 import { enkiExtensions } from "../extensions/enki.ts";
+import {workerExtension} from '../extensions/workers.ts';
+import {workerTools} from '../extensions/worker-tools.ts';
 import { localAgentExtension } from '../extensions/local-agent.ts';
 import { previewExtension } from '../preview/index.ts';
 import { browserAccess } from '../extensions/enki.ts';
@@ -418,6 +420,8 @@ export class Runtime {
   }
 
   private async resources(record: SessionRecord): Promise<ResourceSpec> {
+    const restricted=workerTools(this,record.id,record.directory);
+    if(restricted)return qualifiedResourceSpec({extensions:[restricted],extensionPaths:[],skillPaths:[],promptPaths:[],contextPaths:[],noDiscoveredExtensions:true,projectTrusted:async()=>false});
     const epoch = {};
     const preparations = new Map<string, () => Promise<void>>();
     this.mcpReports.delete(record.id); this.mcpReports.set(record.id, { epoch, servers: [] });
@@ -466,6 +470,7 @@ export class Runtime {
             this.journal.append(record.directory, record.id, { type: "mcp.status", properties: { sessionID: record.id, servers: snapshot.servers, ...(error ? { error } : {}) } });
           } }),
         localAgentExtension(this, record.id),
+        ...(!record.parentId ? [workerExtension(this,record.id)] : []),
         previewExtension(this.config.broker,record.id,record.directory,()=>{
           const rules=this.catalog.toolRules(record.id,record.directory);
           return {rules,full:browserAccess(rules,this.settings().defaultPolicy)==='full'};
@@ -689,6 +694,8 @@ export class Runtime {
       sessionDir: (d, sessionID) => { const record = sessionID ? this.catalog.get(sessionID) : null; return record ? this.sessionDirOf(record) : this.sessionDir(d); },
       resources: (record) => this.resources(record),
       yieldImageGpu: session => this.hub.release(session),
+      resumeWorkerGpu: (model,session,signal)=>this.hub.ensureRun(model.provider,model.id,session,signal),
+      managedWorkerGpu: model=>!!this.hub.route(model.provider,model.id),
       resumeImageGpu: (session,signal) => this.hub.ensureRun('local-qwen4','qwen4-35b-a3b',session,signal),
       promptProgress: model => this.hub.route(model.provider, model.id)?.promptProgress === 'prompt-progress-v1',
       modelSlots: this.modelSlots, goalWakes: this.goalWakes,

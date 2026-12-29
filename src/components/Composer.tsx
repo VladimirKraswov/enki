@@ -1,3 +1,4 @@
+import {WorkerPanel} from './WorkerPanel';
 import {AttachmentChip} from "./AttachmentChip";
 import { typingAttributes } from "../input/typing";
 import { RuntimeStartupStatus } from './RuntimeStartupStatus';
@@ -384,6 +385,8 @@ export function Composer() {
         <span>Редактирование запроса в очереди</span>
         <button type="button" disabled={s.ui.sending} onClick={() => void store.cancelQueueEdit()}>Отмена</button>
       </div>}
+      {s.activeSessionId && s.directory && !archive && <WorkerPanel key={s.activeSessionId+':'+s.directory} id={s.activeSessionId} directory={s.directory} running={running}
+        models={modelList.filter(m=>!m.disabled).map(m=>({value:`${m.providerID}/${m.modelID}`,label:m.label}))}/>}
       <ChangeSummary sessionId={s.activeSessionId} directory={s.directory} revision={changeRevision}/>
       <div className={`composer ${dragging ? "composer-drop-target" : ""} ${voiceActive ? "composer-voice-active" : ""}`}>
         {dragging && <div className="composer-drop-label">Перетащите файлы сюда</div>}

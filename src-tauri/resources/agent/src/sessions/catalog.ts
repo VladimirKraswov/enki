@@ -229,6 +229,6 @@ export class SessionCatalog {
   }
 
   directories(): string[] {
-    return this.db.all("SELECT directory, MAX(updated) AS updated FROM sessions WHERE deleted IS NULL GROUP BY directory ORDER BY updated DESC").map((row) => text(row, "directory"));
+    return this.db.all("SELECT directory, MAX(updated) AS updated FROM sessions WHERE deleted IS NULL AND NOT EXISTS (SELECT 1 FROM meta WHERE key='worker-child:'||sessions.id) GROUP BY directory ORDER BY updated DESC").map((row) => text(row, "directory"));
   }
 }

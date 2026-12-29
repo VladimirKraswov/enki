@@ -13,7 +13,7 @@ import uuid
 from urllib.parse import urlsplit
 
 ID = re.compile(r'^[A-Za-z0-9_.:-]{1,160}$')
-COMMANDS = {'image.read', 'prompt', 'paste', 'stop', 'model.set', 'compact', 'question.reply', 'question.reject',
+COMMANDS = {'worker.cancel','worker.result','image.read', 'prompt', 'paste', 'stop', 'model.set', 'compact', 'question.reply', 'question.reject',
             'permission.reply', 'session.create', 'session.move', 'settings.update', 'queue.pause', 'queue.resume',
             'queue.remove', 'queue.hold', 'queue.edit', 'queue.release', 'queue.steer',
             'schedule.read', 'schedule.update', 'schedule.remove', 'schedule.toggle',

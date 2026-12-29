@@ -256,6 +256,7 @@ function renderHeader() {
   renderComposerAction(); renderContextMeter();renderSchedules();
 }
 function clearConversation() {
+  if($('worker-list'))$('worker-list').hidden=true;
   previewUI.select(null,null);
   $('alerts').replaceChildren(); $('queue').replaceChildren(); $('messages').replaceChildren();
   $('prompt').value = ''; $('dictation-status').textContent = '';
@@ -312,8 +313,30 @@ async function loadDetail(signal) {
     if (!signal?.aborted && selection === state.selection) { state.detailStale = true; signalEvents.reset(); renderDetail(); }
   }
 }
+function renderWorkers(detail) {
+  const jobs=detail.workers||[], id=detail.session, device=state.deviceId;
+  let box=$('worker-list');
+  if(!box){box=document.createElement('details');box.id='worker-list';$('queue').before(box);}
+  box.hidden=!jobs.length||state.sessionId!==id;
+  const signature=JSON.stringify([device,id,jobs,state.detailStale,state.connected]);
+  if(box.dataset.view===signature)return;
+  box.dataset.view=signature;
+  const title=document.createElement('summary');title.textContent=`Воркеры · ${jobs.length}`;box.replaceChildren(title);
+  const labels={accepted:'Очередь',dispatching:'Подготовка',running:'Работает',completed:'Завершён',cancelled:'Остановлен',failed:'Ошибка'};
+  for(const job of jobs.slice().reverse()){
+    const row=document.createElement('div'),out=document.createElement('p');
+    row.textContent=`${job.title} · ${job.model.modelID} · ${labels[job.state]||job.state} `;
+    const active=['accepted','dispatching','running'].includes(job.state);
+    const action=button(active?'Остановить':'Отчёт',async()=>{
+      if(state.sessionId!==id||state.deviceId!==device||state.detailStale)return;
+      const reply=await command(active?'worker.cancel':'worker.result',{key:job.key},id);
+      if(reply&&!active)out.textContent=reply.result?.result||reply.result?.error||'Нет отчёта';
+    });action.disabled=state.detailStale||!state.connected;row.append(action,out);box.append(row);
+  }
+}
 function renderDetail() {
   const detail = state.detail; if (!detail) return;
+  renderWorkers(detail);
   renderActivity(); renderContextMeter();renderMoveAvailability();renderSchedules();
   const messageSignature = JSON.stringify([state.deviceId, detail.session, state.detailRevision || detail.messages, detail.preview, state.detailStale, detail.historyError]);
   if (state.signatures.detail !== messageSignature) {

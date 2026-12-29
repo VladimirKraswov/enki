@@ -1,6 +1,7 @@
 // Remote snapshot authority. This module reads Runtime state only; it never
 // executes work and never rewrites the full local transcript.
 import type { Runtime } from "../core/runtime.ts";
+import {workerList} from '../extensions/workers.ts';
 import { providers } from "../models/catalog.ts";
 import { sessionDTO } from "../sessions/catalog.ts";
 import type { MessageDTO } from "../protocol.ts";
@@ -67,6 +68,7 @@ export function remoteDetail(runtime: Runtime, sessionID: string): Record<string
   // This live envelope is deliberately independent of history availability.
   const live = {
     session: sessionID, info: sessionDTO(record),
+    workers: runtime.db ? workerList(runtime,sessionID) : [],
     preview: runtime.registry.live?.(sessionID)?.remotePreview(),
     context: runtime.registry.live?.(sessionID)?.usage?.() ?? null,
     schedules:runtime.scheduler.list({sessionID}).tasks.map(t=>({...scheduleSummary(t),directoryMismatch:t.directory!==record.directory})),

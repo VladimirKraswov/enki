@@ -32,6 +32,7 @@ import {
 } from "../protocol.ts";
 import { refreshCatalog, refreshCredentialSnapshot, trustStore } from "../sdk/adapter.ts";
 import { MAX_MINUTES, type SchedulePatch } from "../schedule/scheduler.ts";
+import {workerAction,workerList,workerPolicy,updateWorkerPolicy} from '../extensions/workers.ts';
 import { sessionDTO, validRules, type SessionRecord } from "../sessions/catalog.ts";
 import { ForkRefused } from "../sessions/registry.ts";
 import { HttpError, int, openEventStream, Router, STREAMING, str, withStatus, type Request } from "./http.ts";
@@ -292,6 +293,15 @@ export function buildRoutes(runtime: Runtime, relay: ClientRelayBroker | null): 
     const page = runtime.registry.historyPage(current, int(request.query, "limit") ?? 200, str(request.query, "before"));
     if (page.before) request.response.setHeader("X-Next-Cursor", page.before);
     return { messages: page.messages, before: page.before ?? null };
+  });
+  r('GET','/sessions/:id/workers',request=>{const parent=scoped(request);return {jobs:workerList(runtime,parent.id),policy:workerPolicy(runtime,parent.id)};});
+  r('POST','/sessions/:id/workers',async request=>{
+    const parent=scoped(request),body=object(request.body);
+    try{
+      if(body.action==='policy')return updateWorkerPolicy(runtime,parent.id,body);
+      if(body.action==='cancel-all')return Promise.all(workerList(runtime,parent.id).map(job=>workerAction(runtime,parent.id,job.key,'cancel')));
+      return await workerAction(runtime,parent.id,textParam(body.key,'key',64),String(body.action),typeof body.digest==='string'?body.digest:undefined);
+    }catch(error){throw new HttpError(409,error instanceof Error?error.message:'Ошибка воркера');}
   });
   r("GET", "/sessions/:id/children", (request) => {
     const current = scoped(request);

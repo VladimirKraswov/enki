@@ -1,3 +1,7 @@
+# TASK — 2.0.347
+
+Workers: per-chat policy, child sessions via dispatcher, scoped UTF-8 manifests, private snapshots, event joins and review/apply. Tested scripted multi-provider parent, parallel joins, cancellation, access, Git conflicts and Desktop panel in Chromium. Qwen4 two slots configured for next manual start; dry-run only. No live parallel generation, arbitrary child shell or cross-restart auto-replay.
+
 # TASK — 2.0.346
 
 Shared Grok window: align switch and auto-compaction planning, preserve dynamic SDK generation. Astra summary and split-turn recovery; incomplete summaries enable consent-gated alternate provider. Regression coverage uses isolated fixtures; no owner history sent.

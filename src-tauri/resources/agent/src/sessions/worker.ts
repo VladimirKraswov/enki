@@ -61,6 +61,8 @@ export interface WorkerDeps {
   resources(record: SessionRecord): Promise<ResourceSpec>;
   promptProgress?(model: SdkModel): boolean;
   yieldImageGpu?(session:string):Promise<void>;
+  managedWorkerGpu?(model:SdkModel):boolean;
+  resumeWorkerGpu?(model:SdkModel,session:string,signal:AbortSignal):Promise<void>;
   resumeImageGpu?(session:string,signal:AbortSignal):Promise<void>;
   /** FIFO tracking of single-slot model services: lets a chat honestly say
    * "the model is answering another chat" instead of going silent. */
@@ -310,6 +312,10 @@ export class SessionWorker {
               task.pauseRecovery=true;
               return {block:true,terminate:true,reason:'Для проверки правки сначала нужен read указанного файла.'};
             }
+            if(event.toolName==='workers' && event.input.action==='wait' && instance?.session.model && deps.managedWorkerGpu?.(instance.session.model) && deps.yieldImageGpu && deps.resumeWorkerGpu){
+              yielded??=deps.yieldImageGpu(record.id);
+              try{await yielded;}catch{yielded=undefined;return {block:true,terminate:true,reason:'Hub не подтвердил освобождение GPU.'};}
+            }
             // Code Mode is a sandbox: do not infer its effect by parsing JS.
             // Yield only this session's V100 ticket; actual image admission
             // happens in the Hub worker. Re-check residency before any next HTTP call.
@@ -341,9 +347,10 @@ export class SessionWorker {
         })] },
       inference: { supported: model => deps.promptProgress?.(model) === true,
         async beforeSend(model, signal){
-          if(!yielded || model.provider!=='local-qwen4')return;
+          if(!yielded)return;
           await yielded;
-          await deps.resumeImageGpu!(record.id,signal);
+          if(model.provider==='local-qwen4')await deps.resumeImageGpu!(record.id,signal);
+          else if(deps.resumeWorkerGpu)await deps.resumeWorkerGpu(model,record.id,signal);
           yielded=undefined;
         },
         generation(model,payload){

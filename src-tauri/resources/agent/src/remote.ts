@@ -4,6 +4,7 @@
 import type { Runtime } from "./core/runtime.ts";
 import { validSettings, type RuntimeSettings } from "./core/settings.ts";
 import { findModel, refreshCatalog } from "./sdk/adapter.ts";
+import {workerAction} from './extensions/workers.ts';
 import { sessionDTO, type SessionRecord } from "./sessions/catalog.ts";
 import path from "node:path";
 import { validDirectory } from "./platform/paths.ts";
@@ -132,6 +133,11 @@ export class RemoteControl {
         const value = text(payload.text, 32_000);
         if (!value.trim()) throw new Error("Пустой текст.");
         return { staged: true, session: record.id, text: value };
+      }
+      case 'worker.cancel':case 'worker.result': {
+        const parent=this.record(command);
+        if(typeof payload.key!=='string')throw Error('Нет ключа воркера.');
+        return workerAction(this.runtime,parent.id,payload.key,command.kind==='worker.cancel'?'cancel':'result');
       }
       case "stop": {
         const record = this.record(command);

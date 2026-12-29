@@ -1,4 +1,16 @@
 /* Enki — warm neutral workspace theme */
+.worker-panel { font-size:.86rem; color:var(--text-dim); width:min(100%,1050px); margin:0 auto; }
+.worker-panel button,.worker-panel select { background:var(--bg-raised); color:var(--text); padding:5px 9px; border:1px solid var(--border); border-radius:8px; margin:2px; }
+.worker-panel button:hover:not(:disabled) { background:var(--accent-soft); }
+.worker-list { max-height:34vh; overflow:auto; overscroll-behavior:contain; padding:8px; background:var(--bg-raised); border:1px solid var(--border); border-radius:10px; overflow-wrap:anywhere; }
+.worker-list article { border-top:1px solid var(--border); padding:6px; }
+.worker-list pre { white-space:pre-wrap; max-height:20vh; overflow:auto; }
+.worker-list fieldset { border:none; margin:0; padding:6px; }
+.worker-list details label { display:block; margin:4px; }
+.worker-list summary { cursor:pointer; padding:6px 0; }
+.worker-list [role=alert] { color:var(--err); }
+.worker-list button:disabled { opacity:.48; cursor:not-allowed; }
+.worker-list strong { color:var(--text); }
 
 :root[data-theme="light"] {
   --bg: #f6f5f2;
