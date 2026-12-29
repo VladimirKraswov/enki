@@ -109,6 +109,19 @@ async function users(h: Harness, sid: string): Promise<{ users: number; summary:
   return { users: history.body.messages.filter((m) => m.info.role === "user").length, summary: history.body.messages.some((m) => m.info.summary === true) };
 }
 
+it('fits the observed Astra history into Grok with space for the next turn, without shrinking its generation limit',async()=>{
+  const {modelBudget}=await import('../../src/context-budget.ts');
+  const model={provider:'hub-grok',id:'grok-4.7',contextWindow:500000,maxTokens:500000};
+  const budget=targetBudget(model);
+  expect(budget.limit).toBeGreaterThan(373153+8192);
+  expect(budget.limit).toBe(modelBudget(model).triggerTokens);
+  expect(budget.limit*1.15+32768+4096).toBeLessThanOrEqual(model.contextWindow);
+  expect(targetBudget(model,200000).limit).toBe(200000);
+  expect(modelBudget(model,{triggerRatio:0.6}).triggerTokens).toBe(300000);
+  expect(targetBudget({...model,provider:'other'}).limit).toBe(250000);
+  expect(model.maxTokens).toBe(500000);
+});
+
 it("an ordinary prompt to a smaller model summarizes with the source model before the target answers", async () => {
   h = await harness();
   const dir = h.project("ctx-prompt");

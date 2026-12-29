@@ -27,6 +27,23 @@ it('never returns a partial recovery, never loops or changes the model',async()=
  }
  const f=fixture(['stop']);await f.run(model,ctx,options);expect(f.spy).toHaveBeenCalledTimes(1);
 });
+it('recovers an Astra length stop with the same provider and keeps ordinary responses intact',async()=>{
+ const astra={...model,provider:'kz-codex',id:'gpt-6.3-astra',maxTokens:32768,reasoning:false};
+ const f=fixture(['length','stop','stop','stop']);
+ const result=await generateSummaryWithUsage([{role:'user',content:'checkpoint-id',timestamp:0}],astra,undefined,undefined,undefined,undefined,undefined,undefined,'off',f.run);
+ expect(result.text).toBe('checkpoint 4');expect(f.spy.mock.calls.every(([m,,o])=>m===astra&&!o.reasoning&&o.maxTokens===32768)).toBe(true);
+ const ordinary=fixture(['length']);await ordinary.run(astra,ctx,{...options,cacheRetention:'short'});expect(ordinary.spy).toHaveBeenCalledTimes(1);
+});
+
+it('also recovers a split turn prefix and preserves its format, without matching arbitrary prompts',async()=>{
+ const text='# Conversation\nearlier messages\n\n# Instructions\nThe messages above are earlier context from an ongoing conversation.\n## Original Request';
+ const prefix={messages:[ctx.messages[0],{role:'user',content:[{type:'text',text}],timestamp:1}]} as Parameters<Stream>[1];
+ const f=fixture(['length','stop','stop','stop']);await f.run({...model,provider:'kz-codex',id:'gpt-6.3-astra'},prefix,options);
+ expect(f.seen).toHaveLength(4);expect(f.seen[3]).toContain('## Original Request');
+ const other=fixture(['length']);await other.run(model,{...prefix,messages:[prefix.messages[0],{role:'user',content:[{type:'text',text:'# Conversation\\nnot a summary'}],timestamp:1}]},options);
+ expect(other.seen).toHaveLength(1);
+});
+
 it('does not modify ordinary requests or initiate paid fallback',async()=>{
  const f=fixture(['length','length']);await f.run(model,ctx,{...options,cacheRetention:'short'});await f.run({...model,provider:'cloud'},ctx,options);expect(f.spy).toHaveBeenCalledTimes(2);expect(f.spy.mock.calls.every(([,p,o])=>p===ctx&&o.reasoning==='xhigh')).toBe(true);
 });

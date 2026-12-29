@@ -48,6 +48,15 @@ export function policyKey(p: BudgetPolicy,provider?:string,id?:string) {
   const match=p.thresholds?.find(m=>m.providerID===provider&&m.modelID===id);
   return JSON.stringify([p.reserveTokens,p.keepRecentTokens,p.triggerRatio,...(match?[match.threshold]:[])]);
 }
+/** These Grok routes advertise the entire shared window as max output.
+ * Plan for a 32K response plus both SDK margins, not a mandatory half-window
+ * response. Pi still dynamically fits the full declared max on each request. */
+export function sharedWindowReserve(model:{provider?:string; id?:string; contextWindow:number; maxTokens:number}) {
+  if (model.provider !== 'hub-grok' || !/^grok-4\.[567]$/.test(model.id ?? '') ||
+      model.contextWindow !== 500000 || model.maxTokens !== model.contextWindow) return undefined;
+  return model.contextWindow - Math.floor((model.contextWindow - 32768 - 4096) / 1.15);
+}
+
 /** Shared by SDK, public catalogue and legacy/offline UI fallback. */
 export function modelBudget(model: {provider:string; id?:string; contextWindow:number; maxTokens:number}, policy: BudgetPolicy = {}) {
   // Only the measured Flash Next route. At 80% there are 31,949 tokens
@@ -56,5 +65,8 @@ export function modelBudget(model: {provider:string; id?:string; contextWindow:n
     && model.contextWindow === 262144 && model.maxTokens === 16384;
   const percent=policy.thresholds?.find(p=>p.providerID===model.provider&&p.modelID===model.id)?.threshold;
   const triggerRatio = percent ? percent/100 : policy.triggerRatio ?? (flash ? 0.80 : isLocalProvider(model.provider) ? LOCAL_COMPACTION_TRIGGER_RATIO : undefined);
+  const shared = sharedWindowReserve(model);
+  if (shared !== undefined) return compactionBudget({...model,maxTokens:32768}, {...policy,triggerRatio,
+    reserveTokens:Math.max(shared, Number.isFinite(policy.reserveTokens) ? policy.reserveTokens! : 0)});
   return compactionBudget(model, {...policy,triggerRatio});
 }

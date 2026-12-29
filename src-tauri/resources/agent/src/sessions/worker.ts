@@ -40,7 +40,8 @@ export * from "./run-outcome.ts";
 import type { GoalWakes } from '../schedule/goal-wakes.ts';
 
 import {claimWorkshop,type WorkshopTurn} from './workshop-turn.ts';
-import {summaryError} from '../sdk/summary-recovery.ts';
+import {summaryError, summaryTruncated} from '../sdk/summary-recovery.ts';
+import {sharedWindowReserve} from '../context-budget.ts';
 export interface WorkerDeps {
   workshopBroker?:import('../control/broker.ts').Broker;
   goalWakes?: GoalWakes;
@@ -125,14 +126,14 @@ function isOversizedRequest(message: string): boolean {
 }
 
 /** Input budget of a target from its ACTUAL metadata. The output reserve is the
- * declared maxTokens, capped at half the window. A caller budget may only lower
+ * shared-window allowance or declared maxTokens capped at half. A caller budget may only lower
  * the limit; NaN/Infinity/negative values are refused, never trusted. */
-export function targetBudget(model: Pick<SdkModel, "contextWindow" | "maxTokens">, requested?: number): TargetBudget {
+export function targetBudget(model: Pick<SdkModel, "contextWindow" | "maxTokens"> & Partial<Pick<SdkModel,'provider'|'id'>>, requested?: number): TargetBudget {
   const window = model.contextWindow;
   if (!Number.isSafeInteger(window) || window <= 0)
     throw new ContextTransitionError("invalid_budget", "У выбранной модели нет корректного размера контекста; модель не переключена.", ["larger_model"]);
   const declared = Number.isSafeInteger(model.maxTokens) && model.maxTokens > 0 ? model.maxTokens : Math.floor(window / 4);
-  const outputReserve = Math.max(1, Math.min(declared, Math.floor(window / 2)));
+  const outputReserve = sharedWindowReserve(model) ?? Math.max(1, Math.min(declared, Math.floor(window / 2)));
   let limit = window - outputReserve;
   if (requested !== undefined && requested !== 0) {
     if (typeof requested !== "number" || !Number.isFinite(requested) || requested < 0)
@@ -1247,7 +1248,8 @@ export class SessionWorker {
       catch (error) {
         fenced();
         if (error instanceof ContextTransitionError) throw error;
-        problem = availabilityProblem(classifyModelFailure(error));
+        problem = summaryTruncated(error) ? 'исчерпан лимит ответа при сжатии; неполная выжимка не принята'
+          : availabilityProblem(classifyModelFailure(error));
         if (!problem)
           throw new ContextTransitionError("compaction_failed", `Текущая модель ${sourceRef.providerID}/${sourceRef.modelID} не смогла сжать историю: ${summaryError(error instanceof Error ? error.message : String(error))}. История сохранена, модель не переключена; повторите, сбросьте контекст или начните новый чат с ограниченной передачей.`, ["retry", "larger_model", "new_session_handoff", "reset_context"]);
       }

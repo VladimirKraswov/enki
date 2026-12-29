@@ -7,13 +7,20 @@ const KEEP='Write a concise factual checkpoint, not a transcript. Preserve user 
 export function recoverLocalSummary(stream:Stream):Stream {
  return async(model,context,options)=>{
   const local=(model.provider==='local-qwen'&&model.id==='qwen38-flash-next')||(model.provider==='local-glimmer'&&model.id==='muse-glimmer-1.5-30b-nvfp4');
+  const astra=model.provider==='kz-codex' && /^gpt-6(?:\.[23])?-astra$/.test(model.id);
   const [system,message]=context.messages;
-  if(!local||system?.role!=='system'||system.content!==SYSTEM||system.toolsAdded?.length||context.messages.length!==2||options?.cacheRetention!=='none'||message?.role!=='user'||typeof message.content==='string'||message.content.length!==1||message.content[0].type!=='text')return stream(model,context,options);
+  if(!(local||astra)||system?.role!=='system'||system.content!==SYSTEM||system.toolsAdded?.length||context.messages.length!==2||options?.cacheRetention!=='none'||message?.role!=='user'||typeof message.content==='string'||message.content.length!==1||message.content[0].type!=='text')return stream(model,context,options);
   const original=message.content[0].text;
   // The SDK's context serialization is version-pinned. Branch summaries have
   // a different format and are left entirely to the SDK.
-  if(!original.startsWith('<conversation>\n')||!original.includes('</conversation>'))return stream(model,context,options);
-  const request={...options,reasoning:'low' as const,maxTokens:Math.min(model.maxTokens,16384)};
+  const prefixMarker='\n\n# Instructions\nThe messages above are earlier context from an ongoing conversation.';
+  const prefix=original.startsWith('# Conversation\n') ? original.lastIndexOf(prefixMarker) : -1;
+  const boundary=original.lastIndexOf('</conversation>');
+  if(prefix<0 && (!original.startsWith('<conversation>\n')||boundary<0))return stream(model,context,options);
+  // Preserve Astra Off and the route's full per-response budget. Only the
+  // service summary changes, never a normal prompt, tool call or branch.
+  const request=astra ? {...options,maxTokens:Math.min(options.maxTokens??model.maxTokens,model.maxTokens)}
+    : {...options,reasoning:'low' as const,maxTokens:Math.min(model.maxTokens,16384)};
   const run=(text:string)=>{options.signal?.throwIfAborted();return stream(model,{...context,messages:[system,{...message,content:[{type:'text',text}]}]},request);};
   const first=await run(original+'\n\n'+KEEP), result=await first.result();
   if(result.stopReason!=='length')return first;
@@ -32,8 +39,7 @@ export function recoverLocalSummary(stream:Stream):Stream {
     notes.push(text);
   }
   // Preserve the SDK's requested output format, including custom focus if present.
-  const boundary=original.lastIndexOf('</conversation>');
-  const suffix=boundary<0?'':original.slice(boundary+15);
+  const suffix=original.slice(prefix>=0 ? prefix : boundary+'</conversation>'.length);
   // The previous summary is already covered by fragment processing; do not
   // append a huge original previous-summary again to the synthesis prompt.
   const format=suffix.replace(/<previous-summary>[\s\S]*?<\/previous-summary>/g,'');
@@ -44,6 +50,9 @@ export function recoverLocalSummary(stream:Stream):Stream {
   return merged;
  };
 }
+export function summaryTruncated(error:unknown):boolean {
+ return (error instanceof Error ? error.message : String(error)).includes('generation hit the token cap and the summary is incomplete');
+}
 export function summaryError(error:string):string {
- return error.includes('generation hit the token cap and the summary is incomplete')?'Модель исчерпала лимит ответа при сжатии. Незавершённая выжимка не принята; история сохранена. Попробуйте сжатие ещё раз или выберите модель с большим лимитом ответа.':error;
+ return summaryTruncated(error)?'Модель исчерпала лимит ответа при сжатии. Незавершённая выжимка не принята; история сохранена. Попробуйте сжатие ещё раз или выберите модель с большим лимитом ответа.':error;
 }

@@ -1,3 +1,7 @@
+# TASK — 2.0.346
+
+Shared Grok window: align switch and auto-compaction planning, preserve dynamic SDK generation. Astra summary and split-turn recovery; incomplete summaries enable consent-gated alternate provider. Regression coverage uses isolated fixtures; no owner history sent.
+
 # TASK — 2.0.345
 
 Chat model sync: explicit Runtime switches advance a per-chat revision. Desktop follows it on updates and rechecks before manual send; stale dispatch rejected before inference. Covered live event, missed event, draft and cross-chat isolation, local override, remote relay and concurrent switch. Chromium isolated Composer: Astra → Grok with draft retained.

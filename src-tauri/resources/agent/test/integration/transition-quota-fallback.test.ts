@@ -48,12 +48,15 @@ async function pendingQuestion(h: Harness, dir: string, receiptId = "move"): Pro
   }
 }
 
-it("after 429 on the source model, compacts with the offered provider's model and completes the switch", async () => {
+it.each(['quota','length'])('after %s on the source model, compacts with the offered provider only on consent', async failure => {
   h = await harness({ altModel: true });
   const dir = h.project("quota-fallback");
   const sid = await longChat(h, dir);
   const served: string[] = [];
-  h.scripted.setResponses(Array.from({ length: 6 }, () => quotaExhausted(served)));
+  const truncated:FauxResponseStep=async (_ctx,_opts,_state,model)=>{
+    served.push(model.id);return fauxAssistantMessage('incomplete checkpoint',{stopReason:'length'});
+  };
+  h.scripted.setResponses(Array.from({ length: 6 }, () => failure==='quota'?quotaExhausted(served):truncated));
   const altServed: string[] = [];
   const altSummary: FauxResponseStep = async (_context, _options, _state, model) => {
     altServed.push(model.id);
@@ -67,6 +70,8 @@ it("after 429 on the source model, compacts with the offered provider's model an
   expect(asked.question).toContain(h.scripted.provider);
   expect(asked.question).toContain("Scripted alt huge");
   expect(asked.question).toMatch(/лимит/);
+  expect(altServed).toHaveLength(0);
+  if(failure==='length')expect(asked.question).toContain('лимит ответа');
   expect((await h.request("POST", `/questions/${asked.id}/reply?directory=${encodeURIComponent(dir)}`, { answers: [["Сжать и продолжить"]] })).status).toBe(204);
 
   const receipt = await h.waitReceipt("move", ["completed", "failed"], 30_000);
