@@ -87,7 +87,7 @@ export function buildRoutes(runtime: Runtime, relay: ClientRelayBroker | null): 
 
   // ------------------------------------------------------------ runtime
   r("GET", "/health", (): HealthDTO => ({
-    healthy: true, scheduleChoice:true, version: runtime.config.version, contract: CONTRACT_VERSION, schema: SCHEMA_VERSION, sdk: SDK_VERSION,
+    healthy: true, scheduleChoice:true, selectionRevision:true, version: runtime.config.version, contract: CONTRACT_VERSION, schema: SCHEMA_VERSION, sdk: SDK_VERSION,
     node: process.version, platform: process.platform, arch: process.arch, instance: runtime.instance, startedAt: runtime.startedAt,
     host: runtime.config.host, draining: runtime.draining, hostId: runtime.hostId,
   }));

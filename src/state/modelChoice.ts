@@ -27,7 +27,10 @@ export function chooseModel(state: AppState, context: {
     // Losing discovery/auth must never silently replace a chat's chosen model
     // with a provider default (or make a running conversation look model-less).
     // Runtime admission still validates auth, routing and exact readiness.
-    if (sessionChoice)
+    // Only an explicit completed switch advances the chat's revision. A
+    // deferred Desktop choice made against that revision still wins.
+    const revision = context.activeModel?.selectionRevision ?? 0;
+    if (sessionChoice && (!revision || (state.prefs.modelChoiceRevision?.[`session:${sessionId}`] ?? 0) >= revision))
       return sessionChoice;
     const active = sessionId
       ? context.activeModel

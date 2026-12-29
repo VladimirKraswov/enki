@@ -258,6 +258,13 @@ it("model.set to a smaller model compacts with the source and switches without a
   expect(calls.length).toBeGreaterThan(0);
   expect(calls.every((id) => id === h.scripted.models.large)).toBe(true);
   verifiedSmallSummaryFit(h, sid, cursor, "set-small", 0);
+  const revision=h.runtime.catalog.get(sid)?.selectionRevision;
+  expect(revision).toBeGreaterThan(0);
+  const before=calls.length;
+  await h.command({id:'stale-desktop',kind:'prompt',sessionID:sid,directory:dir,payload:{model:h.model('large'),parts:[{type:'text',text:'stale'}],expectedSelectionRevision:0}});
+  const stale=await h.waitReceipt('stale-desktop',['rejected','completed','failed']);
+  expect(stale.state).toBe('rejected');expect(stale.error).toContain('Модель чата изменилась');
+  expect(calls).toHaveLength(before);
   expect(h.runtime.catalog.get(sid)?.model?.modelID).toBe(h.scripted.models.small);
   expect(await users(h, sid)).toEqual({ users: 2, summary: true });
 });

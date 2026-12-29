@@ -2643,6 +2643,7 @@ class Store {
 
   private commitModelChoice(providerID: string, modelID: string, variant?: string | null, automaticBrowser = false): void {
     const choice={providerID,modelID,variant:variant??null};
+    const revision = this.activeSession()?.model?.selectionRevision;
     if (!this.state.activeSessionId) this.newDraftModel=choice;
     const engine = this.engineIdFor();
     const dir = this.isProjectless() ? "@chats" : (this.state.directory ?? "");
@@ -2656,6 +2657,7 @@ class Store {
     this.mutate((s) => ({
       prefs: {
         ...s.prefs,
+        ...(revision ? {modelChoiceRevision:{...s.prefs.modelChoiceRevision,[key]:revision}} : {}),
         browserTasks: !automaticBrowser && profileKey && s.prefs.browserTasks?.[profileKey]
           ? { ...s.prefs.browserTasks, [profileKey]: { ...s.prefs.browserTasks[profileKey], appliedVariant: null } }
           : s.prefs.browserTasks,
@@ -2984,14 +2986,15 @@ class Store {
     const status = selected ? this.activityStatus(selected) : null;
     if (status?.type === "busy" || status?.type === "retry") return false;
     const slotKey = draftKey(this.state.activeSessionId, directory);
-    const model = this.getModelChoice(engineId);
-    if (!model) {
+    const initialModel = this.getModelChoice(engineId);
+    if (!initialModel) {
       this.patchUi({ sendError: "Нет доступной модели. Откройте «Настройки → Модели» и подключите провайдера." });
       return false;
     }
     const agent = this.getAgentChoice();
     const trimmed = text.trim() || "Проанализируй приложенные файлы.";
-    const modelInfo = this.modelInfo(model.providerID, model.modelID);
+    let model: ModelChoice = initialModel;
+    let modelInfo = this.modelInfo(model.providerID, model.modelID);
     if (attachments.length && !this.conversation().capabilities.attachments) {
       this.patchUi({ sendError: "Этот агент не принимает вложения." });
       return false;
@@ -3007,6 +3010,24 @@ class Store {
       this.backend.endpoint === endpoint;
     let sessionId = this.state.activeSessionId;
     try {
+      // A sleeping Desktop may have missed the phone's session.updated. Read
+      // the scoped record before preparing attachments or acquiring a GPU.
+      if (selected && backend.supportsSelectionRevision) {
+        const fresh = await backend.getSession(selected, directory, operation.signal);
+        if (!sameContext() || this.state.activeSessionId !== selected) return false;
+        if (fresh.id !== selected || fresh.directory !== directory) throw new Error('Не удалось подтвердить модель этого чата.');
+        if ((fresh.model?.selectionRevision ?? 0) > (this.activeSession()?.model?.selectionRevision ?? 0)) {
+          this.activitySessions.set(selected, fresh);
+          this.mutate(s => ({sessions:s.sessions.map(item => item.id === selected ? {...item,model:fresh.model} : item)}));
+        }
+        const confirmed = this.getModelChoice(engineId);
+        if (!confirmed) throw new Error('Не удалось подтвердить модель этого чата.');
+        model = confirmed;
+        modelInfo = this.modelInfo(model.providerID, model.modelID);
+        if (attachments.length && !modelInfo) throw new Error('Выбранная модель больше не доступна.');
+        if (!this.currentHost() && modelServices.mismatch(model.providerID,model.modelID,engineId)) return false;
+      }
+      const expectedSelectionRevision = selected && backend.supportsSelectionRevision ? this.activeSession()?.model?.selectionRevision ?? 0 : undefined;
       if (attachments.length) attachments = await attachmentDrafts.selected(initialScope, attachments.map(file => file.id));
       if (!text.trim() && !attachments.length) return false;
       // Context fit and Hub readiness are the runtime worker's gate at delivery;
@@ -3089,7 +3110,7 @@ class Store {
       if (!sameContext() || operation.signal.aborted) throw new NotDispatched("Отправка отменена.");
       this.submissions.dispatched(operation);
       await backend.prompt(target, directory, {
-        messageID,
+        messageID, expectedSelectionRevision,
         model: { providerID: model.providerID, modelID: model.modelID },
         agent: agent ?? undefined,
         variant: model.variant ?? undefined,
@@ -4045,7 +4066,8 @@ class Store {
       const info = event.properties.info as Session;
       this.mutate((s) => {
         const merged = s.sessions.some((x) => x.id === info.id)
-          ? s.sessions.map((x) => (x.id === info.id ? { ...x, ...info } : x))
+          ? s.sessions.map((x) => (x.id === info.id ? { ...x, ...info,
+              ...((x.model?.selectionRevision ?? 0) > (info.model?.selectionRevision ?? 0) ? {model:x.model} : {}) } : x))
           : s.sessions;
         // keep the archived/live split consistent when the flag arrives via event
         return info.time?.archived

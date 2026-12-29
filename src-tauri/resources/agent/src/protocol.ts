@@ -42,7 +42,7 @@ export interface SessionDTO {
   projectID: string;
   parentID?: string;
   permission?: PermissionRule[];
-  model?: { id: string; providerID: string; variant?: string | null };
+  model?: { id: string; providerID: string; variant?: string | null; selectionRevision?: number };
   origin?: SessionOrigin;
   workshop?: boolean;
   time: { created: number; updated: number; archived?: number | null };
@@ -248,6 +248,7 @@ export interface CapabilitiesDTO {
 
 export interface HealthDTO {
   scheduleChoice?:boolean;
+  selectionRevision?: boolean;
   healthy: boolean;
   version: string;
   contract: number;
@@ -299,6 +300,7 @@ export interface PromptCommandPayload {
   sourceId?: string | null;
   /** The client knows this model is Hub-managed: refuse to run it without a lease. */
   hubRoute?: boolean;
+  expectedSelectionRevision?: number;
 }
 export interface CompactCommandPayload {
   model?: ModelRef;
@@ -487,11 +489,14 @@ export function validateCommand(value: unknown): CommandRequest | string {
       const parts = payload.parts;
       if (!Array.isArray(parts) || !parts.length || parts.length > 64 || !parts.every(isPromptPart)) return "Некорректные части запроса.";
       if (!isModelRef(payload.model)) return "Не указана модель.";
+      const revision = payload.expectedSelectionRevision;
+      if (revision !== undefined && (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 0)) return 'Некорректная версия выбора модели.';
       const source = payload.source;
       if (source !== undefined && source !== "manual" && source !== "queue" && source !== "schedule") return "Некорректный источник.";
       if (payload.sourceId !== undefined && payload.sourceId !== null && !isId(payload.sourceId)) return "Некорректный источник.";
       return { ...base, kind: c.kind === "steer" ? "steer" : "prompt", payload: {
         parts, model: payload.model,
+        ...(typeof revision === 'number' ? {expectedSelectionRevision:revision} : {}),
         ...(source ? { source } : {}),
         ...(typeof payload.sourceId === "string" ? { sourceId: payload.sourceId } : {}),
         ...(payload.hubRoute === true ? { hubRoute: true } : {}),

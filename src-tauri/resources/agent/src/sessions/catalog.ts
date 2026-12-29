@@ -21,6 +21,7 @@ export interface SessionRecord {
   origin: SessionOrigin;
   workshop: boolean;
   model: ModelRef | null;
+  selectionRevision?: number;
 }
 
 function isRules(value: unknown): value is PermissionRule[] {
@@ -76,6 +77,9 @@ function permissionOf(row: Row): PermissionRule[] | null {
 }
 
 function recordOf(row: Row): SessionRecord {
+  // Keep the revision inside the existing JSON column, never in SDK model refs.
+  const stored = json(row, 'model', isModelRef) as (ModelRef & { selectionRevision?: number }) | null;
+  const { selectionRevision, ...model } = stored ?? {};
   return {
     id: text(row, "id"),
     directory: text(row, "directory"),
@@ -88,7 +92,8 @@ function recordOf(row: Row): SessionRecord {
     sessionFile: optionalText(row, "session_file"),
     origin: originOf(row),
     workshop: integer(row, "workshop") === 1,
-    model: json(row, "model", isModelRef),
+    model: stored ? model as ModelRef : null,
+    ...(selectionRevision && Number.isSafeInteger(selectionRevision) && selectionRevision > 0 ? { selectionRevision } : {}),
   };
 }
 
@@ -100,7 +105,7 @@ export function sessionDTO(record: SessionRecord): SessionDTO {
     projectID: "enki",
     ...(record.parentId ? { parentID: record.parentId } : {}),
     ...(record.permission ? { permission: record.permission } : {}),
-    ...(record.model ? { model: { id: record.model.modelID, providerID: record.model.providerID, variant: record.model.variant ?? null } } : {}),
+    ...(record.model ? { model: { id: record.model.modelID, providerID: record.model.providerID, variant: record.model.variant ?? null, ...(record.selectionRevision ? {selectionRevision:record.selectionRevision} : {}) } } : {}),
     origin: record.origin,
     ...(record.workshop ? { workshop: true } : {}),
     time: { created: record.created, updated: record.updated, ...(record.archived ? { archived: record.archived } : {}) },
@@ -116,6 +121,7 @@ export interface SessionPatch {
   sessionFile?: string;
   origin?: SessionOrigin;
   touch?: boolean;
+  explicitSelection?: boolean;
 }
 
 export class SessionCatalog {
@@ -181,6 +187,7 @@ export class SessionCatalog {
       ...(patch.archived !== undefined ? { archived: patch.archived || null } : {}),
       ...(patch.workshop !== undefined ? { workshop: patch.workshop } : {}),
       ...(patch.model !== undefined ? { model: patch.model } : {}),
+      ...(patch.explicitSelection ? {selectionRevision:(current.selectionRevision ?? 0) + 1} : {}),
       ...(patch.sessionFile !== undefined ? { sessionFile: patch.sessionFile } : {}),
       ...(patch.origin !== undefined ? { origin: patch.origin } : {}),
       updated: patch.touch === false ? current.updated : Date.now(),
@@ -189,7 +196,7 @@ export class SessionCatalog {
     // patch; a quarantined row keeps its raw (unverified) provenance bytes.
     this.db.run("UPDATE sessions SET title=?,updated=?,archived=?,permission=CASE WHEN ? THEN ? ELSE permission END,session_file=?,origin=COALESCE(?,origin),workshop=?,model=? WHERE id=?",
       next.title, next.updated, next.archived, patch.permission === undefined ? 0 : 1, patch.permission ? JSON.stringify(patch.permission) : null, next.sessionFile,
-      patch.origin !== undefined ? JSON.stringify(patch.origin) : null, next.workshop ? 1 : 0, next.model ? JSON.stringify(next.model) : null, id);
+      patch.origin !== undefined ? JSON.stringify(patch.origin) : null, next.workshop ? 1 : 0, next.model ? JSON.stringify({...next.model, selectionRevision:next.selectionRevision}) : null, id);
     this.journal.append(next.directory, id, { type: "session.updated", properties: { sessionID: id, info: sessionDTO(next) } });
     return next;
   }

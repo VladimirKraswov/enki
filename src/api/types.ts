@@ -19,6 +19,7 @@ export interface Project {
 }
 
 export interface SessionModel {
+  selectionRevision?: number;
   id: string;
   providerID: string;
   variant?: string | null;
@@ -144,6 +145,7 @@ export interface PromptPartInput {
 }
 
 export interface PromptRequest {
+  expectedSelectionRevision?: number;
   /** Client-generated command id; reused verbatim on retry after a lost ACK. */
   messageID?: string;
   model?: { providerID: string; modelID: string };
@@ -293,6 +295,7 @@ export function normalizeSession(raw: Record<string, unknown>): Session {
     model: model
       ? {
           id: asString(model.id),
+          ...(typeof model.selectionRevision === 'number' && Number.isSafeInteger(model.selectionRevision) && model.selectionRevision > 0 ? {selectionRevision:model.selectionRevision} : {}),
           providerID: asString(model.providerID),
           variant: typeof model.variant === "string" ? model.variant : null,
         }

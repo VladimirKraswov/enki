@@ -22,6 +22,31 @@ beforeEach(async () => {
 });
 const choice = (sid: string) => store.state.prefs.modelChoice[`session:${sid}`];
 
+it('uses the phone selection on the next Desktop prompt without changing a draft or another chat', async()=>{
+  const info={...session('a'),model:{providerID:'p',id:'new',variant:'medium',selectionRevision:1}};
+  fx.emit({type:'session.updated',properties:{sessionID:'a',info}} as never);
+  await vi.waitFor(()=>expect(store.activeSession()?.model?.id).toBe('new'));
+  expect(store.getModelChoice()).toEqual({providerID:'p',modelID:'new',variant:'medium'});
+  expect(store.getDraft()).toBe('my draft');expect(choice('b')).toBeUndefined();
+  fx.on('POST','/commands',c=>({...c.body as object,state:'completed',createdAt:1,updatedAt:1}));
+  const sent=await store.sendPrompt('hello');expect(sent,store.state.ui.sendError).toBe(true);
+  expect(fx.made('POST','/commands').at(-1)?.body).toMatchObject({kind:'prompt',payload:{model:{providerID:'p',modelID:'new',variant:'medium'}}});
+});
+
+it('recovers a missed phone switch before sending and respects a later local variant',async()=>{
+  fx.backend.supportsSelectionRevision=true;
+  fx.on('GET','/sessions/:id',()=>({...session('a'),model:{providerID:'p',id:'new',variant:'medium',selectionRevision:2}}));
+  fx.on('POST','/commands',c=>({...c.body as object,state:'completed',createdAt:1,updatedAt:1}));
+  const sent=await store.sendPrompt('hello');expect(sent,store.state.ui.sendError).toBe(true);
+  expect(fx.made('POST','/commands').at(-1)?.body).toMatchObject({kind:'prompt',payload:{model:{providerID:'p',modelID:'new',variant:'medium'}}});
+  expect(fx.made('POST','/commands').at(-1)?.body).toMatchObject({payload:{expectedSelectionRevision:2}});
+  store.setModelChoice('p','new','high');
+  expect(store.getModelChoice().variant).toBe('high');
+  const update=(selectionRevision:number)=>fx.emit({type:'session.updated',properties:{sessionID:'a',info:{...session('a'),model:{providerID:'p',id:'other',variant:'medium',selectionRevision}}}} as never);
+  update(1);expect(store.activeSession().model.id).toBe('new');
+  update(3);expect(store.getModelChoice()).toEqual({providerID:'p',modelID:'other',variant:'medium'});
+});
+
 it("a late readiness answer does not commit the model to the chat the user moved to", async () => {
   const health = deferred();
   fx.on("GET", "/health", () => health.promise);

@@ -111,6 +111,15 @@ export class Dispatcher {
       const receipt = this.ledger.update(request.id, "rejected", { error: "В этом чате уже выполняется или готовится операция. Дождитесь её завершения либо остановите её." })!;
       this.emit(receipt, request); return { status: 202, receipt };
     }
+    // Compare after deduplication, before acknowledging or reserving a turn.
+    if (request.kind === 'prompt' && request.payload.expectedSelectionRevision !== undefined) {
+      const session = this.catalog.get(request.sessionID);
+      if (session?.directory === request.directory && (session.selectionRevision ?? 0) !== request.payload.expectedSelectionRevision) {
+        const receipt = this.ledger.update(request.id, 'rejected', { error: 'Модель чата изменилась во время подготовки. Проверьте выбор и отправьте сообщение ещё раз.' })!;
+        this.emit(receipt, request);
+        return { status: 202, receipt };
+      }
+    }
     const reservation: Reservation = { sessionID: request.sessionID, kind: request.kind, abort: new AbortController(), leased: false };
     this.gates.set(request.id, reservation);
     const track=['prompt','compact','context.reset','model.set','model.transition'].includes(request.kind);

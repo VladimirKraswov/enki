@@ -150,6 +150,9 @@ it("LAN relay watches history and sends prompts, model changes and settings with
     remote.queue.push({ id: "remote-model-1", session: sessionID, kind: "model.set", payload: { model: h.model("medium") } });
     await h.waitReceipt("remote-model-1", ["completed"]);
     expect(h.runtime.catalog.get(sessionID)?.model?.modelID).toBe(h.model("medium").modelID);
+    expect(h.runtime.catalog.get(sessionID)?.selectionRevision).toBe(1);
+    expect(h.runtime.catalog.list(h.runtime.catalog.get(sessionID)!.directory).find(s=>s.id===sessionID)?.selectionRevision).toBe(1);
+    expect(h.runtime.catalog.get(sessionID)?.model).not.toHaveProperty('selectionRevision');
     remote.queue.push({ id: "remote-settings-1", session: null, kind: "settings.update", payload: { patch: { browserEnabled: true, defaultPolicy: "read" } } });
     await wait(() => remote.completed.some(c => c.id === "remote-settings-1"));
     expect(h.runtime.settings().browserEnabled).toBe(true);

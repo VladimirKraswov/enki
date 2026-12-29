@@ -1,3 +1,7 @@
+# TASK — 2.0.345
+
+Chat model sync: explicit Runtime switches advance a per-chat revision. Desktop follows it on updates and rechecks before manual send; stale dispatch rejected before inference. Covered live event, missed event, draft and cross-chat isolation, local override, remote relay and concurrent switch. Chromium isolated Composer: Astra → Grok with draft retained.
+
 # TASK — 2.0.344
 
 Shared Grok Responses relay (trusted Hub LAN, subscription grant stays server-side), paired certificate for Runtime, dedicated picker section. Verified SDK catalog, Grok 4.7 ephemeral prompt and SSE function request. Sidebar consumes confirmed interaction replies even if global close was lost; bounded replay guard. No pending question is cleared by elapsed time.

@@ -67,6 +67,7 @@ function modelOf(body: PromptRequest): ModelRef {
 }
 
 export class RuntimeBackend implements AgentBackend {
+  supportsSelectionRevision = false;
   readonly id = RUNTIME_AGENT_ID;
   readonly capabilities = RUNTIME_CAPABILITIES;
   readonly client: RuntimeClient;
@@ -80,6 +81,7 @@ export class RuntimeBackend implements AgentBackend {
   // ---- connection / runtime metadata ----
   async health(signal?: AbortSignal): Promise<HealthInfo & { contract: number; instance: string; sdk: string; host: "local" | "remote"; hostId?: string }> {
     const health = await this.client.health(signal);
+    this.supportsSelectionRevision = health.selectionRevision === true;
     // hostId: stable identity of this runtime's command ledger (lost-ACK authority).
     return { healthy: health.healthy, version: health.version, contract: health.contract, instance: health.instance, sdk: health.sdk, host: health.host,
       ...(typeof health.hostId === "string" ? { hostId: health.hostId } : {}) };
@@ -163,6 +165,7 @@ export class RuntimeBackend implements AgentBackend {
       id: body.messageID, kind, sessionID, directory,
       payload: {
         parts: body.parts as PromptPart[], model: modelOf(body),
+        ...(body.expectedSelectionRevision !== undefined ? {expectedSelectionRevision:body.expectedSelectionRevision} : {}),
         ...(body.source ? { source: body.source } : {}), ...(body.sourceId ? { sourceId: body.sourceId } : {}),
         ...(body.hubRoute ? { hubRoute: true } : {}),
       },

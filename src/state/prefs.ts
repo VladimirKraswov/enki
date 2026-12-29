@@ -169,6 +169,7 @@ export interface Prefs {
     bottomOpen: boolean;
     rightTab: "files" | "changes";
   };
+  modelChoiceRevision?: Record<string, number>;
   modelChoice: Record<
     string,
     { providerID: string; modelID: string; variant?: string | null }

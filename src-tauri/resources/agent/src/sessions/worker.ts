@@ -629,7 +629,7 @@ export class SessionWorker {
   }
 
   /** Apply the command's exact model and effort before the SDK sees the prompt. */
-  private async select(model: ModelRef, epoch = this.operationEpoch, persist=true): Promise<void> {
+  private async select(model: ModelRef, epoch = this.operationEpoch, persist=true, explicitSelection=false): Promise<void> {
     const current = this.session.model;
     if (!model.variant && model.providerID==='local-qwen4' && model.modelID==='qwen4-35b-a3b') model={...model,variant:'low'};
     if (!model.variant && model.providerID==='local-glimmer' && model.modelID==='muse-glimmer-1.5-30b-nvfp4') model={...model,variant:'high'};
@@ -647,7 +647,7 @@ export class SessionWorker {
     if (epoch !== this.operationEpoch) throw new Error("Подготовка отменена; запрос не отправлен.");
     if (model.variant && isThinkingLevel(model.variant) && this.session.thinkingLevel !== model.variant)
       this.session.setThinkingLevel(model.variant);
-    if(persist)this.deps.catalog.update(this.id, { model, touch: false });
+    if(persist)this.deps.catalog.update(this.id, { model, touch: false, explicitSelection });
   }
 
   private sharedTurn?:WorkshopTurn;
@@ -1155,7 +1155,7 @@ export class SessionWorker {
       if (switching || turnFollows) await this.fitTarget(target, targetModel, source, sourceRef, options, result, progress, fenced, () => { visible = true; });
       progress("target_model");
       await readiness?.target?.(target); fenced();
-      await this.select(target, epoch, !options.scheduled);
+      await this.select(target, epoch, !options.scheduled, !turnFollows);
       if(!turnFollows) this.deps.taskStore?.db.run('DELETE FROM meta WHERE key=?',`schedule-choice:${this.id}`);
       if (original.providerID !== target.providerID || original.modelID !== target.modelID) {
         this.deps.journal.append(this.directory, this.id, { type: "session.model_migrated", properties: {
