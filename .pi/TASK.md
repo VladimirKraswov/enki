@@ -1,3 +1,7 @@
+# TASK — 2.0.348
+
+Temporary inspection pixels, user-photo recall, streamed archive recovery without reset, Astra header/idle limits and grouped timeout errors. Local media WebView contract and legacy port handling; require a recorded full worker review before application. Synthetic SDK/large transcript, Chromium error, FFmpeg WAV/MP4 and scoped regression tests. No owner chat rewritten or replayed. V100: distinguish stopped from sleeping LLM; explicit cold-start path tested with mocks, live passive image status restored. Mobile failure stays above the input.
+
 # TASK — 2.0.347
 
 Workers: per-chat policy, child sessions via dispatcher, scoped UTF-8 manifests, private snapshots, event joins and review/apply. Tested scripted multi-provider parent, parallel joins, cancellation, access, Git conflicts and Desktop panel in Chromium. Qwen4 two slots configured for next manual start; dry-run only. No live parallel generation, arbitrary child shell or cross-restart auto-replay.

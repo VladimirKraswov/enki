@@ -1,3 +1,5 @@
+import {isNative} from '../native/platform';
+import {capabilityNative} from '../capabilities/integration';
 import { failureText } from "../ui/failure";
 
 export const DEFAULT_HELPER_ENDPOINT = "http://127.0.0.1:18107";
@@ -47,6 +49,7 @@ async function request<T>(endpoint: string, path: string, init: RequestInit, tim
       ...init, credentials: "omit", redirect: "error", signal: AbortSignal.any([init.signal ?? new AbortController().signal, AbortSignal.timeout(timeout)]),
     });
   } catch (error) {
+    if(init.signal?.aborted)throw init.signal.reason ?? error;
     throw helperTransportError(error, endpoint);
   }
   const body: unknown = await response.json();
@@ -70,7 +73,15 @@ export async function helperHealth(endpoint: string): Promise<HelperHealth> {
 }
 
 export async function convertFile(endpoint: string, kind: Conversion["kind"], blob: Blob, signal: AbortSignal): Promise<Conversion> {
-  const result = await request<Conversion>(endpoint, "/v1/convert", {
+  signal.throwIfAborted();
+  if(isNative() && endpoint===DEFAULT_HELPER_ENDPOINT){
+    const {settings,status}=await capabilityNative<{settings:{enabled:boolean};status:{endpoint:string;healthy:boolean;message:string}}>('media_helper_start',{});
+    signal.throwIfAborted();
+    if(!settings.enabled)throw Error('Локальный разбор выключен в «Файлы и медиа».');
+    if(!status.healthy)throw Error(status.message);
+    endpoint=status.endpoint;
+  }
+  const result = await request<Conversion>(endpoint, `/v1/convert?kind=${kind}`, {
     method: "POST", headers: { "Content-Type": "application/octet-stream", "X-Kind": kind }, body: blob, signal,
   }, 10 * 60_000);
   if (result.kind !== kind || typeof result.text !== "string" || !Array.isArray(result.images) || !Array.isArray(result.audio) || !Array.isArray(result.notes))

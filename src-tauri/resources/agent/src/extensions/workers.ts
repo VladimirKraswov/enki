@@ -195,6 +195,7 @@ type Link = {
   started: number;
   role: string;
   applied?: string[];
+  reviewedDigest?: string;
 };
 const prefix = (owner: string) => `worker-job:${owner}:`;
 const active = (state: string) => ['accepted', 'dispatching', 'running', 'queued'].includes(state);
@@ -304,10 +305,15 @@ export async function workerAction(h: Runtime, owner: string, key: string, actio
   authorize(h, owner, l.tree.root, Object.keys(l.tree.base), l.tree.write);
   if (action === 'review') {
     const reviewed = await review(l.tree);
-    if (reviewed.truncated) return { ...reviewed, digest: undefined };
-    return reviewed;
+    // The diff can take time. Never overwrite an apply receipt from a
+    // concurrent request with an earlier copy of the job.
+    const latest = get(h,owner,key);
+    if (latest.applied) throw Error('Результат уже применён.');
+    latest.reviewedDigest = reviewed.truncated || reviewed.files.some(f=>f.conflict) ? undefined : reviewed.digest;
+    save(h,latest);
+    return { ...reviewed, digest: latest.reviewedDigest };
   }
-  if (action !== 'apply' || !digest) throw Error('Сначала проверьте изменения.');
+  if (action !== 'apply' || !digest || l.reviewedDigest!==digest) throw Error('Сначала проверьте изменения.');
   if (fs.realpathSync(l.tree.dir) !== l.tree.dir) throw Error('Рабочая папка подменена.');
   l.applied = integrate(l.tree, digest);
   save(h, l);

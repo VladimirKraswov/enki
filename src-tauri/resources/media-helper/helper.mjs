@@ -206,12 +206,25 @@ export function createHelper(options, deps = {}) {
   const ffmpeg = options.ffmpeg;
   const ffprobe = options.ffprobe;
   return createServer(async (request, response) => {
-    const url = new URL(request.url ?? "/", "http://127.0.0.1");
+    const origin = request.headers.origin;
+    if (origin !== undefined) {
+      if (!["tauri://localhost", "http://tauri.localhost", "https://tauri.localhost"].includes(origin))
+        return json(response, 403, {error:"Недопустимый источник запроса"});
+      response.setHeader('Access-Control-Allow-Origin', origin);
+      response.setHeader('Vary', 'Origin');
+      if (request.method === 'OPTIONS') {
+        response.writeHead(204, {'Access-Control-Allow-Methods':'GET, POST','Access-Control-Allow-Headers':'Content-Type, X-Kind'});
+        return response.end();
+      }
+    }
+    let url;
+    try { url = new URL(request.url ?? '/', 'http://127.0.0.1'); }
+    catch { return json(response,400,{error:'Некорректный адрес'}); }
     if (request.method === "GET" && (url.pathname === "/health" || url.pathname === "/")) {
       const version = deps.version ?? (await ffmpegVersion(ffmpeg));
       return json(response, 200, {
         ok: true,
-        version: VERSION,
+        version: VERSION, webview: true,
         services: ["pdf", "audio", "video"],
         maxInputBytes: MAX_INPUT_BYTES,
         ffmpeg: { found: !!version, path: ffmpeg, version: version ?? null },
@@ -219,7 +232,8 @@ export function createHelper(options, deps = {}) {
       });
     }
     if (request.method === "POST" && url.pathname === "/v1/convert") {
-      const kind = url.searchParams.get("kind");
+      const kind = url.searchParams.get('kind') ?? request.headers['x-kind'];
+      if (request.headers['x-kind'] && request.headers['x-kind'] !== kind) return json(response,400,{error:'Типы файла не совпадают'});
       if (!["pdf", "audio", "video"].includes(kind)) return json(response, 400, { error: "kind: pdf, audio или video" });
       const declared = Number(request.headers["content-length"] ?? 0);
       if (declared > MAX_INPUT_BYTES) return json(response, 413, { error: "Файл больше 512 МБ" });

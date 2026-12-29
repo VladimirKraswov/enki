@@ -393,6 +393,7 @@ export const AssistantTurnView = memo(function AssistantTurnView({sessionId, mes
       })}
       {repeatedConnectionFailures.length > 0 && <div className="msg-error" role="alert">
         <div>{describeMessageError(last.error)} Попыток: {repeatedConnectionFailures.length}.</div>
+        {!active && <div>Проверьте результат последнего действия. Чтобы продолжить, можно выбрать другую модель внизу чата и указать, с какого шага продолжать.</div>}
         <details className="model-attempt-details"><summary>Ошибки по попыткам</summary>
           <ol>{repeatedConnectionFailures.map(m => <li key={m.id}>{describeMessageError(m.error)}</li>)}</ol>
         </details>

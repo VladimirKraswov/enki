@@ -1,5 +1,7 @@
 // The SDK owns the active JSONL. Seal a byte-exact generation before replacing
-// it, and only at an existing SDK summary on a proven linear native transcript.
+// it. Keep every entry if there is no summary; only inspection pixels may
+// be replaced by notices in the active copy of a proven linear transcript.
+import {frameNotice,inspectionTool} from '../policy/inspection-frame.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -138,8 +140,9 @@ export function rotateTranscript(file: string, id: string, validate: (candidate:
     previous = e.id;
   }
   if (reset) cut = stat.size;
-  if (cut <= 0 || stat.size - cut > 24 * 1024 * 1024)
-    throw new Error('Большая история: нет подходящей сводки или после неё больше 24 МиБ. В меню контекста выберите «Сбросить контекст». Переписка сохранится.');
+  const tooLarge=()=>new Error('Большая история: даже без проверочных кадров активная часть больше 24 МиБ. В меню контекста выберите «Сбросить контекст». Переписка сохранится.');
+  if(cut<=0)cut=offsets.values().next().value??-1;
+  if(cut<=0)throw tooLarge();
   const key = randomUUID(),
     name = `history-${key}.archive`,
     archive = path.join(dir, name),
@@ -160,16 +163,16 @@ export function rotateTranscript(file: string, id: string, validate: (candidate:
       const write = (line: string) => {
         const e = parse<SdkEntry>(line);
         if (e.type === 'compaction' && e.firstKeptEntryId === '') e.firstKeptEntryId = e.id;
+        if(e.type==='message' && e.message.role==='toolResult' && inspectionTool(e.message.toolName)){
+          e.message.content=e.message.content.map(b=>b.type==='image'?{type:'text' as const,text:frameNotice}:b);
+        }
         fs.writeFileSync(fd, JSON.stringify({ ...e, parentId }) + '\n');
+        if(fs.fstatSync(fd).size>24*1024*1024)throw tooLarge();
         parentId = e.id;
       };
       for (const item of kept) write(item.line);
-      const tail: string[] = [];
-      for (const row of records(file, true)) {
-        if (row.offset < cut) break;
-        if (row.line.trim()) tail.push(row.line);
-      }
-      for (const line of tail.reverse()) write(line);
+      // Stream forward instead of buffering an unbounded screenshot-heavy tail.
+      if(!reset)for(const row of records(file))if(row.offset>=cut&&row.line.trim())write(row.line);
       if (reset) {
         const resetId = randomUUID();
         write(JSON.stringify({ type: 'compaction', id: resetId, timestamp: new Date().toISOString(),

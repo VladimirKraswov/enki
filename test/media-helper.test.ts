@@ -2,7 +2,25 @@
 // Pure functions only: nothing here spawns ffmpeg.
 import { expect, it } from 'vitest';
 // @ts-expect-error Resource module intentionally runs outside the WebView.
-import { DEFAULTS, frameTimes, parseArgs, readAudioChunks, convert, MAX_INPUT_BYTES } from '../src-tauri/resources/media-helper/helper.mjs';
+import { createHelper, DEFAULTS, frameTimes, parseArgs, readAudioChunks, convert, MAX_INPUT_BYTES } from '../src-tauri/resources/media-helper/helper.mjs';
+
+it('accepts only Enki browser origins and the real client converter contract',async()=>{
+ const {convertFile}=await import('../src/attachments/helper');
+ const calls:string[]=[];
+ const server=createHelper({...DEFAULTS,ffmpeg:'configured',ffprobe:'probe'},{runner:async(bin:string)=>{
+  calls.push(bin);return {code:0,stderr:'',stdout:Buffer.from(bin==='probe'?JSON.stringify({format:{duration:1},streams:[{codec_type:'audio'}]}):'audio')};
+ }});
+ await new Promise<void>(ok=>server.listen(0,'127.0.0.1',ok));
+ const endpoint=`http://127.0.0.1:${server.address().port}`;
+ try{
+  const path=endpoint+'/v1/convert?kind=audio';
+  const preflight=await fetch(path,{method:'OPTIONS',headers:{Origin:'tauri://localhost','Access-Control-Request-Method':'POST','Access-Control-Request-Headers':'content-type,x-kind'}});
+  expect(preflight.status).toBe(204);expect(preflight.headers.get('access-control-allow-origin')).toBe('tauri://localhost');
+  expect((await fetch(path,{method:'POST',headers:{Origin:'https://untrusted.example'},body:'data'})).status).toBe(403);
+  const result=await convertFile(endpoint,'audio',new Blob(['data']),new AbortController().signal);
+  expect(result.audio).toHaveLength(1);expect(calls).toEqual(['probe','configured']);
+ }finally{server.closeAllConnections();server.close();}
+});
 
 it('defaults describe a local helper with a bounded frame budget', () => {
   expect(DEFAULTS.port).toBe(18107);

@@ -2,6 +2,8 @@
 // for vision models, text files as delimited non-instruction blocks; formats
 // that were not prepared are refused instead of dropped. Image-reference tools
 // see the Enki session id as the SDK session identity (trusted references).
+import fs from 'node:fs';
+import path from 'node:path';
 import { afterEach, expect, it } from "vitest";
 import { Type } from "typebox";
 import { fauxAssistantMessage, fauxToolCall } from "../../src/sdk/testing.ts";
@@ -31,6 +33,36 @@ it("sends image and text attachments to a vision model", async () => {
   const user = history.body.messages.find((m) => m.info.role === "user")!;
   expect(user.parts.map((p) => [p.type, p.mime ?? null])).toEqual([["text", null], ["file", "text/plain"], ["file", "image/png"]]);
   expect(user.parts[0].text).toBe("describe");
+});
+
+it('shows read pixels to the next inference but never writes them into the transcript or resends on a later turn',async()=>{
+  h=await harness();const directory=h.project('temporary-frame');
+  const sessionID=await newSession(h,directory,{permission:[{permission:'*',pattern:'*',action:'allow'}]});
+  fs.writeFileSync(path.join(directory,'frame.png'),Buffer.from(PNG,'base64'));
+  const seen:boolean[]=[];
+  h.scripted.setResponses([fauxAssistantMessage([fauxToolCall('read',{path:'frame.png'})],{stopReason:'toolUse'}),
+    async c=>{seen.push(JSON.stringify(c.messages).includes(PNG));return fauxAssistantMessage('inspected');},
+    async c=>{seen.push(JSON.stringify(c.messages).includes(PNG));return fauxAssistantMessage('done');}]);
+  for(const id of ['inspect','follow']){
+    await h.command({id,kind:'prompt',sessionID,directory,payload:{model:h.model('vision'),parts:[{type:'text',text:id}]}});
+    await h.waitReceipt(id,['completed']);
+  }
+  expect(seen).toEqual([true,false]);
+  const raw=fs.readFileSync(h.runtime.catalog.get(sessionID)!.sessionFile!,'utf8');expect(raw).not.toContain(PNG);expect(raw).toContain('Временный кадр');
+  expect(fs.readFileSync(path.join(directory,'frame.png')).toString('base64')).toBe(PNG);
+});
+
+it('keeps the original user photo, sends only a handle on the next turn and recalls it on request',async()=>{
+  h=await harness();const directory=h.project('photo'),sessionID=await newSession(h,directory,{permission:[{permission:'*',pattern:'*',action:'allow'}]});
+  const seen:boolean[]=[];
+  h.scripted.setResponses([async c=>{seen.push(JSON.stringify(c.messages).includes(PNG));return fauxAssistantMessage('first');},
+    async c=>{const raw=JSON.stringify(c.messages);seen.push(raw.includes(PNG));const id=raw.match(/recall_image id=([a-f0-9]{32})/)?.[1];if(!id)throw Error('no handle');return fauxAssistantMessage([fauxToolCall('recall_image',{id})],{stopReason:'toolUse'});},
+    async c=>{seen.push(JSON.stringify(c.messages).includes(PNG));return fauxAssistantMessage('recalled');}]);
+  for(const id of ['first-photo','recall-photo']){
+    await h.command({id,kind:'prompt',sessionID,directory,payload:{model:h.model('vision'),parts:[{type:'text',text:id},...(id==='first-photo'?[{type:'file' as const,mime:'image/png',filename:'photo.png',url:`data:image/png;base64,${PNG}`}]:[])]}});
+    await h.waitReceipt(id,['completed']);
+  }
+  expect(seen).toEqual([true,false,true]);expect(fs.readFileSync(h.runtime.catalog.get(sessionID)!.sessionFile!,'utf8').split(PNG)).toHaveLength(2);
 });
 
 it("refuses unprepared binary formats before anything is sent", () => {

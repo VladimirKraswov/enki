@@ -225,6 +225,7 @@ pub fn status(settings: &Settings, child: bool) -> Status {
     let health = health(settings.port);
     let ffmpeg = find_ffmpeg(settings).map(|(_, version)| version);
     let (running, healthy, message) = match (&health, child) {
+        (Some(info), _) if info["webview"] != true => (true, false, "На порту отвечает старая версия помощника. Нажмите «Запустить» для запуска совместимой версии.".into()),
         (Some(_), _) => (true, true, "Помощник отвечает".to_string()),
         (None, true) => (
             true,
@@ -282,16 +283,39 @@ pub fn ensure_started(
     if !settings.enabled {
         return Ok(status(settings, false));
     }
-    if health(settings.port).is_some() {
-        return Ok(status(settings, state.alive()));
+    // An earlier native shell could leave a legacy helper behind. Never
+    // terminate a process we don't own or send a user's file to it.
+    static START: Mutex<()> = Mutex::new(());
+    let _guard = START.lock().map_err(|_| "Ошибка запуска помощника")?;
+    let mut selected = settings.clone();
+    if let Some(info) = health(settings.port) {
+        if info["webview"] == true {
+            return Ok(status(settings, state.alive()));
+        }
+        if info["version"] != "1.0.0" || info["ok"] != true || state.alive() {
+            return Err("Порт помощника занят другим сервисом".into());
+        }
+        let current = read()?;
+        if current.port != settings.port {
+            return Ok(status(&current, state.alive()));
+        }
+        selected.port = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+            .and_then(|listener| listener.local_addr())
+            .map_err(|_| "Нет свободного локального порта")?
+            .port();
     }
+    let previous_port = settings.port;
+    let settings = &selected;
     if state.alive() {
         // The process exists but has not answered yet; give it a moment.
         for _ in 0..20 {
             std::thread::sleep(Duration::from_millis(250));
-            if health(settings.port).is_some() {
+            if health(settings.port).is_some_and(|info| info["webview"] == true) {
                 return Ok(status(settings, true));
             }
+        }
+        if state.alive() {
+            return Err("Помощник занят. Второй процесс не запускался.".into());
         }
     }
     let script = script()?;
@@ -335,11 +359,24 @@ pub fn ensure_started(
     }
     let deadline = Instant::now() + Duration::from_secs(15);
     while Instant::now() < deadline {
-        if health(settings.port).is_some() {
+        if health(settings.port).is_some_and(|info| info["webview"] == true) && state.alive() {
+            if settings.port != previous_port {
+                let mut current = read()?;
+                if current.port != previous_port || !current.enabled {
+                    stop(state)?;
+                    return Err("Настройки изменились во время запуска".into());
+                }
+                current.port = settings.port;
+                if let Err(error) = write(&current) {
+                    stop(state)?;
+                    return Err(error);
+                }
+            }
             return Ok(status(settings, true));
         }
         std::thread::sleep(Duration::from_millis(300));
     }
+    stop(state)?;
     Err("Помощник не ответил за 15 секунд: проверьте ffmpeg и журнал приложения".into())
 }
 
@@ -484,7 +521,7 @@ pub async fn media_helper_start(
     tauri::async_runtime::spawn_blocking(move || {
         let settings = read()?;
         let started = ensure_started(&app, &app.state::<State>(), &settings)?;
-        Ok(serde_json::json!({"status": started, "settings": settings}))
+        Ok(serde_json::json!({"status": started, "settings": read()?}))
     })
     .await
     .map_err(|_| "Операция прервана")?

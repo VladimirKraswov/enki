@@ -13,6 +13,7 @@ import {
   createPowerShellToolDefinition,
   estimateTokens,
   AgentSessionRuntime,
+  resizeImage, formatDimensionNote,
   parseSessionEntries,
   migrateSessionEntries,
   type AgentSessionServices,
@@ -32,6 +33,7 @@ import {
   type SessionEntry,
   type SessionInfo,
 } from "@earendil-works/pi-coding-agent";
+export {resizeImage, formatDimensionNote};
 import type { AgentMessage, ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { getSupportedThinkingLevels, InMemoryCredentialStore } from "@earendil-works/pi-ai";
 import type {
@@ -47,7 +49,8 @@ import { projectToolEnvironment } from "../platform/environment.ts";
 import { applyHeaders, type ConfigProjection } from "../models/config.ts";
 import { InferenceObserver, ModelSlotQueue, stableTools } from './inference-transport.ts';
 import type { InferenceProgress } from '../inference-progress.ts';
-import { providerFetch } from "./local-transport.ts";
+import { providerFetch, loopbackEndpoint } from "./local-transport.ts";
+import { astraFetch, astraTiming } from './astra-transport.ts';
 import { grokFetch } from './grok-transport.ts';
 import { modelBudget, isLocalProvider } from '../context-budget.ts';
 import {recoverLocalSummary} from './summary-recovery.ts';
@@ -367,6 +370,9 @@ export async function openAgentSession(options: OpenSessionOptions): Promise<Ope
     // Keep its OWN auto-compaction loop, but fit the reserve to the selected
     // model at every call (including tool continuations and model switches).
     const stream = created.session.agent.streamFunction;
+    const retryLimit=settingsManager.getRetrySettings().maxRetries;
+    const isAstra=(m:SdkModel)=>m.provider==='kz-codex' && m.api==='openai-responses' && m.id.endsWith('-astra') && !!loopbackEndpoint(m.baseUrl);
+    const timing=astraTiming(settingsManager.getProviderRetrySettings().timeoutMs,options.settings.imported?.httpIdleTimeoutMs);
     const applyBudget = (model: SdkModel) => {
       const { reserveTokens, keepRecentTokens } = modelBudget(model, compactionPolicy);
       settingsManager.applyOverrides({ compaction: { ...sdkCompaction(compactionPolicy??{}), reserveTokens, keepRecentTokens } });
@@ -382,6 +388,9 @@ export async function openAgentSession(options: OpenSessionOptions): Promise<Ope
     if (compactionPolicy) applyPolicy(compactionPolicy);
     created.session.agent.streamFunction = (model, context, request) => {
       applyBudget(model);
+      const astra=isAstra(model);
+      settingsManager.applyOverrides({retry:{maxRetries:astra?Math.min(1,retryLimit):retryLimit}});
+      if(astra)request={...request,timeoutMs:request?.timeoutMs??timing.first,maxRetries:0,fetch:request?.fetch??astraFetch(timing)};
       if (model.provider === 'hub-grok') request = { ...request, fetch: grokFetch(request?.fetch ?? globalThis.fetch, model.baseUrl) };
       if (options.inference) return stream(model, context, request);
       return stream(model, context, { ...request, onPayload: async (original, selected) => {
@@ -403,7 +412,7 @@ export async function openAgentSession(options: OpenSessionOptions): Promise<Ope
         const queue = supported && slotKey !== undefined && options.inference!.slots
           ? { slots: options.inference!.slots, key: slotKey } : undefined;
         let observed: ReturnType<InferenceObserver['begin']> | undefined;
-        const perform = request?.fetch ?? globalThis.fetch;
+        const perform = request?.fetch ?? (isAstra(model)?astraFetch(timing):globalThis.fetch);
         // A restarted local model service or SSH tunnel is waited for once,
         // before any response byte, for EVERY API shape. Remote providers never
         // wait. This is the only retry here; tool actions are never repeated.

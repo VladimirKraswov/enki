@@ -86,6 +86,9 @@ it('gives an SDK worker a fresh isolated context and applies only a reviewed res
   expect(JSON.parse(r.content[0].text)[0]).toMatchObject({ state: 'completed', result: 'ready' });
   expect(tools).toEqual(['worker_file']);
   expect(fs.readFileSync(path.join(dir, 'x.txt'), 'utf8')).toBe('base');
+  const stored = JSON.parse(String(h.runtime.db.get('SELECT value FROM meta WHERE key=?',`worker-job:${owner}:one`)?.value));
+  const unreviewed = await review(stored.tree);
+  await expect(workerAction(h.runtime,owner,'one','apply',unreviewed.digest)).rejects.toThrow('проверьте');
   const patch = await workerAction(h.runtime, owner, 'one', 'review');
   expect(patch).toMatchObject({ files: [{ name: 'x.txt', conflict: false }] });
   await expect(workerAction(h.runtime, owner, 'one', 'apply', 'wrong')).rejects.toThrow();

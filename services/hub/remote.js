@@ -997,6 +997,7 @@ async function gpuRequest(path,body){
   if(!r.ok)throw Error('Hub не подтвердил состояние видеокарты.');return r.json();
 }
 let switchingGpu=false;
+let gpuFailure=null;
 async function observeGpu(){
   const box=$('gpu-choice'),model=selectModel(),selection=state.selection,key=$('model').value;
   const current=()=>state.selection===selection&&key===$('model').value;
@@ -1005,15 +1006,19 @@ async function observeGpu(){
   try{
     const s=await gpuRequest('inspect',{...model,agent:'pi'});
     if(!current()||switchingGpu)return;
-    if(s.ready&&s.active_model===model.modelID){box.hidden=true;return;}
+    if(s.ready&&s.active_model===model.modelID){gpuFailure=null;box.hidden=true;return;}
     const active=availableModels().find(m=>m.modelID===s.active_model&&['local-qwen','local-glimmer'].includes(m.providerID));
     const name=s.active_model==='comfyui'?'ComfyUI · изображения':active?.name||s.active_model||'переключение';
-    const label=s.ready?`Сейчас на GPU: ${name}. Загрузить ${$('model').selectedOptions[0]?.textContent}?`:'Подготовка GPU: '+(s.target_model||name);
+    const failed=s.phase==='failed'||(gpuFailure?.selection===selection&&gpuFailure.key===key);
+    const wanted=$('model').selectedOptions[0]?.textContent||model.modelID;
+    const label=failed?`Не удалось загрузить ${wanted}. ${s.active_model?'Сейчас на GPU: '+name+'. ':''}Повторите загрузку или выберите другую модель.`:
+      s.ready?`Сейчас на GPU: ${name}. Загрузить ${wanted}?`:'Подготовка GPU: '+(s.target_model||name);
+    box.classList.toggle('gpu-failed',!!failed);
     if(!box.hidden&&box.dataset.model===key&&box.dataset.label===label)return;
     box.dataset.model=key;box.dataset.label=label;box.hidden=false;box.replaceChildren(el('div','',label));
-    if(s.ready||s.phase==='failed')box.append(button('Да, загрузить',async()=>{
+    if(s.ready||s.phase==='failed')box.append(button(failed?'Повторить загрузку':'Да, загрузить',async()=>{
       if(!current()||switchingGpu)return;
-      switchingGpu=true;let ticket;
+      switchingGpu=true;gpuFailure=null;let ticket;
       try{
         box.replaceChildren(el('div','','Ожидаем освобождение GPU и загрузку…'));
         let r=await gpuRequest('prepare',{...model,agent:'pi',mode:'select',requestKey:crypto.randomUUID()});
@@ -1027,7 +1032,7 @@ async function observeGpu(){
           await new Promise(resolve=>setTimeout(resolve,1200));if(!current())return;
           r=await gpuRequest('status',{ticket});
         }
-      }catch(e){if(current())toast(e.message,true);}
+      }catch{if(current())gpuFailure={selection,key};}
       finally{if(ticket)await gpuRequest('release',{ticket}).catch(()=>{});switchingGpu=false;box.hidden=true;void observeGpu();}
     }));
     if(active&&s.ready)box.append(button('Перейти на '+active.name,()=>{if(current()){$('model').value=active.providerID+'\n'+active.modelID;$('model').dispatchEvent(new Event('change'));}}));

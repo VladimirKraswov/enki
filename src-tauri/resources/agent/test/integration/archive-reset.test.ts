@@ -3,7 +3,7 @@ import path from 'node:path';
 import { expect, it } from 'vitest';
 import { harness, newSession, promptCommand, tempDir } from '../helpers.ts';
 import { fauxAssistantMessage, fauxToolCall } from '../../src/sdk/testing.ts';
-import { records, rotateTranscript, ROTATE_BYTES } from '../../src/sessions/transcript-archive.ts';
+import { records, rotateTranscript, ROTATE_BYTES, RESET_NOTICE } from '../../src/sessions/transcript-archive.ts';
 import { validateTranscript } from '../../src/sdk/adapter.ts';
 
 const terminal = ['completed', 'failed', 'rejected', 'cancelled'];
@@ -23,6 +23,26 @@ function grow(file: string, generation: number) {
   } finally { fs.closeSync(fd); }
   expect(fs.statSync(file).size).toBeGreaterThan(ROTATE_BYTES);
 }
+
+it('recovers a large screenshot tail without reset, dropping only inspection pixels and retaining the byte-exact original',async()=>{
+ const h=await harness();try{
+ const directory=h.project('large-images'),id=await newSession(h,directory),dir=h.runtime.sessionDir(directory);
+ fs.mkdirSync(dir,{recursive:true});const file=path.join(dir,'images.jsonl');
+ fs.writeFileSync(file,JSON.stringify({type:'session',version:3,id,cwd:directory,timestamp})+'\n');
+ let parentId:string|null=null;
+ const add=(key:string,entry:object)=>{fs.appendFileSync(file,JSON.stringify({id:key,parentId,timestamp,...entry})+'\n');parentId=key;};
+ const image=(data:string)=>({type:'image',data,mimeType:'image/png'});
+ add('user',{type:'message',message:{role:'user',content:[image('KEEP_USER')],timestamp:1}});
+ add('summary',{type:'compaction',summary:'KEEP_SUMMARY',firstKeptEntryId:'user',tokensBefore:12});
+ for(let i=0;i<9;i++)add('frame'+i,{type:'message',message:{role:'toolResult',toolName:i?'read':'desktop_browser_browser_take_screenshot',toolCallId:'call'+i,content:[image('A'.repeat(8*1024*1024)),{type:'text',text:'KEEP_TEXT'}],timestamp:2,isError:false}});
+ for(const name of ['question','mesh_codemode_code_execute'])add(name,{type:'message',message:{role:'toolResult',toolName:name,toolCallId:name,content:[image('KEEP_'+name)],timestamp:3,isError:false}});
+ const size=fs.statSync(file).size;rotateTranscript(file,id,validateTranscript);
+ const raw=fs.readFileSync(file,'utf8');expect(raw.length).toBeLessThan(10000);
+ for(const token of ['KEEP_USER','KEEP_SUMMARY','KEEP_question','KEEP_mesh_codemode_code_execute'])expect(raw).toContain(token);
+ expect(raw.match(/KEEP_TEXT/g)).toHaveLength(9);expect(raw).not.toContain(RESET_NOTICE);
+ expect(fs.statSync(path.join(dir,JSON.parse(raw.split('\n')[0]).enkiArchive.name)).size).toBe(size);
+ }finally{await h.stop();}
+});
 
 it('recovers without inference from no cut and then a long suffix, across two restarts and archives', async () => {
   const data = tempDir('reset');

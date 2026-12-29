@@ -1,5 +1,7 @@
 import {createHash} from 'node:crypto';
 import {Type} from 'typebox';
+import {inspectionTool,frameNotice} from './inspection-frame.ts';
+import {resizeImage,formatDimensionNote} from '../sdk/adapter.ts';
 import type {SdkExtension,SdkImage,SdkMessage,SdkModel} from '../sdk/adapter.ts';
 
 // Working-set budgets, not the provider's advertised maximum. Leave room for
@@ -39,19 +41,59 @@ export function projectImages(messages:SdkMessage[],limit:number):SdkMessage[]{
   for(const f of all.sort((a,b)=>b.priority-a.priority||b.i-a.i||b.j-a.j)){
     if(limit>0&&f.image.data.length<=bytes){limit--;bytes-=f.image.data.length;continue;}
     if(!removed.has(f.i))removed.set(f.i,new Map());
-    removed.get(f.i)!.set(f.j,ref(f.image));
+    const source=messages[f.i];
+    removed.get(f.i)!.set(f.j,source.role==='toolResult'&&inspectionTool(source.toolName)?'':ref(f.image));
   }
   return messages.map((m,i)=>{
     const ids=removed.get(i);if(!ids||!('content' in m)||!Array.isArray(m.content))return m;
-    return {...m,content:m.content.map((block,j)=>ids.has(j)?{type:'text',text:`[Изображение в истории, не в запросе. Для просмотра: recall_image id=${ids.get(j)}]`}:block)} as SdkMessage;
+    return {...m,content:m.content.map((block,j)=>ids.has(j)?{type:'text',text:ids.get(j)?`[Изображение в истории, не в запросе. Для просмотра: recall_image id=${ids.get(j)}]`:'[Кадр не поместился в запрос. Проверьте его отдельно.]'}:block)} as SdkMessage;
   });
 }
 export const visualWindow:SdkExtension={name:'enki-visual-window',factory:pi=>{
+  // Per-session volatile pixels. The SDK writes the text version; restore only
+  // in its outbound projection. Keep the batch for transport retries, not history.
+  const pending=new Map<string,Map<number,SdkImage>>();
+  let bytes=0;
+  const clear=()=>{pending.clear();bytes=0;};
+  pi.on('agent_end',clear);
+  pi.on('message_end',e=>{
+    if(e.message.role==='assistant' && !['error','aborted'].includes(e.message.stopReason))clear();
+  });
+  pi.on('tool_result',async(event,ctx)=>{
+    if(!inspectionTool(event.toolName)||!event.content.some(c=>c.type==='image'))return;
+    const content:typeof event.content=[];
+    const batch=new Map<number,SdkImage>();
+    for(const block of event.content){
+      if(block.type!=='image'){content.push(block);continue;}
+      const image=await resizeImage(Buffer.from(block.data,'base64'),block.mimeType,ctx.model?.inputLimits?.images?.resize).catch(()=>null);
+      if(!image||bytes+image.data.length>48*1024*1024){content.push({type:'text',text:'[Кадр не передан: повторите проверку меньшим снимком.]'});continue;}
+      bytes+=image.data.length;
+      batch.set(content.length,{type:'image',data:image.data,mimeType:image.mimeType});
+      content.push({type:'text',text:frameNotice});
+      const note=formatDimensionNote(image);if(note)content.push({type:'text',text:note});
+    }
+    if(batch.size)pending.set(event.toolCallId,batch);
+    return {content,details:event.details};
+  });
   pi.on('context',(event,ctx)=>{
     // Text-only routes keep the existing attachment/SDK conversion contract.
     // Never replace their attachments with handles that they cannot open.
     if(!ctx.model?.input.includes('image'))return;
-    const messages=projectImages(event.messages,visualLimit(ctx.model));
+    // Old transcripts can still contain inline tool frames. Exclude them
+    // immediately, even below the on-disk rotation threshold. Keep originals
+    // for explicit recall until the next archive. Never resend old user
+    // photos on every model step; leave a scoped recall handle instead.
+    const lastUser=event.messages.findLastIndex(m=>m.role==='user');
+    const source=event.messages.map((m,index):SdkMessage=>{
+      if(index<lastUser && (m.role==='user'||m.role==='toolResult'&&m.toolName==='question')&&Array.isArray(m.content)){
+        return {...m,content:m.content.map(b=>b.type==='image'?{type:'text',text:`[Вложение в истории: recall_image id=${ref(b)}]`}:b)} as SdkMessage;
+      }
+      if(m.role!=='toolResult'||!inspectionTool(m.toolName))return m;
+      const batch=pending.get(m.toolCallId);
+      return {...m,content:m.content.map((b,i)=>b.type==='image'?{type:'text' as const,text:frameNotice}:
+        b.type==='text'&&b.text===frameNotice?batch?.get(i)??b:b)};
+    });
+    const messages=projectImages(source,visualLimit(ctx.model));
     if(messages!==event.messages)return {messages};
   });
   pi.registerTool({name:'recall_image',label:'Открыть кадр чата',description:'Повторно посмотри изображение по точному id из отметки в контексте текущего чата. Архивный кадр не подходит для координат нового клика.',

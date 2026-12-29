@@ -105,6 +105,10 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 .queue-item { color: var(--warn); border-top: 1px solid var(--line); padding: 8px 2px; font-size: 13px; }
 .queue-item.stale { color: var(--warn); }
 .composer { padding: 8px 14px; background: var(--bg); }
+#gpu-choice:not([hidden]) { display:flex; flex-wrap:wrap; gap:6px; margin:0 auto 8px; max-width:880px; padding:10px; background:var(--panel); border:1px solid var(--edge); border-radius:14px; font-size:.9rem; }
+#gpu-choice > div { flex:1 0 100%; overflow-wrap:anywhere; }
+#gpu-choice.gpu-failed > div { color:var(--bad); }
+#gpu-choice button { flex:1 1 125px; min-height:44px; height:auto; white-space:normal; padding:6px 8px; }
 .composer-box { max-width: 880px; margin: auto; background: var(--panel); border: 1px solid var(--edge); border-radius: var(--radius); padding: 4px 8px; }
 .composer-box:focus-within { border-color: var(--accent); }
 .composer textarea { display: block; width: 100%; border: 0; background: transparent; resize: none; min-height: 48px; max-height: 180px; padding: 8px 5px; line-height: 1.45; font-size: 16px; }

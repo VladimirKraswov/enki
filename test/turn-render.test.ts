@@ -257,6 +257,13 @@ it('keeps recovered model errors in one disclosure instead of flooding successfu
  expect(document.querySelectorAll('.recovered-model-errors p')).toHaveLength(2);
 });
 
+it('groups four OpenAI timeout errors with nested abort code and keeps the partial text',()=>{
+ const failures=Array.from({length:4},(_,i)=>({...message(`timeout${i}`,'error'),providerID:'kz-codex',error:{name:'ProviderError',message:'Request timed out.: This operation was aborted (20)'}}));
+ parts('timeout0',[{text:'Успел проверить'}]);mount(failures);
+ expect(document.querySelectorAll('.msg-error')).toHaveLength(1);
+ expect(document.body.textContent).toContain('Попыток: 4');expect(document.body.textContent).toContain('Успел проверить');
+});
+
 it('groups consecutive mixed transport failures even after successful tool steps',()=>{
  const providerID='kz-codex';
  parts('tools',[{type:'tool',tool:'bash',state:{status:'completed',output:'done'}}]);
