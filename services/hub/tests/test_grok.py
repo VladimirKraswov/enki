@@ -39,6 +39,25 @@ class GrokTest(unittest.TestCase):
         self.assertEqual(request.headers['Authorization'], 'Bearer access')
         self.assertFalse(json.loads(request.data)['store'])
 
+    def test_usage_only_exposes_known_period_and_requires_route_key(self):
+        h = self.handler()
+        h.command, h.path = 'GET', '/api/grok/v1/usages'
+        h.headers.clear()
+        with self.assertRaises(RuntimeError):
+            self.gateway.handle(h)
+        self.gateway.open.assert_not_called()
+        h.headers['Authorization'] = 'Bearer relay'
+        def reply(kind):
+            return io.BytesIO(json.dumps({'config': {'creditUsagePercent': 37.5, 'private': 'discard',
+                'currentPeriod': {'type': kind, 'end': '2027-01-04T17:00:41Z'}}}).encode())
+        self.gateway.open.side_effect = [io.BytesIO(b'{"access_token":"access"}'),
+            reply('USAGE_PERIOD_TYPE_WEEKLY'), reply('unknown')]
+        self.gateway.handle(h)
+        h.respond.assert_called_once_with(200, {'usages': {'limit7d': {'usedRatio': .375, 'resetAt': '2027-01-04T17:00:41+00:00'}}})
+        self.assertEqual(self.gateway.open.call_args.args[0].full_url, 'https://cli-chat-proxy.grok.com/v1/billing?format=credits')
+        with self.assertRaises(RuntimeError):
+            self.gateway.handle(h)
+
     def test_no_auth_or_unknown_route_or_model(self):
         for h, code in [(self.handler(), 401), (self.handler(), 404), (self.handler('other'), 400)]:
             if code == 401:

@@ -2225,7 +2225,15 @@ kbd {
 .resident-choice { margin: 4px 0; padding: 9px 12px; border:1px solid var(--border); border-radius:12px; font-size:13px; overflow-wrap:anywhere; }
 .resident-choice .btn-row { display:flex; align-items:center; flex-wrap:wrap; gap:6px; margin-top:7px; }
 .resident-choice .btn { white-space:normal; }
+.provider-quota { border-block:1px solid var(--border); margin:10px 0; padding:6px 0 10px; font-variant-numeric:tabular-nums; }
+.provider-quota .kv { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:4px; }
+.context-popover .provider-quota strong { margin:0; }
+.provider-quota meter { width:100%; height:12px; display:block; }
+.quota-note { color:var(--text-dim); margin-top:4px; line-height:1.45; }
+.quota-window + .quota-window { margin-top:12px; }
 .context-popover {
+  overflow-y:auto;
+  overscroll-behavior:contain;
   font-size: 0.785714rem;
   background: var(--bg-raised);
   border: 1px solid var(--border);

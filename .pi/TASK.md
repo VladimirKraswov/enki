@@ -1,3 +1,7 @@
+# TASK — 2.0.353
+
+Provider quota in ContextMeter. Scoped GET /v1/usages for Codex and Grok, existing Kimi and DeepSeek support. Isolated Chromium and quota tests, authenticated weekly windows confirmed on staged gateways. Roll out server handlers separately without interrupting in-flight requests.
+
 # TASK — 2.0.352
 
 CAD: scoped tool projection at preflight, after compaction/reset and on the wire. No printer tools in CAD, no FDM cards or skill group. SDK fixture reproduced oversized input before fix; bounded payload, transition/reset suites and FreeCAD unit tests passed. No live GPU switch.

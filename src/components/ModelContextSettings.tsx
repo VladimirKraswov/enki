@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {HarnessSettings} from './HarnessSettings';
 import { store, useAppState } from "../state/store";
+import { hasQuota } from './ProviderQuota';
 import { limitPercent, loadMonthlyUsage } from "../usage/windows";
 import type { ProviderUsage } from "../../src-tauri/resources/agent/src/models/usage";
 import type { ModelInfo } from "../api/types";
@@ -69,10 +70,7 @@ export function ModelContextSettings() {
   const [monthly, setMonthly] = useState<Awaited<ReturnType<typeof loadMonthlyUsage>> | null>(null);
   const [monthlyFailed, setMonthlyFailed] = useState(false);
   const [draftLimit, setDraftLimit] = useState<string | null>(null);
-  // Only providers that actually publish a quota are asked (Kimi Code `/usages`);
-  // others keep the honest local counter below.
-  const QUOTA_PROVIDERS = new Set(["kimi-coding", "deepseek"]);
-  const supportsQuota = !!provider && QUOTA_PROVIDERS.has(provider);
+  const supportsQuota = !!provider && hasQuota(provider);
   const providerName = s.providers?.find(item => item.id === provider)?.name ?? provider;
   useEffect(() => {
     if (!provider || !choice || !supportsQuota) { setQuota(null); setQuotaError(""); return; }

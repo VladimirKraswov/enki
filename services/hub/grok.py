@@ -47,6 +47,24 @@ class Grok:
                 os.replace(tmp.name, self.file)
             return grant['access']
 
+    def usage(self):
+        # CLI credits are a subscription period, not per-request rate limits.
+        request = urllib.request.Request('https://cli-chat-proxy.grok.com/v1/billing?format=credits',
+            headers={'Authorization': 'Bearer ' + self.token(), 'Accept': 'application/json'})
+        with self.open(request, timeout=9) as response:
+            config = json.loads(response.read(262144))['config']
+        period = config['currentPeriod']
+        key = {'USAGE_PERIOD_TYPE_WEEKLY': 'limit7d', 'USAGE_PERIOD_TYPE_MONTHLY': 'monthTotal'}.get(period['type'])
+        percent = config['creditUsagePercent']
+        if not key or type(percent) not in (float, int) or not 0 <= percent <= 100:
+            raise ValueError('Unsupported quota')
+        from datetime import datetime
+        end = period.get('end')
+        if end is not None:
+            date = datetime.fromisoformat(end.replace('Z', '+00:00'))
+            end = date.isoformat() if date.tzinfo else None
+        return {'usages': {key: {'usedRatio': percent / 100, 'resetAt': end}}}
+
     def handle(self, handler):
         handler.close_connection = True
         credential = self.services.credentials().get('hub-grok', {})
@@ -54,6 +72,12 @@ class Grok:
         auth = handler.headers.get('Authorization', '')
         if not key or not hmac.compare_digest(auth.encode(), ('Bearer ' + key).encode()):
             raise self.fault(401, 'Нет доступа к Grok.')
+        if handler.command == 'GET' and handler.path == '/api/grok/v1/usages':
+            try:
+                usage = self.usage()
+            except Exception:
+                raise self.fault(502, 'Grok не предоставил квоту подписки.') from None
+            return handler.respond(200, usage)
         if handler.command == 'GET' and handler.path == '/api/grok/v1/models':
             return handler.respond(200, {'data': [{'id': mid} for mid in self.models]})
         if handler.command != 'POST' or handler.path != '/api/grok/v1/responses':

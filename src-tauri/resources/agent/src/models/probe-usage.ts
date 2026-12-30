@@ -2,6 +2,7 @@
 // `<api base>/v1/usages` returning the 5-hour, weekly and monthly ratios with
 // reset timestamps. Credentials are resolved through the runtime's credential
 // store, so a refreshed OAuth token is used — never a stale `auth.json` copy.
+import { grokFetch } from '../sdk/grok-transport.ts';
 import { catalogueRequest, findModel, type SdkModelRuntime } from "../sdk/adapter.ts";
 import { parseDeepSeekBalance, parseProviderUsage, type ProviderUsage } from "./usage.ts";
 
@@ -23,7 +24,10 @@ export async function probeProviderUsage(runtime: SdkModelRuntime, providerID: s
   if (!resolved) throw new Error("Нет сохранённых данных доступа к этому провайдеру.");
   const deepSeek = providerID === "deepseek";
   const endpoint = deepSeek ? deepSeekBalanceEndpoint(resolved.baseURL) : usageEndpoint(resolved.baseURL);
-  const response = await fetch(endpoint, { headers: { ...resolved.headers, Accept: "application/json" }, signal });
+  if (providerID === 'kz-codex' && !/^http:\/\/127\.0\.0\.1:\d+\/v1\/usages$/.test(endpoint))
+    throw new Error('Ожидается локальный маршрут Codex.');
+  const send = providerID === 'hub-grok' ? grokFetch(fetch, resolved.baseURL) : fetch;
+  const response = await send(endpoint, { headers: { ...resolved.headers, Accept: "application/json" }, signal, redirect:'error' });
   if (!response.ok) throw new Error(`Провайдер не отдал данные квоты (HTTP ${response.status}).`);
   const payload = await response.json().catch(() => null);
   const usage = deepSeek ? parseDeepSeekBalance(payload) : parseProviderUsage(payload);

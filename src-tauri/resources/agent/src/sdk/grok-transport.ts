@@ -9,7 +9,7 @@ export function grokFetch(perform: typeof fetch, base: string): typeof fetch {
     const ca = process.env.ENKI_GROK_CA;
     const url = String(input instanceof Request ? input.url : input);
     if (!origin?.startsWith('https://') || base !== `${origin}/api/grok/v1` ||
-        (url !== `${base}/responses` && url !== `${base}/models`)) throw new Error('Grok требует подключения к своему Hub.');
+        (url !== `${base}/responses` && url !== `${base}/models` && url !== `${base}/usages`)) throw new Error('Grok требует подключения к своему Hub.');
     if (!ca) return perform(input, { ...init, redirect: 'error' });
     // Node 24's built-in dispatcher protocol differs from undici 8. Use a
     // matched fetch/Agent pair and bridge the SDK's JSON and SSE via Web APIs.

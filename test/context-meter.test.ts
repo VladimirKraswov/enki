@@ -27,8 +27,30 @@ vi.mock("../src/state/store", () => ({
     refreshModelCatalog: fake.refresh,
   },
 }));
+import { timeLeft } from '../src/components/ProviderQuota';
 import { ContextMeter } from "../src/components/ContextMeter";
 import { ModelContextSettings } from "../src/components/ModelContextSettings";
+it('loads actual quota on open, switches provider without leaking old numbers and retries', async()=>{
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  fake.provider={providerID:'kz-codex',modelID:'gpt-test'};
+  fake.quota={limit7d:{usedRatio:.25,resetAt:new Date(Date.now()+3*86400000+7200000).toISOString()},limit5h:{usedRatio:1,resetAt:null}};
+  root=createRoot(document.body.appendChild(document.createElement('div')));
+  const render=()=>root.render(createElement(ContextMeter));
+  act(render);
+  expect(document.querySelector('.provider-quota')).toBeNull();
+  await act(async()=>document.querySelector<HTMLButtonElement>('.context-trigger')!.click());
+  const panel=()=>document.querySelector('.provider-quota')?.textContent;
+  for(const part of ['Codex','5 часов','Осталось 0%','Неделя','Осталось 75%','через 3 д 2 ч'])expect(panel()).toContain(part);
+  fake.provider={providerID:'hub-grok',modelID:'grok-4.7'};fake.quota={limit7d:{usedRatio:0,resetAt:'2020-01-01T00:00:00Z'}};
+  await act(async()=>render());expect(panel()).toContain('Grok');expect(panel()).not.toContain('75%');expect(panel()).toContain('Время сброса прошло');expect(panel()).toContain('Нет данных: 5 часов');
+  fake.provider={providerID:'deepseek',modelID:'test'};fake.quota=null;
+  await act(async()=>render());expect(panel()).toContain('не предоставил');
+  fake.quota={balance:{available:true,entries:[{currency:'USD',total:12.34,toppedUp:10,granted:2.34}]}};
+  await act(async()=>document.querySelector<HTMLButtonElement>('.provider-quota button')!.click());
+  expect(panel()).toContain('12,34 USD');expect(panel()).not.toContain('Неделя');
+  fake.provider={providerID:'local-qwen4',modelID:'cad-engineer'};act(render);expect(panel()).toBeUndefined();
+  expect(timeLeft(61*60000)).toBe('через 1 ч 1 мин');
+});
 function showSettings() { act(() => root.render(createElement(ModelContextSettings))); }
 let root: Root;
 afterEach(() => { if (root) act(() => root.unmount()); document.body.innerHTML = ""; vi.unstubAllGlobals(); fake.running = false; fake.provider = null; fake.limit = undefined; fake.windows = null; fake.quota = null; vi.clearAllMocks(); });
@@ -104,7 +126,7 @@ it("shows monthly Enki consumption and the configured limit next to the context 
   expect(document.body.textContent).toContain("Месяц 40%");
 });
 
-it("says an undeclared context window is a runtime default, not the model's limit", () => {
+it("says an undeclared context window is a runtime default, not the model's limit", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   fake.provider = { providerID: "kz-codex", modelID: "gpt-6-sol" };
@@ -115,7 +137,7 @@ it("says an undeclared context window is a runtime default, not the model's limi
   expect(document.querySelector('.context-popover input')).toBeNull();
   expect(document.querySelector('.context-popover')!.textContent!.length).toBeLessThan(180);
   expect(document.body.textContent).toContain('Резервное окно');
-  showSettings();
+  await act(async () => root.render(createElement(ModelContextSettings)));
   const text = document.body.textContent ?? "";
   expect(text).toContain("значение среды выполнения по умолчанию");
   expect(text).toContain("не указаны contextWindow и maxTokens");
