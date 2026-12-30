@@ -1,3 +1,7 @@
+# TASK — 2.0.349
+
+CAD Engineer: one V100 route alongside Qwen4, manual selection, native sleep, bounded local CAD retrieval. Live Hub handoff and typed tool output, returned to Qwen4. FreeCAD 1.1.4 oracle: 30 reference and 500 synthetic plate/flange variants, STEP reimport. MCP stdio and Chromium fixtures. No training, no quality score; idle expiry tested with mocks.
+
 # TASK — 2.0.348
 
 Temporary inspection pixels, user-photo recall, streamed archive recovery without reset, Astra header/idle limits and grouped timeout errors. Local media WebView contract and legacy port handling; require a recorded full worker review before application. Synthetic SDK/large transcript, Chromium error, FFmpeg WAV/MP4 and scoped regression tests. No owner chat rewritten or replayed. V100: distinguish stopped from sleeping LLM; explicit cold-start path tested with mocks, live passive image status restored. Mobile failure stays above the input.

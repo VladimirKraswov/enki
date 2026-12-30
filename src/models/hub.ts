@@ -156,6 +156,10 @@ export class HubModelServices {
             this.activity.set(service,activity);
             this.residents.set(service,state.active_model);
             if(this.shared.delete(service)||changed)this.emit();
+          }else if(service==='v100-images' && state.phase==='unloaded' && !state.ready){
+            const changed=this.residents.get(service)!=='unloaded';
+            this.residents.set(service,'unloaded');this.activity.delete(service);
+            if(this.shared.delete(service)||changed)this.emit();
           }else if(state.phase==='failed'){
             this.shared.set(service,{...state,error:state.error||'Модель не загрузилась. Повторите выбор.'});this.emit();
           }

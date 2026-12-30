@@ -9,7 +9,7 @@ export function ResidentChoice({selected, mismatch, models, choose, disabled}: {
   const same=(a:Option,b:typeof selected)=>a.providerID===b.providerID&&a.modelID===b.modelID;
   const current=models.find(m=>same(m,selected))?.label??selected.modelID;
   const active=mismatch.active && models.find(m=>same(m,mismatch.active!));
-  const loaded=mismatch.target==='comfyui'?'ComfyUI (генерация изображений)':active?.label??mismatch.target;
+  const loaded=mismatch.target==='unloaded'?'модель выгружена':mismatch.target==='comfyui'?'ComfyUI (генерация изображений)':active?.label??mismatch.target;
   return <div className="resident-choice" role="group" aria-label="Выбор модели для чата">
     <div role="status">Сейчас на видеокарте: <strong>{loaded}</strong>. {mismatch.activity && `${mismatch.activity}. `}Загрузить <strong>{current}</strong> обратно?</div>
     <div className="btn-row">

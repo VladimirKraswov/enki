@@ -386,7 +386,7 @@ class ModelServices:
         with self.gate(gate) as acquired:
             if not acquired:
                 if row['mode']=='run' and row['resource'] in self.image_jobs:
-                    result=self.result(row,'failed',error='V100 занята генерацией изображений. Выберите другую модель или загрузите Qwen4 вручную после завершения.')
+                    result=self.result(row,'failed',error='V100 занята генерацией изображений. Выберите другую модель или загрузите модель вручную после завершения.')
                     with self.lock, self.db() as db:
                         db.execute("UPDATE reservations SET phase='failed',status=? WHERE id=? AND phase!='released'",(json.dumps(result),ticket))
                     return result
@@ -418,7 +418,7 @@ class ModelServices:
                 # different model underneath an already dispatched agent turn.
                 result = self.result(row, "failed", error="Модель изменена вне Hub. Остановите задание и повторите явно.")
             elif row['mode'] == 'run' and service.get('manualLoad') is True and not (state['ready'] and state['active_model'] == row['target']):
-                result = self.result(row, 'failed', state, error='Qwen4 сейчас выгружена. Загрузите её вручную в чате или выберите другую модель.')
+                result = self.result(row, 'failed', state, error='Выбранная модель сейчас выгружена. Загрузите её вручную в чате или выберите другую модель.')
             elif blocked or busy and state["target_model"] != row["target"]:
                 result = self.result(row, "waiting")
             else:

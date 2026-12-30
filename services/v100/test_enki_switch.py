@@ -23,6 +23,18 @@ class Ownership(unittest.TestCase):
             self.assertEqual(manager.snapshot()['phase'],'failed')
             self.assertTrue(manager.select(api.MODEL,'pi')['ready'])
 
+    def test_cad_route_is_exclusive_and_idle_does_not_wake(self):
+        manager=api.Manager('a'*40,'b'*40)
+        with patch.object(api,'resident',return_value=api.CAD):
+            with manager.lease(api.CAD,'pi'):
+                self.assertEqual(manager.port,8082)
+                with self.assertRaises(api.Refusal):manager.select(api.MODEL,'pi')
+            with self.assertRaises(api.Refusal),manager.lease(api.MODEL,'pi'):pass
+        with patch.object(api,'local',return_value=dict(mode='cad-idle',llm_asleep=True,image={'open':False})) as call:
+            self.assertEqual(manager.snapshot()['phase'],'unloaded')
+            with self.assertRaises(api.Refusal),manager.lease(api.CAD,'pi'):pass
+            self.assertTrue(all(c.args==(8090,'/status') for c in call.call_args_list))
+
     def test_identity_and_sleep_gate_required(self):
         with patch.object(api,'local',side_effect=[dict(mode='llm',llm_loaded=True,llm_asleep=False,image={'open':False}),{'data':[{'id':'wrong'}]}]):
             self.assertIsNone(api.resident())

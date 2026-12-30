@@ -13,6 +13,8 @@ from __future__ import annotations
 import json
 import math
 import os
+import subprocess
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -20,8 +22,10 @@ from freecad_mcp.freecad_client import FreeCADConnection
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-SERVER_VERSION = "1.1"
-HELPER_VERSION = "1.2"
+import engineering
+
+SERVER_VERSION = "1.2"
+HELPER_VERSION = "1.3"
 ADDON_VERSION = "0.1.31"
 PROTOCOL_VERSION = 1
 HOST = os.environ.get("FREECAD_MCP_HOST", "127.0.0.1")
@@ -105,6 +109,61 @@ class FreeCADRPC:
 
 def _quote(value: str) -> str:
     return repr(value)
+
+
+@mcp.tool()
+def cad_search(query: str, limit: int = 4) -> list[dict[str, Any]]:
+    """Find engineering cards offline by terms or id, e.g. cooling/fan, посадки, эскиз. No document required."""
+    return engineering.search(query, limit)
+
+
+@mcp.tool()
+def flange_check(width: float, pitch: float, opening: float, hole: float, min_web: float) -> dict[str, Any]:
+    """Square fan flange: width, square bolt pitch, passage diameter, hole diameter, required ligament (all mm)."""
+    return engineering.flange(width, pitch, opening, hole, min_web)
+
+
+@mcp.tool()
+def limit_fit(hole_min: float, hole_max: float, shaft_min: float, shaft_max: float) -> dict[str, Any]:
+    """Worst-case diametral and radial clearances from measured or specified limits in mm."""
+    return engineering.fit(hole_min, hole_max, shaft_min, shaft_max)
+
+
+@mcp.tool()
+def build_flange(side: float, height: float, pitch: float, bore: float, opening: float = 0) -> dict[str, Any]:
+    """Create NEW temporary FCStd and STEP in local FreeCAD 1.1 on macOS. Square plate, four through holes on a square pitch, optional central passage, mm. Copy approved results to project separately."""
+    dims = (side, height, pitch, bore, opening)
+    if not all(math.isfinite(v) and 0.1 <= v <= 2000 for v in dims[:4]) or not (opening == 0 or 0.1 <= opening <= 2000):
+        raise ToolError('Invalid flange dimensions.')
+    if not engineering.flange(side,pitch,opening or 0.01,bore,0.01)['meets_min_web']:
+        raise ToolError('Holes overlap or cross stock boundary.')
+    resources = Path('/Applications/FreeCAD.app/Contents/Resources')
+    python = resources/'bin/python'
+    generator = Path(__file__).resolve().with_name('bench.py')
+    if not python.is_file() or not generator.is_file():
+        raise ToolError('Local FreeCAD Python and the packaged generator are required.')
+    root = Path(tempfile.mkdtemp(prefix='enki-flange-'))
+    output = root/'result'
+    env = dict(HOME=str(root), PATH='/usr/bin:/bin', PYTHONNOUSERSITE='1', PYTHONPATH=str(resources/'lib'))
+    try:
+        result = subprocess.run([str(python), str(generator), str(output), '--single', *map(str,dims)],
+                                cwd=root, env=env, timeout=60, capture_output=True, text=True)
+    except (OSError,subprocess.TimeoutExpired) as exc:
+        raise ToolError('FreeCAD did not complete the isolated build.') from exc
+    paths=[output/'sample.FCStd',output/'sample.step']
+    if result.returncode or 'VERIFIED_CAD_SAMPLE' not in result.stdout or not all(p.is_file() and p.stat().st_size for p in paths):
+        raise ToolError('FreeCAD did not confirm rebuild and STEP round-trip. No approved result.')
+    return dict(temporary=True,fcstd=str(paths[0]),step=str(paths[1]),checks=['bounds','volume','passages','height rebuild','FCStd reopen','STEP import'])
+
+
+@mcp.tool()
+def check_solid(doc_name: str, obj_name: str, xyz_mm: list[float], tolerance_mm: float,
+                solids: int = 1) -> dict[str, Any]:
+    """Read-only check: validity, solid count, positive volume, object-frame XYZ bounds and feature state."""
+    if not doc_name.strip() or not obj_name.strip() or len(xyz_mm)!=3 or solids<1 or not all(
+            math.isfinite(n) and n>0 for n in [*xyz_mm,tolerance_mm]):
+        raise ToolError('Specify document, object, three positive dimensions, tolerance and solid count.')
+    return FreeCADRPC().helper(f'enki_cad.check_solid({doc_name!r},{obj_name!r},{xyz_mm!r},{tolerance_mm!r},{solids!r})')
 
 
 @mcp.tool()

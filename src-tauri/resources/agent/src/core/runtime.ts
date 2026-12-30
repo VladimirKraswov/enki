@@ -696,7 +696,7 @@ export class Runtime {
       yieldImageGpu: session => this.hub.release(session),
       resumeWorkerGpu: (model,session,signal)=>this.hub.ensureRun(model.provider,model.id,session,signal),
       managedWorkerGpu: model=>!!this.hub.route(model.provider,model.id),
-      resumeImageGpu: (session,signal) => this.hub.ensureRun('local-qwen4','qwen4-35b-a3b',session,signal),
+      resumeImageGpu: (session,signal,modelID) => this.hub.ensureRun('local-qwen4',modelID,session,signal),
       promptProgress: model => this.hub.route(model.provider, model.id)?.promptProgress === 'prompt-progress-v1',
       modelSlots: this.modelSlots, goalWakes: this.goalWakes,
       workshopBroker:this.config.broker.kind==='none'?undefined:this.config.broker,

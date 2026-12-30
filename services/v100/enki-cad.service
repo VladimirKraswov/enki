@@ -1,0 +1,18 @@
+[Unit]
+Description=CAD Engineer on demand (loopback only)
+After=network.target
+ConditionPathExists=/run/gpu-switch/image-owner
+
+[Service]
+Type=simple
+User=vladimir
+WorkingDirectory=/home/vladimir/freecad-agent
+ExecStart=/home/vladimir/freecad-agent/build/bin/llama-server --host 127.0.0.1 --port 8082 --alias cad-engineer --model Qwen3.8-27B-UD-Q6_K.gguf --lora FreeCAD-Agent-27B-lora.gguf --ctx-size 32768 --parallel 1 --n-gpu-layers 99 --batch-size 512 --ubatch-size 128 --jinja --reasoning on --sleep-idle-seconds 900 --cache-ram 0 --no-webui --offline
+Restart=no
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+Environment=CUDA_CACHE_DISABLE=1
+TimeoutStopSec=45
+MemoryMax=32G

@@ -21,7 +21,7 @@ export function chatPickerSections(available: PickerModel[], providers: Provider
     const p = providers.find(p => p.id === m.providerID);
     const route = `${m.providerID}/${m.modelID}`;
     const gpu = route === 'local-glimmer/muse-glimmer-1.5-30b-nvfp4' || route === 'local-qwen/qwen38-flash-next' ? 'RTX 5090'
-      : route === 'local-qwen4/qwen4-35b-a3b' ? 'Tesla V100' : null;
+      : ['local-qwen4/qwen4-35b-a3b','local-qwen4/cad-engineer'].includes(route) ? 'Tesla V100' : null;
     const section = gpu ? `Локальные · ${gpu}` : m.providerID === 'kz-codex' ? 'Codex · прокси'
       : m.providerID === 'hub-grok' ? 'Grok · xAI' : m.providerID === 'deepseek' ? 'DeepSeek' : m.providerID === 'kimi-coding' ? 'Kimi Coding'
       : `${m.section} · ${p?.name || m.providerID}`;

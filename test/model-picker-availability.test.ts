@@ -29,6 +29,7 @@ it('separates physical GPUs and proxy, keeps DeepSeek diagnostic rows out of run
   const ids=providers.map(p=>p.id), runnable=availablePickerModels(providers,ids,p=>p.startsWith('local-'));
   expect(runnable).toHaveLength(4);
   const menu=chatPickerSections(runnable,providers,ids);
+  expect(chatPickerSections([{providerID:'local-qwen4',modelID:'cad-engineer',label:'CAD-инженер',detail:''}],[],[])[0].section).toBe('Локальные · Tesla V100');
   expect(menu.map(m=>m.section)).toEqual(['Локальные · RTX 5090','Локальные · RTX 5090','Локальные · Tesla V100','DeepSeek','DeepSeek','Codex · прокси']);
   expect(menu[3]).toMatchObject({disabled:true,detail:'Нет доступных средств'});
   expect(menu[4].disabled).toBe(true);expect(menu[5].detail).not.toContain('оборудование');

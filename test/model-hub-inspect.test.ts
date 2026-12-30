@@ -33,6 +33,21 @@ it('a check of a failed loader is a read-only inspect: terminal error shown, not
   expect(paths(api)).toEqual(['catalog', 'inspect']);
 });
 
+it('CAD idle evicts a stale V100 resident without loading either model',async()=>{
+  vi.useFakeTimers();
+  const cad={...route,providerID:'local-qwen4',service:'v100-images',modelID:'cad-engineer',target:'cad-engineer'};
+  let status=state('ready',{active_model:cad.target,target_model:cad.target});
+  const api=transport(()=>status,()=>({schema:1,routes:[cad]}));
+  const hub=new HubModelServices(api);hub.start();
+  await vi.advanceTimersByTimeAsync(10);
+  expect(hub.mismatch(cad.providerID,cad.modelID,'pi')).toBeUndefined();
+  status=state('unloaded',{target_model:null});
+  await vi.advanceTimersByTimeAsync(3500);
+  expect(hub.mismatch(cad.providerID,cad.modelID,'pi')?.target).toBe('unloaded');
+  expect(paths(api)).toEqual(['catalog','inspect','inspect']);
+  hub.dispose();
+});
+
 it('ready and not-yet-ready checks still only inspect', async () => {
   const ready = transport(() => state('ready'));
   await new HubModelServices(ready).check(route.providerID, route.modelID, 'pi');

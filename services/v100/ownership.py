@@ -39,7 +39,36 @@ def stopped():
     return subprocess.check_output(['systemctl','show','lapilli.service','-p','ActiveState','--value'],text=True,timeout=5).strip() in ('inactive','failed')
 
 
+CAD_API = 'http://127.0.0.1:8082'
+CAD_UNIT = 'enki-cad.service'
+
+
+def cad_running():
+    state = subprocess.check_output(['systemctl','show',CAD_UNIT,'-p','ActiveState','--value'],
+                                    text=True,timeout=5).strip()
+    return state not in ('inactive','failed')
+
+
+def cad_control(action):
+    subprocess.run(['sudo','-n','/usr/bin/systemctl',action,CAD_UNIT],check=True,timeout=60)
+
+
 def status():
+    s = base_status()
+    if cad_running():
+        s['mode'] = 'safe/transition'
+        # Cached properties and model list do not wake an idle llama-server.
+        if s['llm_asleep'] and not s['image']['open']:
+            props = call(CAD_API+'/props',timeout=2)
+            if props.get('is_sleeping') is True:
+                s['mode'] = 'cad-idle'
+            elif (props.get('is_sleeping') is False and
+                  call(CAD_API+'/v1/models',timeout=2)['data'][0]['id']=='cad-engineer'):
+                s['mode'] = 'cad'
+    return s
+
+
+def base_status():
     gate=call(IMAGE+'/gpu-switch/gate')
     try:
         m=call(LLM+'/v1/models')['data'][0]
@@ -61,17 +90,57 @@ def wait_for(predicate, seconds, message):
     raise RuntimeError(message)
 
 
+def start_cad(s):
+    call(IMAGE+'/gpu-switch/gate',{'action':'close'})
+    try:
+        wait_for(lambda:call(IMAGE+'/gpu-switch/gate')['idle'],300,'Image queue still busy')
+        call(IMAGE+'/gpu-switch/gate',{'action':'offload'})
+        IMAGE_OWNER.touch()
+        if not s['llm_asleep'] and call(LLM+'/sleep',{},timeout=150).get('status')!='asleep':
+            raise RuntimeError('LLM sleep refused')
+        wait_for(lambda:gpu()['used_mib']<1500,90,'VRAM still in use')
+        ready=base_status()
+        if not ready['llm_asleep'] or ready['image']['open'] or not ready['image']['idle']:
+            raise RuntimeError('Exclusive GPU ownership not confirmed')
+        if ready['ram']['available_mib']<8192:
+            raise RuntimeError('Insufficient memory for CAD')
+        cad_control('start')
+        def confirmed():
+            if not cad_running():
+                raise RuntimeError('CAD service stopped during startup')
+            try:
+                return status()['mode']=='cad'
+            except (OSError,RuntimeError,KeyError,IndexError):
+                return False
+        wait_for(confirmed,180,'CAD startup timed out')
+    except Exception:
+        if cad_running():
+            cad_control('stop')
+        if base_status()['llm_asleep']:
+            if gpu()['used_mib']<1500 or s['image']['open']:
+                call(IMAGE+'/gpu-switch/gate',{'action':'open'})
+        else:
+            IMAGE_OWNER.unlink(missing_ok=True)
+        raise
+
+
 def switch(target):
-    if target not in ('llm','image'): raise ValueError('mode must be llm or image')
+    if target not in ('llm','image','cad'): raise ValueError('unknown GPU owner')
     if not LOCK.acquire(blocking=False): raise RuntimeError('another transition is in progress')
     start=time.monotonic()
     try:
         s=status()
         if s['mode']==target:
-            if target=='image': IMAGE_OWNER.touch()
+            if target in ('image','cad'): IMAGE_OWNER.touch()
             else: IMAGE_OWNER.unlink(missing_ok=True)
             return dict(s,seconds=0,changed=False)
-        if target=='image':
+        if cad_running():
+            cad_control('stop')
+            wait_for(lambda:not cad_running() and gpu()['used_mib']<1500,45,'CAD did not release GPU')
+            s=base_status()
+        if target=='cad':
+            start_cad(s)
+        elif target=='image':
             # The warm image cache already occupies RAM on subsequent switches.
             if s['ram']['total_mib']<90000 or s['ram']['available_mib']<16000:
                 raise RuntimeError('Insufficient RAM headroom for safe dual-model residency')

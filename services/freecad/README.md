@@ -7,6 +7,14 @@ Inspector не запускает FreeCAD, не открывает сетево�
 приложения Enki. Проверенная связка: FreeCAD 1.1.4 на macOS, клиент и addon
 `freecad-mcp` 0.1.31, addon protocol 1, Python MCP SDK 2.3.0.
 
+## CAD-инженер
+
+`local-qwen4/cad-engineer` — отдельная текстовая модель на общем ресурсе `v100-images`, не вариант Qwen4. Маршрут Hub: `manualLoad`, идентичная привязка ID. [Служба](../v100/enki-cad.service) без автозапуска: llama.cpp 2f90a7aabacd3f91af8b36eac0fc86806883a325 (CUDA sm_70), [база UD-Q6_K](https://huggingface.co/unsloth/Qwen3.8-27B-GGUF/tree/4af51b3542f775b0a8e4b310bfb3f17e01c306c9), [GGUF LoRA](https://huggingface.co/Yas1n/FreeCAD-Agent-27B/tree/20950efcb6dd48e3028b22b7af81ab2954aa6006). Переключение только через Hub. После 900 секунд без инференса движок засыпает, для загрузки снова выбрать явно. При смене владельца GPU CAD-сервис останавливается. Веса не входят в приложение.
+
+Поиск Runtime — до четырёх локальных карточек по взвешенным терминам. `cad_search` работает без GUI. Карточки содержат методики и ссылки на источники, не лицензионные таблицы и не реальные калибровки. Для сборки шести пакетов в новый каталог: `python3 services/freecad/skill_pack.py OUTPUT`; подключайте только проверенные пакеты. `limit_fit` и `flange_check` считают размеры. `check_solid` проверяет объект в его рамке. `build_flange` создаёт новые временные FCStd и STEP в отдельном процессе FreeCAD на macOS, не исполняет пользовательский код. До копирования в проект сверить требования и отсутствие конфликтов имён.
+
+Проверка stdio: `python services/freecad/tests/offline_mcp.py /absolute/path/server.py --build` из venv. Запуск под Python FreeCAD с `PYTHONPATH` его каталога lib: `python services/freecad/bench.py NEW_DIRECTORY` (30 контрольных случаев), `--dataset` (500 вариантов двух близких семейств). `verified.jsonl` содержит только прошедшие проверки эталоны и хеши. Это не траектории обучения и не результаты модели. Не открывайте произвольные скрипты из ответов модели в процессе пользователя.
+
 ## Подключение
 
 1. Установите соответствующий addon в FreeCAD и запустите его RPC на loopback.
@@ -15,7 +23,7 @@ Inspector не запускает FreeCAD, не открывает сетево�
    Используйте абсолютный путь к Python из этого окружения.
 3. Сохраните копию прежнего `enki_cad.py`, если он есть. Установите новый файл
    из этого каталога в папку макросов, которую возвращает `FreeCAD.getUserMacroDir(True)`.
-   Установите `server.py` в отдельный постоянный каталог вне документов проекта.
+   Установите `server.py`, `engineering.py`, `bench.py`, `enki_cad.py` и [cad-library.json](../../src-tauri/resources/agent/src/policy/cad-library.json) в один отдельный каталог вне документов проекта. Inspector 1.2 требует helper 1.3.
    Будущий процесс Inspector прочитает обновлённый сервер; уже работающий процесс
    не меняется до штатного переподключения. Helper обновляется при несовпадении версии.
 4. В [настройках MCP Enki](../../docs/CAPABILITIES.md) подключите сервер

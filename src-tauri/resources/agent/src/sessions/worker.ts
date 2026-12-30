@@ -63,7 +63,7 @@ export interface WorkerDeps {
   yieldImageGpu?(session:string):Promise<void>;
   managedWorkerGpu?(model:SdkModel):boolean;
   resumeWorkerGpu?(model:SdkModel,session:string,signal:AbortSignal):Promise<void>;
-  resumeImageGpu?(session:string,signal:AbortSignal):Promise<void>;
+  resumeImageGpu?(session:string,signal:AbortSignal,modelID:string):Promise<void>;
   /** FIFO tracking of single-slot model services: lets a chat honestly say
    * "the model is answering another chat" instead of going silent. */
   modelSlots?: ModelSlotQueue;
@@ -349,7 +349,7 @@ export class SessionWorker {
         async beforeSend(model, signal){
           if(!yielded)return;
           await yielded;
-          if(model.provider==='local-qwen4')await deps.resumeImageGpu!(record.id,signal);
+          if(model.provider==='local-qwen4')await deps.resumeImageGpu!(record.id,signal,model.id);
           else if(deps.resumeWorkerGpu)await deps.resumeWorkerGpu(model,record.id,signal);
           yielded=undefined;
         },

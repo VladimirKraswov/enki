@@ -12,6 +12,8 @@ from gateway import Handler, Refusal, Server
 MODEL = 'qwen4-35b-a3b'
 ENGINE = 'Qwen4-35B-A3B'
 IMAGE = 'comfyui'
+CAD = 'cad-engineer'
+MODES = {MODEL:'llm', IMAGE:'image', CAD:'cad'}
 
 
 def local(port, path, data=None):
@@ -29,6 +31,8 @@ def local(port, path, data=None):
 
 def resident():
     s = local(8090, '/status')
+    if s['mode'] in ('cad','cad-idle') and s['llm_asleep'] and not s['image']['open']:
+        return CAD if s['mode']=='cad' else 'unloaded'
     if s['mode'] == 'image' and s['llm_asleep'] and s['image']['open']:
         return IMAGE
     if s['mode'] == 'llm' and s['llm_loaded'] and not s['llm_asleep'] and not s['image']['open']:
@@ -39,8 +43,12 @@ def resident():
 
 
 class Manager:
-    port = 8080
-    models = {MODEL: {'agents': ['pi'], 'context_window': 1048576}}
+    models = {MODEL: {'agents': ['pi'], 'context_window': 1048576},
+              CAD: {'agents': ['pi'], 'context_window': 32768}}
+
+    @property
+    def port(self):
+        return self.route.port
 
     def __init__(self, control, inference):
         if min(len(control), len(inference)) < 32 or control == inference:
@@ -48,6 +56,7 @@ class Manager:
         self.token, self.inference = control, inference
         self.lock = threading.RLock()
         self.active = 0
+        self.route = threading.local()
         self.pending = self.failed = None
         self.operation = str(uuid.uuid4())
         self.started = time.monotonic()
@@ -58,15 +67,20 @@ class Manager:
                 current = None if self.pending else resident()
             except Exception:
                 current = None
+            idle = current == 'unloaded'
+            if idle:
+                current = None
             failed = self.failed and self.failed != current
             phase = 'loading' if self.pending else 'failed' if failed or not current else 'ready'
+            if idle and not failed:
+                phase = 'unloaded'
             return dict(schema=1, operation_id=self.operation, phase=phase, ready=phase == 'ready',
                         active_model=current, target_model=self.pending or self.failed or current,
                         elapsed_seconds=round(time.monotonic()-self.started, 1), active_requests=self.active,
                         error='Switch failed' if phase == 'failed' else None, loader=None)
 
     def select(self, target, agent):
-        if target not in (MODEL, IMAGE) or agent != 'pi':
+        if target not in MODES or agent != 'pi':
             raise Refusal(403, 'Unsupported selection')
         with self.lock:
             if self.pending or self.active:
@@ -83,7 +97,7 @@ class Manager:
     def switch(self, target):
         ok = False
         try:
-            local(8090, '/switch', {'mode': 'image' if target == IMAGE else 'llm'})
+            local(8090, '/switch', {'mode': MODES[target]})
             ok = resident() == target
         except Exception:
             pass
@@ -95,14 +109,16 @@ class Manager:
     @contextmanager
     def lease(self, model, agent):
         with self.lock:
-            if model != MODEL or agent != 'pi' or self.snapshot()['active_model'] != MODEL:
-                raise Refusal(409, 'Qwen4 is not resident. Select it explicitly in Enki.')
+            if model not in self.models or agent != 'pi' or self.snapshot()['active_model'] != model:
+                raise Refusal(409, 'Model is not resident. Select it explicitly in Enki.')
+            self.route.port = 8082 if model == CAD else 8080
             self.active += 1
         try:
             yield
         finally:
             with self.lock:
                 self.active -= 1
+                del self.route.port
 
 
 class PrivateHandler(Handler):
@@ -126,7 +142,8 @@ class PrivateHandler(Handler):
         if self.path in ('/v1/model-control/status', '/v1/model-control/catalog'):
             return super().do_GET()
         if self.path == '/v1/models':
-            return self.json(200, {'object':'list','data':[{'id':MODEL,'context_length':1048576,'limit':{'output':65536}}]})
+            return self.json(200, {'object':'list','data':[{'id':MODEL,'context_length':1048576,'limit':{'output':65536}},
+                {'id':CAD,'context_length':32768,'limit':{'output':8192}}]})
         self.json(404, {})
 
     def do_POST(self):
@@ -145,7 +162,12 @@ class PrivateHandler(Handler):
 
     def proxy(self, raw, watch_disconnect=False):
         body = json.loads(raw)
-        body['model'] = ENGINE
+        if body['model'] == CAD:
+            # Pin the adapter and the server's template, including for direct clients.
+            for key in ('lora','adapters','chat_template','chat_template_kwargs'):
+                body.pop(key,None)
+        else:
+            body['model'] = ENGINE
         del self.headers['Authorization']
         return super().proxy(json.dumps(body, ensure_ascii=False).encode(), watch_disconnect)
 

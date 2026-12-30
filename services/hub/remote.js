@@ -1007,16 +1007,17 @@ async function observeGpu(){
     const s=await gpuRequest('inspect',{...model,agent:'pi'});
     if(!current()||switchingGpu)return;
     if(s.ready&&s.active_model===model.modelID){gpuFailure=null;box.hidden=true;return;}
-    const active=availableModels().find(m=>m.modelID===s.active_model&&['local-qwen','local-glimmer'].includes(m.providerID));
+    const active=availableModels().find(m=>m.modelID===s.active_model&&['local-qwen','local-glimmer','local-qwen4'].includes(m.providerID));
     const name=s.active_model==='comfyui'?'ComfyUI · изображения':active?.name||s.active_model||'переключение';
     const failed=s.phase==='failed'||(gpuFailure?.selection===selection&&gpuFailure.key===key);
     const wanted=$('model').selectedOptions[0]?.textContent||model.modelID;
     const label=failed?`Не удалось загрузить ${wanted}. ${s.active_model?'Сейчас на GPU: '+name+'. ':''}Повторите загрузку или выберите другую модель.`:
+      s.phase==='unloaded'?`Модель выгружена. Загрузить ${wanted}?`:
       s.ready?`Сейчас на GPU: ${name}. Загрузить ${wanted}?`:'Подготовка GPU: '+(s.target_model||name);
     box.classList.toggle('gpu-failed',!!failed);
     if(!box.hidden&&box.dataset.model===key&&box.dataset.label===label)return;
     box.dataset.model=key;box.dataset.label=label;box.hidden=false;box.replaceChildren(el('div','',label));
-    if(s.ready||s.phase==='failed')box.append(button(failed?'Повторить загрузку':'Да, загрузить',async()=>{
+    if(s.ready||s.phase==='failed'||s.phase==='unloaded')box.append(button(failed?'Повторить загрузку':'Да, загрузить',async()=>{
       if(!current()||switchingGpu)return;
       switchingGpu=true;gpuFailure=null;let ticket;
       try{

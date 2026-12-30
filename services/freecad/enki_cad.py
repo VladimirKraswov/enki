@@ -17,7 +17,7 @@ import shutil
 from datetime import datetime
 from typing import Any
 
-__version__ = "1.2"
+__version__ = "1.3"
 
 
 def _freecad():
@@ -253,6 +253,30 @@ def fit_report(name: Any = None, body_name: str = "Body",
         "common_reliable": common is not None and common_error is None,
         "note": "Lip depth is a Z measurement; common is only supporting evidence.",
     }
+
+
+def check_solid(name, obj_name, xyz_mm, tolerance_mm, solids=1):
+    """Inspect without recomputing or changing a user document."""
+    import math
+    if (len(xyz_mm) != 3 or solids < 1 or not all(math.isfinite(v) and v > 0
+            for v in [*xyz_mm, tolerance_mm])):
+        raise ValueError('Invalid shape requirements')
+    obj = document(name).getObject(obj_name)
+    shape = getattr(obj, 'Shape', None)
+    if shape is None or shape.isNull():
+        return {'ok': False, 'reason': 'missing or null shape'}
+    state = list(obj.State)
+    if not shape.isValid():
+        return {'ok': False, 'reason': 'invalid shape', 'state': state}
+    box = shape.BoundBox
+    actual = [box.XLength, box.YLength, box.ZLength]
+    errors = [abs(a-b) for a, b in zip(actual, xyz_mm)]
+    count = len(shape.Solids)
+    volume = shape.Volume
+    return dict(ok=all(e <= tolerance_mm for e in errors) and count == solids and
+                math.isfinite(volume) and volume > 0 and not {'Invalid','Touched','Error','Recompute'} & set(state),
+                state=state, xyz_mm=actual, errors_mm=errors, solids=count,
+                volume_mm3=volume, area_mm2=shape.Area)
 
 
 def json_report(value: Any) -> str:
