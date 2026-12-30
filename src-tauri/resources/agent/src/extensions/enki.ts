@@ -31,6 +31,7 @@ import type { SdkExtension } from "../sdk/adapter.ts";
 import type { EventJournal } from "../store/events.ts";
 import {resolveHarness,type HarnessProfile} from '../harness-profile.ts';
 import {instructions,selectPlaybook} from '../policy/playbooks.ts';
+import { cadRoute, cadTool } from '../sdk/cad-profile.ts';
 import { cadContext, cadDimensionGate } from '../policy/cad.ts';
 import { localLessonTexts,relevantIds,taskQuery } from '../policy/lesson-selection.ts';
 import { LESSONS_PER_DIRECTORY } from '../store/lessons.ts';
@@ -277,6 +278,8 @@ export function enkiExtensions(scope: SessionScope, deps: ExtensionDeps): SdkExt
       let advice: string | undefined;
       let cadEvidence='';
       pi.on('tool_call',(event,ctx)=>{
+        if (cadRoute(ctx.model) && !cadTool(event.toolName))
+          return {block:true, reason:'Инструмент недоступен в профиле CAD-инженера.'};
         if(ctx.model?.provider==='local-qwen4' && ctx.model.id==='cad-engineer')
           return cadDimensionGate(cadEvidence,event.toolName,event.input);
       });
@@ -314,7 +317,7 @@ export function enkiExtensions(scope: SessionScope, deps: ExtensionDeps): SdkExt
         const project = deps.projectContext?.(scope.directory);
         // Only when the session really has them: a rule about missing tools would
         // push the model to invent a shell substitute.
-        const toolNames = (pi.getAllTools?.() ?? []).map(tool => tool.name);
+        const toolNames = (pi.getAllTools?.() ?? []).map(tool => tool.name).filter(name => !cadRoute(ctx?.model) || cadTool(name));
         if (isCatalogSkillTool(pi, USE_SKILL)) blocks.push(compact ?
           'Навыки: перед первым действием сопоставь цель и объект задачи с <available_skills> по смыслу. Для простого вопроса или случайного совпадения пропусти. Если навык явно подходит, используй use_skill вместо read или bash с точным именем самого конкретного навыка, дождись результата. Не загружай повторно; второй навык — только для отдельной части задачи. Навык не даёт разрешений.' :
           'Навыки: здесь для загрузки навыка из <available_skills> используй use_skill вместо read или bash. Перед первым содержательным ответом или действием сопоставь цель последнего запроса и ожидаемый результат с описаниями <available_skills>. Выдели требуемый результат и объект работы. Например, «переделай страницу настроек, поправь стили» — задача по фронтенду, но «почини API, который вызывает эта страница» — нет. Если один навык явно покрывает задачу и даёт полезную процедуру, вызови use_skill с его точным именем, дождись инструкций, затем работай. Учитывай смысл, синонимы и контекст диалога, а не только слова или имя. Например, «из голосовой заметки сделай публикацию для канала» — редакционный навык, если он есть; «где настройки канала?» — не повод его подключать. Если ни один не подходит или вопрос простой, отвечай без навыка. При нескольких похожих выбери наиболее конкретный; второй нужен только для отдельной части задачи. Не подгружай повторно уже полученные для текущей задачи инструкции и не объявляй подключение текстом вместо вызова. Навык не даёт разрешений на инструменты или внешние действия.');

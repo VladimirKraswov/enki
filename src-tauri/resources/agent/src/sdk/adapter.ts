@@ -57,7 +57,8 @@ import {recoverLocalSummary} from './summary-recovery.ts';
 import { flashNextPayload } from './flash-next-profile.ts';
 import { glimmerPayload } from './glimmer-profile.ts';
 
-const localInferencePayload = (model: Model<Api>, payload: unknown) => glimmerPayload(model, flashNextPayload(model, payload));
+import { cadPayload, cadRoute, cadTool } from './cad-profile.ts';
+const localInferencePayload = (model: Model<Api>, payload: unknown) => cadPayload(model, glimmerPayload(model, flashNextPayload(model, payload)));
 
 export type SdkSession = AgentSession;
 export type SdkSessionRuntime = AgentSessionRuntime;
@@ -863,11 +864,12 @@ export interface SessionContextEstimate {
 
 /** What the NEXT request carries, from bounded public SDK data only. Throws
  * when no finite estimate exists; unknown must never mean "fits". */
-export function estimateSessionContext(session: SdkSession): SessionContextEstimate {
+export function estimateSessionContext(session: SdkSession, target: {provider:string; id:string; api:string} | undefined = session.model): SessionContextEstimate {
   const raw = session.getContextUsage()?.tokens;
   const usage = typeof raw === "number" && Number.isFinite(raw) && raw >= 0 ? raw : null;
   const system = Math.ceil((session.systemPrompt ?? "").length / 4);
-  const active = new Set(session.getActiveToolNames());
+  const names = session.getActiveToolNames();
+  const active = new Set(cadRoute(target) ? names.filter(cadTool) : names);
   const tools = session.getAllTools().filter(tool => active.has(tool.name))
     .reduce((sum, tool) => sum + Math.ceil(JSON.stringify({ name: tool.name, description: tool.description, parameters: tool.parameters }).length / 4), 0);
   // SDK 1.8 persists the system transcript, but its current prompt and

@@ -1,3 +1,7 @@
+# TASK — 2.0.352
+
+CAD: scoped tool projection at preflight, after compaction/reset and on the wire. No printer tools in CAD, no FDM cards or skill group. SDK fixture reproduced oversized input before fix; bounded payload, transition/reset suites and FreeCAD unit tests passed. No live GPU switch.
+
 # TASK — 2.0.351
 
 CAD: LoRA plus matching multimodal projector, Hub text/image and independent local drawing reviewer. Inspector 1.4: linked assemblies, BOM, interference and insertion checks, bounded access repair history, sourced envelopes and screening solvers. Verified synthetic drawing with both models, isolated stdio and FreeCAD round trips. No claim of general 3D CFD, continuous collision proof or measured fit.

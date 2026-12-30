@@ -13,6 +13,7 @@ import { visualWindow } from '../policy/visual-window.ts';
 import { dictationContext } from "../policy/dictation.ts";
 import { WorkProgress } from '../policy/work-progress.ts';
 import {resolveHarness} from '../harness-profile.ts';
+import { compactForTarget } from '../sdk/cad-profile.ts';
 import { TaskState, taskExtension, type TaskScope } from '../policy/task-state.ts';
 import { FinishGoal, finishGoalExtension, goalObjective, goalLimit } from '../policy/finish-goal.ts';
 import {
@@ -1072,8 +1073,8 @@ export class SessionWorker {
     });
   }
 
-  private contextEstimate(compacted: boolean): SessionContextEstimate {
-    try { return estimateSessionContext(this.session); }
+  private contextEstimate(compacted: boolean, target?: SdkModel): SessionContextEstimate {
+    try { return estimateSessionContext(this.session, target); }
     catch (error) {
       throw new ContextTransitionError("estimate_unavailable", `${error instanceof Error ? error.message : String(error)} История сохранена, модель не переключена.`, ["retry", "new_session_handoff"], compacted);
     }
@@ -1189,7 +1190,7 @@ export class SessionWorker {
     const budget = targetBudget(targetModel, options.budget);
     const incoming = promptTokens(options.input);
     result.limit = budget.limit;
-    const before = this.contextEstimate(false);
+    const before = this.contextEstimate(false, targetModel);
     result.tokensBefore = before.tokens; result.tokensAfter = before.tokens;
     const fits = before.tokens + incoming <= budget.limit;
     if (!fits) reveal();
@@ -1209,7 +1210,7 @@ export class SessionWorker {
     // context via a real SDK compaction entry with a self keep-marker, so
     // nothing before it is replayed. Then the ordinary fit gate re-checks.
     if (options.resetContext) {
-      this.applyContextReset(name, before.tokens, incoming, budget.limit, result, progress, fenced);
+      this.applyContextReset(targetModel, name, before.tokens, incoming, budget.limit, result, progress, fenced);
       return;
     }
     if (!source || !sourceRef)
@@ -1222,7 +1223,7 @@ export class SessionWorker {
       // permanently unusable ("запрос не отправлен"); the honest recovery is the
       // context reset: the transcript stays on screen and on disk, the model
       // simply stops receiving it.
-      this.applyContextReset(name, before.tokens, incoming, budget.limit, result, progress, fenced);
+      this.applyContextReset(targetModel, name, before.tokens, incoming, budget.limit, result, progress, fenced);
       result.autoReset = true;
       return;
     }
@@ -1247,7 +1248,7 @@ export class SessionWorker {
         await this.session.setModel(next); fenced();
       }
       progress("summarizing", { model: ref, tokens: before.tokens });
-      return this.session.compact();
+      return compactForTarget(this.session, targetModel, budget.limit - irreducible);
     };
     let compaction: Awaited<ReturnType<SdkSession["compact"]>> | undefined;
     if (!problem) {
@@ -1276,7 +1277,7 @@ export class SessionWorker {
       if (choice === "reset") {
         // The user chose the free path in the chat question itself: no
         // summarization anywhere, reset the model context and switch.
-        this.applyContextReset(name, before.tokens, incoming, budget.limit, result, progress, fenced);
+        this.applyContextReset(targetModel, name, before.tokens, incoming, budget.limit, result, progress, fenced);
         return;
       }
       if (!choice) {
@@ -1306,7 +1307,7 @@ export class SessionWorker {
     progress("verifying", { model: summaryRef });
     // SDK usage is null right after compaction; the bounded message estimate
     // (and the SDK's own estimate, whichever is larger) decides the fit.
-    const after = this.contextEstimate(true);
+    const after = this.contextEstimate(true, targetModel);
     const reported = compaction.estimatedTokensAfter;
     const tokensAfter = Math.max(after.tokens, typeof reported === "number" && Number.isFinite(reported) ? reported : 0);
     result.tokensAfter = tokensAfter;
@@ -1320,7 +1321,7 @@ export class SessionWorker {
    * self keep-marker and NO model inference. The full transcript stays in
    * the chat file and on screen; nothing of it is replayed to the model.
    * The fresh context is re-checked against the target before it is selected. */
-  private applyContextReset(name: string, tokensBefore: number, incoming: number, limit: number,
+  private applyContextReset(targetModel: SdkModel, name: string, tokensBefore: number, incoming: number, limit: number,
     result: TransitionResult, progress: (phase: ContextTransitionPhase, extra?: Record<string, unknown>) => void, fenced: () => void): void {
     const leafId = this.session.sessionManager.getLeafId();
     if (leafId) {
@@ -1333,7 +1334,7 @@ export class SessionWorker {
       fenced();
     }
     result.compacted = true;
-    const after = this.contextEstimate(true);
+    const after = this.contextEstimate(true, targetModel);
     result.tokensAfter = after.tokens;
     progress("verifying", { reset: true, tokens: after.tokens, limit });
     if (after.tokens + incoming > limit)

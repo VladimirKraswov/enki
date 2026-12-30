@@ -160,5 +160,5 @@ def register(mcp):
             except (subprocess.SubprocessError,OSError,sqlite3.Error) as exc:
                 raise ToolError('Local dependency, timeout or storage error. No result confirmed.') from exc
         return invoke
-    for tool in (review_drawing,repair_history,crank_assembly,mechanism_assembly,component_lookup,beam_check,thermal_check,duct_cfd,manufacturing_check):
+    for tool in (review_drawing,repair_history,crank_assembly,mechanism_assembly,component_lookup,beam_check,thermal_check,duct_cfd):
         mcp.tool()(guarded(tool))
