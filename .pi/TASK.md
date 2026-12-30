@@ -1,3 +1,7 @@
+# TASK — 2.0.351
+
+CAD: LoRA plus matching multimodal projector, Hub text/image and independent local drawing reviewer. Inspector 1.4: linked assemblies, BOM, interference and insertion checks, bounded access repair history, sourced envelopes and screening solvers. Verified synthetic drawing with both models, isolated stdio and FreeCAD round trips. No claim of general 3D CFD, continuous collision proof or measured fit.
+
 # TASK — 2.0.350
 
 Inspector engineer_part plans and verifies six closed parametric families. FreeCAD matrix 6×50 plus negative pitch, installed stdio, one live isolated Pi SDK + V100 CAD + MCP adapter trial with fixture checking args; restored Qwen4. Runtime numeric gate tested separately. Not an autonomous manufacturing certification or 300 model trials.

@@ -27,7 +27,9 @@ import design
 import hashlib
 import shutil
 
-SERVER_VERSION = "1.3"
+import workshop
+
+SERVER_VERSION = "1.4"
 HELPER_VERSION = "1.3"
 ADDON_VERSION = "0.1.31"
 PROTOCOL_VERSION = 1
@@ -301,6 +303,8 @@ def file_info(path: str) -> dict[str, Any]:
         "mtime": __import__("datetime").datetime.fromtimestamp(stat.st_mtime).isoformat(timespec="seconds"),
     }
 
+
+workshop.register(mcp)
 
 if __name__ == "__main__":
     mcp.run(transport="stdio")
