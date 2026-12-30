@@ -2,8 +2,8 @@
 
 Inspector — дополнительный локальный MCP-сервер. Он даёт компактное описание
 модели, измерение посадки, сводку по вершинам, явные резервные копии и сохранение.
-Моделирование остаётся в [основном FreeCAD MCP](https://github.com/neka-nat/freecad-mcp).
-Inspector не запускает FreeCAD, не открывает сетевой порт и не входит в комплект
+Произвольное моделирование остаётся в [основном FreeCAD MCP](https://github.com/neka-nat/freecad-mcp).
+Inspector запускает только фиксированные генераторы в отдельном процессе FreeCAD Python, не открывает сетевой порт и не входит в комплект
 приложения Enki. Проверенная связка: FreeCAD 1.1.4 на macOS, клиент и addon
 `freecad-mcp` 0.1.31, addon protocol 1, Python MCP SDK 2.3.0.
 
@@ -15,6 +15,12 @@ Inspector не запускает FreeCAD, не открывает сетево�
 
 Проверка stdio: `python services/freecad/tests/offline_mcp.py /absolute/path/server.py --build` из venv. Запуск под Python FreeCAD с `PYTHONPATH` его каталога lib: `python services/freecad/bench.py NEW_DIRECTORY` (30 контрольных случаев), `--dataset` (500 вариантов двух близких семейств). `verified.jsonl` содержит только прошедшие проверки эталоны и хеши. Это не траектории обучения и не результаты модели. Не открывайте произвольные скрипты из ответов модели в процессе пользователя.
 
+## Проверяемое построение
+
+`engineer_part(family, mm, build)` в Inspector 1.3. По умолчанию только план. Поля перечислены в [design.py](design.py): `plate` (4 отверстия), `sleeve`, `tray` (открытый корпус), `angle`, `shaft` с одним буртом, `adapter` с коническим каналом и квадратными фланцами. Геометрия от Z=0 до height, центр по XY. У переходника wall — радиальная стенка, pitch — шаг между осями. `build=true` создаёт отдельные временные файлы: FCStd с таблицей Dimensions, STEP, STL и report.json. Перед выдачей сверить параметры с запросом, перенести в новый каталог проекта и проверить хеши. Встроенный фильтр CAD-инженера сопоставляет числа в текущем запросе и значения явно именованных полей. Это не проверка смысла, не распознавание чертежа и не защита вне конкретного инструмента. При неполном вводе запросить полную спецификацию.
+
+`PYTHONPATH=/Applications/FreeCAD.app/Contents/Resources/lib /Applications/FreeCAD.app/Contents/Resources/bin/python services/freecad/tests/design_matrix.py NEW_DIRECTORY` проверяет 6 × 50 случаев и отрицательный пример с неверным шагом. Валидатор сравнивает габариты и аналитический объём, проверяет проходы и перестроение высоты после открытия, STEP, замкнутость и объём STL. Это регрессия генератора, не независимый экзамен нейросети, проверка зазоров крепежа, прочности или пригодности к печати. Временный HOME изолирует настройки, но это не системный sandbox. Произвольные сценарии не принимаются.
+
 ## Подключение
 
 1. Установите соответствующий addon в FreeCAD и запустите его RPC на loopback.
@@ -23,7 +29,7 @@ Inspector не запускает FreeCAD, не открывает сетево�
    Используйте абсолютный путь к Python из этого окружения.
 3. Сохраните копию прежнего `enki_cad.py`, если он есть. Установите новый файл
    из этого каталога в папку макросов, которую возвращает `FreeCAD.getUserMacroDir(True)`.
-   Установите `server.py`, `engineering.py`, `bench.py`, `enki_cad.py` и [cad-library.json](../../src-tauri/resources/agent/src/policy/cad-library.json) в один отдельный каталог вне документов проекта. Inspector 1.2 требует helper 1.3.
+   Установите `server.py`, `engineering.py`, `bench.py`, `construct.py`, `design.py`, `enki_cad.py` и [cad-library.json](../../src-tauri/resources/agent/src/policy/cad-library.json) в один отдельный каталог вне документов проекта. Inspector 1.3 требует helper 1.3.
    Будущий процесс Inspector прочитает обновлённый сервер; уже работающий процесс
    не меняется до штатного переподключения. Helper обновляется при несовпадении версии.
 4. В [настройках MCP Enki](../../docs/CAPABILITIES.md) подключите сервер

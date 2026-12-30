@@ -31,7 +31,7 @@ import type { SdkExtension } from "../sdk/adapter.ts";
 import type { EventJournal } from "../store/events.ts";
 import {resolveHarness,type HarnessProfile} from '../harness-profile.ts';
 import {instructions,selectPlaybook} from '../policy/playbooks.ts';
-import { cadContext } from '../policy/cad.ts';
+import { cadContext, cadDimensionGate } from '../policy/cad.ts';
 import { localLessonTexts,relevantIds,taskQuery } from '../policy/lesson-selection.ts';
 import { LESSONS_PER_DIRECTORY } from '../store/lessons.ts';
 import { boundSummaryIndex } from '../policy/summary-files.ts';
@@ -275,6 +275,11 @@ export function enkiExtensions(scope: SessionScope, deps: ExtensionDeps): SdkExt
     name: "enki-turn-policy",
     factory: (pi) => {
       let advice: string | undefined;
+      let cadEvidence='';
+      pi.on('tool_call',(event,ctx)=>{
+        if(ctx.model?.provider==='local-qwen4' && ctx.model.id==='cad-engineer')
+          return cadDimensionGate(cadEvidence,event.toolName,event.input);
+      });
       pi.on('session_before_compact', event => { boundSummaryIndex(event.preparation); });
       pi.on("before_agent_start", (event, ctx) => {
         profile=resolveHarness(deps.profiles?.(),ctx?.model?.provider??'',ctx?.model?.id??'');
@@ -296,6 +301,7 @@ export function enkiExtensions(scope: SessionScope, deps: ExtensionDeps): SdkExt
         const blocks = sessionPolicyBlocks(scope.sessionID, scope.directory, scope.workshop(), compact);
         blocks.push('Лимит одного ответа включает рассуждение и аргументы инструментов. Большую правку разбивай на небольшие проверяемые изменения в отдельных вызовах, не переписывай большой файл целиком за один вызов. После обрыва сначала сверь результат последней операции, не повторяй действия вслепую.');
         const cad=cadContext(ctx?.model?.provider,ctx?.model?.id,query);
+        cadEvidence=cad && event.messageType==='user' ? query : '';
         if(cad)blocks.push(cad);
         if(profile.note)blocks.push(`Предпочтение владельца для этой модели, не разрешение на действия: ${JSON.stringify(profile.note)}`);
         const book=profile.review!=='standard'&&selectPlaybook(query);

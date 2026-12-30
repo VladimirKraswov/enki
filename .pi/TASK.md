@@ -1,3 +1,7 @@
+# TASK — 2.0.350
+
+Inspector engineer_part plans and verifies six closed parametric families. FreeCAD matrix 6×50 plus negative pitch, installed stdio, one live isolated Pi SDK + V100 CAD + MCP adapter trial with fixture checking args; restored Qwen4. Runtime numeric gate tested separately. Not an autonomous manufacturing certification or 300 model trials.
+
 # TASK — 2.0.349
 
 CAD Engineer: one V100 route alongside Qwen4, manual selection, native sleep, bounded local CAD retrieval. Live Hub handoff and typed tool output, returned to Qwen4. FreeCAD 1.1.4 oracle: 30 reference and 500 synthetic plate/flange variants, STEP reimport. MCP stdio and Chromium fixtures. No training, no quality score; idle expiry tested with mocks.

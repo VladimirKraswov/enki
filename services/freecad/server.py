@@ -5,8 +5,8 @@ This server is deliberately separate from the upstream freecad-mcp server.
 It exposes the tested enki_cad helper over stdio as ordinary MCP tools, so a
 model does not have to write Python for routine measurements.
 
-It still talks to the official FreeCAD addon XML-RPC endpoint (9875); the
-upstream MCP server remains responsible for modelling tools and execution.
+GUI inspection uses the official addon. Closed parametric families run in
+an isolated headless process; arbitrary execution is not exposed here.
 """
 from __future__ import annotations
 
@@ -23,8 +23,11 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 import engineering
+import design
+import hashlib
+import shutil
 
-SERVER_VERSION = "1.2"
+SERVER_VERSION = "1.3"
 HELPER_VERSION = "1.3"
 ADDON_VERSION = "0.1.31"
 PROTOCOL_VERSION = 1
@@ -127,6 +130,50 @@ def flange_check(width: float, pitch: float, opening: float, hole: float, min_we
 def limit_fit(hole_min: float, hole_max: float, shaft_min: float, shaft_max: float) -> dict[str, Any]:
     """Worst-case diametral and radial clearances from measured or specified limits in mm."""
     return engineering.fit(hole_min, hole_max, shaft_min, shaft_max)
+
+
+@mcp.tool()
+def engineer_part(family: str, mm: dict[str, float], build: bool = False) -> dict[str, Any]:
+    """Plan or build a NEW parametric part. Never invent missing dimensions. Set build=true for verified FCStd, STEP, STL and report in a new temporary directory (macOS FreeCAD); false validates only. mm must have EXACT keys for the family:
+    plate: length width height pitch_x pitch_y bore (4 symmetric through holes, centre spacing)
+    sleeve: diameter height bore (coaxial tube)
+    tray: length width height wall floor (open rectangular box)
+    angle: length width height wall (L section along X)
+    shaft: diameter height shoulder_diameter shoulder_height (shoulder at bottom)
+    adapter: side_a pitch_a opening_a side_b pitch_b opening_b height flange bore wall (square fan flanges, conical duct; wall radial).
+    All dimensions mm. Height always total; bore and openings are diameters. Copy approved temporary results into project separately."""
+    try:
+        spec=design.plan(family,mm)
+    except design.Constraint as exc:
+        raise ToolError(str(exc)[:400]) from exc
+    if not build:
+        return dict(stage='plan',spec=spec)
+    resources=Path('/Applications/FreeCAD.app/Contents/Resources')
+    runner=Path(__file__).resolve().with_name('construct.py')
+    root=Path(tempfile.mkdtemp(prefix='enki-engineer-'))
+    output=root/'result'
+    accepted=False
+    try:
+        run=subprocess.run([str(resources/'bin/python'),str(runner)],cwd=root,
+            env=dict(HOME=str(root),PATH='/usr/bin:/bin',PYTHONNOUSERSITE='1',PYTHONPATH=str(resources/'lib')),
+            input=json.dumps({'family':family,'mm':mm},allow_nan=False),timeout=90,capture_output=True,text=True)
+        if run.returncode:
+            reason=next((line.split(': ',1)[-1] for line in run.stderr.splitlines() if line.startswith('design.Constraint: ')), 'FreeCAD execution or validation failed')
+            raise ToolError(reason[:200]+'. No approved result. Review the specification before retrying.')
+        report=json.loads((output/'report.json').read_text())
+        names={'part.FCStd','part.step','part.stl'}
+        if report['spec']['mm']!=mm or report['spec']['family']!=family or set(report['sha256'])!=names:
+            raise ToolError('Output does not match the requested specification.')
+        for name in names:
+            if hashlib.sha256((output/name).read_bytes()).hexdigest()!=report['sha256'][name]:
+                raise ToolError('Output checksum mismatch.')
+        accepted=True
+        return dict(stage='verified_geometry',temporary=True,directory=str(output),**report)
+    except (OSError,ValueError,KeyError,subprocess.TimeoutExpired) as exc:
+        raise ToolError('Cannot confirm the local FreeCAD build. Check installation or reduce complexity.') from exc
+    finally:
+        if not accepted:
+            shutil.rmtree(root,ignore_errors=True)
 
 
 @mcp.tool()
