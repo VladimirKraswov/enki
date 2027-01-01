@@ -3,7 +3,7 @@ import {form,spokenNumbers} from './numbers';
 // SSML or executable substitutions are accepted in device dictionaries.
 const terms:Record<string,string>={
   Enki:'Энки',OpenAI:'Оупен эй ай',ChatGPT:'Чат джи пи ти',GPT:'Джи пи ти',Grok:'Грок',Codex:'Кодекс',DeepSeek:'Дипсик',Qwen:'Квен',Silero:'Силеро',RHVoice:'Эр эйч войс',GigaAM:'Гига эм',
-  Proxmox:'Проксмокс',Linux:'Линукс',Ubuntu:'Убунту',Windows:'Виндоус',Apple:'Эпл',MacBook:'Макбук',macOS:'мак ос',iPhone:'айфон',NVIDIA:'Энвидиа',FreeCAD:'Фри кад',Blender:'Блендер',GitHub:'Гитхаб',Docker:'Докер',Python:'Пайтон',JavaScript:'Джава скрипт',TypeScript:'Тайп скрипт',
+  Proxmox:'Проксмокс',Linux:'Линукс',Ubuntu:'Убунту',Apple:'Эпл',MacBook:'Макбук',iPhone:'айфон',NVIDIA:'Энвидиа',FreeCAD:'Фри кад',Blender:'Блендер',GitHub:'Гитхаб',Docker:'Докер',Python:'Пайтон',JavaScript:'Джава скрипт',TypeScript:'Тайп скрипт',
   API:'эй пи ай',MCP:'эм си пи',CPU:'си пи ю',GPU:'джи пи ю',VRAM:'видеопамять',RAM:'оперативная память',SSD:'эс эс ди',USB:'ю эс би',TTS:'синтез речи',ASR:'распознавание речи',SSH:'эс эс эйч',HTTP:'эйч ти ти пи',HTTPS:'эйч ти ти пи эс',URL:'адрес',JSON:'джейсон',SQL:'эс кью эл',PDF:'пи ди эф',CAD:'кад',LAN:'локальная сеть',VPN:'ви пи эн',WiFi:'вай фай','Wi-Fi':'вай фай',
 };
 const units:Record<string,string[]>={
