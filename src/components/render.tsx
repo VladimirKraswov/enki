@@ -19,6 +19,7 @@ import type {
 } from "../api/types";
 import { store, useAppState, useAppSelector } from "../state/store";
 const Markdown = lazy(() => import("./Markdown").then(m => ({ default: m.Markdown })));
+import { Speaker } from './Speech';
 import { CopyButton } from "./CopyButton";
 import { sessionSources } from "../state/taskContext";
 import { AttachmentThumbnail, AttachmentViewer } from "./AttachmentViewer";
@@ -406,6 +407,7 @@ export const AssistantTurnView = memo(function AssistantTurnView({sessionId, mes
     {terminal && !last.summary && <ResultLinks session={sessionId} parts={allParts} answer={answerText(parts)} images={turnImageResults(allParts.filter(p=>p.sessionID===sessionId && p.state?.status==='completed')).flatMap(r=>r.images.map(i=>i.url))}/>}
     {terminal && <div className="message-footer turn-footer">
       {!!answerText(parts).trim() && <CopyButton text={answerText(parts)} label={last.summary ? "Копировать сводку" : hasFinal ? "Копировать весь ответ" : "Копировать незавершённый ответ"} compact />}
+      {!!answerText(parts).trim() && <Speaker id={`chat:${sessionId}:${last.id}`} text={answerText(parts)}/>}
       <MessageTimestamp value={last.time.completed!} />
       <details className="turn-details"><summary>Сведения</summary><div>
         {metrics.profiles.length > 0 && <span>{metrics.profiles.join(' → ')}</span>}

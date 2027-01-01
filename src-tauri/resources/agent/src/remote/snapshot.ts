@@ -53,7 +53,7 @@ export function remoteOverview(runtime: Runtime, updates: unknown): Record<strin
   return {
     version: runtime.config.version, instance: runtime.instance, startedAt: runtime.startedAt,
     host: runtime.config.host, hostId: runtime.hostId, platform: process.platform,
-    capabilities: { createProject: true, liveChat: true, attachments: true, remoteImages: true, queueActions: true, scheduleActions:true, projectlessChat:true, moveSession:true },
+    capabilities: { createProject: true, liveChat: true, attachments: true, questionFiles:true, firstFiles:true, providerUsage:true, remoteImages: true, queueActions: true, scheduleActions:true, projectlessChat:true, moveSession:true },
     sessions, statuses: runtime.statuses(null),
     providers: providers(runtime.modelRuntime, null, runtime.modelAccess?.snapshot(), undefined, budgetSettings(runtime.settings())),
     settings, chatRoots:roots, projects: runtime.catalog.directories().filter(directory=>!managedChat(directory,roots)),

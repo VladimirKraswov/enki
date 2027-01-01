@@ -1,6 +1,7 @@
 import { SessionFinder } from './SessionFinder';
 import { conversationWindow } from '../chat/window';
 import { WorkspacePicker } from './WorkspacePicker';
+import { SpeechActions } from './Speech';
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { store, useAppSelector } from '../state/store';
 import type { AppState } from '../state/types';
@@ -246,6 +247,7 @@ function Conversation({ cacheKey }: { cacheKey: string }) {
   // turns were its own.
   const origin = store.handoffOrigin(sessionId);
   return <div className="chat-viewport">
+    <SpeechActions content={contentRef}/>
     {sessionId&&<button ref={findButton} className="finder-open btn ghost" aria-label="Поиск по чату" title="Поиск по чату" aria-expanded={finder} onClick={()=>setFinder(v=>!v)}><Icon name="search" size={16}/></button>}
     {finder&&sessionId&&<SessionFinder sid={sessionId} slot={slot} more={more} loading={historyLoading} error={historyError} onClose={()=>{setFinder(false);findButton.current?.focus();}} onJump={id=>{setFinder(false);store.setUi({revealMessage:{sessionID:sessionId,messageID:id,directory,server:store.state.prefs.workspaceKey??store.state.prefs.endpoint}});}}/>}
     <div className="chat-scroll" ref={scrollRef} onScroll={() => {const direction=controller.current?.onScroll();if(direction&&!following.current)nearEdge.current?.(direction);}} tabIndex={0} aria-label="История чата">

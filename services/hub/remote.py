@@ -13,7 +13,7 @@ import uuid
 from urllib.parse import urlsplit
 
 ID = re.compile(r'^[A-Za-z0-9_.:-]{1,160}$')
-COMMANDS = {'worker.cancel','worker.result','image.read', 'prompt', 'paste', 'stop', 'model.set', 'compact', 'question.reply', 'question.reject',
+COMMANDS = {'queue.edit.files','queue.steer.files','provider.usage','question.reply.files','worker.cancel','worker.result','image.read', 'prompt', 'paste', 'stop', 'model.set', 'compact', 'question.reply', 'question.reject',
             'permission.reply', 'session.create', 'session.move', 'settings.update', 'queue.pause', 'queue.resume',
             'queue.remove', 'queue.hold', 'queue.edit', 'queue.release', 'queue.steer',
             'schedule.read', 'schedule.update', 'schedule.remove', 'schedule.toggle',
@@ -87,7 +87,7 @@ class Remote:
         changed = False
         with self.lock, self.connection() as c:
             # Read-only image receipts are temporary, never session snapshots.
-            c.execute("DELETE FROM remote_commands WHERE device=? AND kind IN ('image.read','schedule.read') AND state IN ('done','error') AND updated<?",(actor['id'],now-600_000))
+            c.execute("DELETE FROM remote_commands WHERE device=? AND kind IN ('image.read','schedule.read','provider.usage') AND state IN ('done','error') AND updated<?",(actor['id'],now-600_000))
             old = c.execute('SELECT payload,revision,detail_revision FROM remote_state WHERE device=?',(actor['id'],)).fetchone()
             revision = old['revision'] if old else 0
             detail_revision = old['detail_revision'] if old else 0
@@ -192,7 +192,7 @@ class Remote:
         with self.connection() as c:
             row = c.execute('SELECT payload,updated,revision FROM remote_detail WHERE device=? AND session=?',
                             (device, session)).fetchone()
-            commands = c.execute('SELECT id,kind,state,result,created,updated FROM remote_commands WHERE device=? AND session=? AND kind NOT IN (\'image.read\',\'schedule.read\') ORDER BY created DESC LIMIT 30',
+            commands = c.execute('SELECT id,kind,state,result,created,updated FROM remote_commands WHERE device=? AND session=? AND kind NOT IN (\'image.read\',\'schedule.read\',\'provider.usage\') ORDER BY created DESC LIMIT 30',
                                  (device, session)).fetchall()
         result = []
         for command in commands:
@@ -295,6 +295,43 @@ class Remote:
         if method == 'POST' and route == 'command':
             return self.command(data)
         raise self.Fault(404, 'Неизвестная операция удалённого управления.')
+
+    def speech(self, handler):
+        if handler.headers.get('Content-Type', '').split(';')[0] != 'application/json':
+            raise self.Fault(415, 'Нужен JSON.')
+        size = int(handler.headers.get('Content-Length', '0'))
+        if handler.headers.get('Transfer-Encoding') or not 0 < size <= 8192:
+            raise self.Fault(413, 'Проверьте размер фразы.')
+        data = json.loads(handler.rfile.read(size))
+        if not isinstance(data, dict):
+            raise self.Fault(400, 'Нужен объект.')
+        engine, voice, text, rate = (data.get(k) for k in ('engine', 'voice', 'text', 'rate'))
+        routes = {'silero': (18083, 'xenia kseniya baya aidar eugene'),
+                  'rhvoice': (18082, 'anna aleksandr aleksandr-hq arina artemiy elena evgeniy-rus irina mikhail pavel tatiana victoria vitaliy yuriy')}
+        if (engine not in routes or voice not in routes[engine][1].split() or not isinstance(text, str)
+                or not text.strip() or len(text) > 400 or type(rate) is not int or not 75 <= rate <= 150):
+            raise self.Fault(400, 'Проверьте голос, скорость и длину фразы.')
+        conn = http.client.HTTPConnection('192.168.31.59', routes[engine][0], timeout=22)
+        try:
+            conn.request('POST', '/speak', json.dumps(dict(text=text, voice=voice, rate=rate)).encode(), {'Content-Type': 'application/json'})
+            response = conn.getresponse()
+            if response.status != 200:
+                raise self.Fault(502, 'Синтез речи недоступен.')
+            raw = bytearray(response.read(12 * 1024 * 1024 + 1))
+        except (OSError, http.client.HTTPException):
+            raise self.Fault(502, 'Синтез речи недоступен.') from None
+        finally:
+            conn.close()
+        offset = 36
+        while raw[offset:offset+4] == b'LIST':
+            length = int.from_bytes(raw[offset+4:offset+8], 'little')
+            offset += 8 + length + length % 2
+        if (len(raw) <= offset + 8 or len(raw) % 2 or raw[:4] != b'RIFF' or raw[8:16] != b'WAVEfmt '
+                or raw[32:36] != b'\x02\x00\x10\x00' or raw[offset:offset+4] != b'data'):
+            raise self.Fault(502, 'Некорректная запись.')
+        raw[4:8] = (len(raw)-8).to_bytes(4, 'little')
+        raw[offset+4:offset+8] = (len(raw)-offset-8).to_bytes(4, 'little')
+        return handler.respond(200, bytes(raw), 'audio/wav')
 
     def asr(self, handler, preview=False):
         """Forward one owner-initiated recording to the existing GigaAM service."""

@@ -8,7 +8,7 @@ import { createRequire } from 'node:module';
 const { chromium } = createRequire(import.meta.url)(process.env.ENKI_PLAYWRIGHT || 'playwright');
 const assets = new Map([['/remote', ['remote.html', 'text/html']], ['/remote.css', ['remote.css', 'text/css']],
   ['/remote.js', ['remote.js', 'text/javascript']], ['/remote-sync.js', ['remote-sync.js', 'text/javascript']],
-  ...['remote-core.js','remote-navigation.js','remote-activity.js','remote-mobile.css','remote-dictation.js','remote-composer.js','remote-context.js','remote-work.js','remote-images.js','remote-queue.js','remote-signals.js','remote-projects.js','remote-schedules.js','remote-preview.js'].map(name => ['/'+name,[name,name.endsWith('.css')?'text/css':'text/javascript']])]);
+  ...['remote-core.js','remote-navigation.js','remote-activity.js','remote-mobile.css','remote-dictation.js','remote-composer.js','remote-context.js','remote-work.js','remote-images.js','remote-queue.js','remote-signals.js','remote-projects.js','remote-schedules.js','remote-preview.js','remote-fields.js','remote-speech.js'].map(name => ['/'+name,[name,name.endsWith('.css')?'text/css':'text/javascript']])]);
 // Keep production image restrictions. Playwright's waitForFunction itself
 // requires eval; allow it only in this isolated fixture, never in production.
 const CSP = (await readFile(new URL('../server.py',import.meta.url),'utf8')).match(/\('Content-Security-Policy',"([^"]+)"\)/)[1].replace("script-src 'self'","script-src 'self' 'unsafe-eval'");
@@ -16,7 +16,7 @@ const now = Date.now();
 const chat = (id, title, directory) => ({ id, title, directory, time: { updated: now } });
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
 let previewPNG=PNG;
-const device = (id, name, sessions) => ({ id, name, online: true, updated: now, overview: { version: 'fixture-version', sessions, capabilities: { liveChat: true, attachments: true, remoteImages:true, queueActions:true,scheduleActions:true,createProject:true,projectlessChat:true,moveSession:true },
+const device = (id, name, sessions) => ({ id, name, online: true, updated: now, overview: { version: 'fixture-version', sessions, capabilities: { liveChat: true, attachments: true, questionFiles:true, firstFiles:true, providerUsage:true, remoteImages:true, queueActions:true,scheduleActions:true,createProject:true,projectlessChat:true,moveSession:true },
   projects: [...new Set(sessions.map(s => s.directory))], settings: { defaultPolicy: 'ask' },
   statuses: {}, providers: { connected: ['fixture','deepseek'], all: [
     { id: 'fixture', models: { fixture: { name: 'Fixture' }, blocked: { name:'Недоступная', access:{state:'unavailable'} } } },
@@ -110,6 +110,7 @@ const server = createServer(async (req, res) => {
   }
   if (url.pathname === '/api/remote/command') {
     const command=commands.find(c=>c.id===url.searchParams.get('id'));
+    if(command?.kind==='provider.usage')return json({id:command.id,state:'done',result:{balance:{entries:[{currency:'USD',total:15.5,toppedUp:10,granted:5.5}]}}});
     if(scheduleResults.has(command?.id))return json({id:command.id,state:'done',result:scheduleResults.get(command.id)});
     if(projectResults.has(command?.id))return json({id:command.id,state:'done',result:projectResults.get(command.id)});
     if(queueResults.has(command?.id))return json({id:command.id,state:'done',result:queueResults.get(command.id)});
@@ -191,6 +192,11 @@ try {
   await contextDialog.waitFor();
   assert.match(await page.locator('#context-value').textContent(),/Заполнено: 25%/);
   await contextDialog.getByRole('button',{name:'Закрыть'}).click();
+  const oldChoice=await page.locator('#model').inputValue();
+  await page.locator('#model').evaluate(n=>{n.value='deepseek\ndeepseek-flash';});
+  await contextMeter.click();await contextDialog.getByText(/Баланс: 15.5 USD/).waitFor();
+  await contextDialog.getByRole('button',{name:'Закрыть'}).click();
+  assert.equal(commands.pop().kind,'provider.usage');await page.locator('#model').evaluate((n,v)=>{n.value=v;},oldChoice);
   const prompt = page.getByRole('textbox', { name: 'Сообщение', exact: true });
   await prompt.fill('Черновик ноутбука');
   await page.getByRole('button', { name: 'Надиктовать' }).click();
@@ -257,6 +263,19 @@ try {
   await page.getByText('Компьютер принял команду',{exact:true}).waitFor();
   assert.equal(commands.length,1);assert.equal(commands[0].kind,'question.reply');
   assert.deepEqual(commands[0].payload,{id:'question-1',answers:[['Второй']]});
+  questions=[{id:'with-files',questions:[{question:'Пришлите пояснение',custom:true}]}];commands.length=0;await sync();
+  await page.getByText('Пришлите пояснение').waitFor();
+  const field=page.locator('.question-fields');
+  await field.getByRole('button',{name:'Надиктовать в поле'}).click();
+  const audioRequest=page.waitForRequest('**/api/remote/asr');
+  await field.getByRole('button',{name:'Завершить запись'}).click();await audioRequest;await finishFixtureAudio();
+  await page.waitForFunction(()=>document.querySelector('.question-fields textarea')?.value==='Распознанный текст');
+  await field.locator('input[type=file]:not([capture])').setInputFiles({name:'reply.txt',mimeType:'text/plain',buffer:Buffer.from('answer')});
+  assert.equal(await field.locator('input[capture]').getAttribute('capture'),'environment');
+  await page.getByRole('button',{name:'Ответить',exact:true}).click();
+  await page.waitForFunction(()=>document.querySelector('#toast')?.textContent==='Компьютер принял команду');
+  assert.equal(commands.length,1);assert.equal(commands[0].kind,'question.reply.files');assert.equal(commands[0].payload.attachments[0].filename,'reply.txt');
+  assert.deepEqual(commands[0].payload.answers,[['Распознанный текст']]);assert.deepEqual(commands[0].payload.fields,[0]);
   questions=[{id:'question-2',questions:[{question:'Дополните ответ',options:[],custom:true},{question:'Отметьте пункты',multiple:true,options:[{label:'Альфа'},{label:'Бета'}],custom:false}]}];
   commands.length=0;await sync();
   await page.getByText('Дополните ответ').waitFor();

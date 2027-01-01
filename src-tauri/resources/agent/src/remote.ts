@@ -1,6 +1,7 @@
 // LAN remote-control client. This is a transport adapter over the existing
 // Runtime, not another agent loop: Hub stores snapshots/commands, this Runtime
 // executes them through its dispatcher, queue and interaction broker.
+import {probeProviderUsage} from './models/probe-usage.ts';
 import type { Runtime } from "./core/runtime.ts";
 import { validSettings, type RuntimeSettings } from "./core/settings.ts";
 import { findModel, refreshCatalog } from "./sdk/adapter.ts";
@@ -150,10 +151,30 @@ export class RemoteControl {
         return { receipt: this.submit(command, "model.set", { model: payload.model }) };
       }
       case "compact": return { receipt: this.submit(command, "compact", {}) };
-      case "question.reply":
-        if (!runtimeId(payload.id)) throw new Error("Некорректный вопрос.");
-        if (!this.runtime.interactions.replyQuestion(payload.id, payload.answers)) throw new Error("Вопрос уже закрыт.");
+      case 'provider.usage': {
+        this.record(command);
+        const ref = payload.model;
+        if (!isModelRef(ref) || !['kz-codex','hub-grok','kimi-coding','deepseek'].includes(ref.providerID)) throw Error('Нет квоты провайдера.');
+        try { return await probeProviderUsage(this.runtime.modelRuntime,ref.providerID,ref.modelID,AbortSignal.any([signal,AbortSignal.timeout(10000)])); }
+        catch { throw Error('Провайдер не вернул данные.'); }
+      }
+      case 'question.reply.files':
+      case 'question.reply': {
+        const record=this.record(command);
+        const question=this.runtime.interactions.pendingQuestions(record.directory).find(q=>q.id===payload.id && q.sessionID===record.id);
+        if (!question || !runtimeId(payload.id)) throw Error('Вопрос уже закрыт или относится к другому чату.');
+        const files=this.promptAttachments(payload.attachments);
+        if ((command.kind==='question.reply.files') !== !!files.length) throw Error('Проверьте вложения ответа.');
+        const parts:PromptPart[]=[];
+        const indexes=payload.fields;
+        files.forEach((file,i)=>{
+          const index=Array.isArray(indexes)?indexes[i]:null;
+          if(!Number.isInteger(index)||index<0||index>=question.questions.length||question.questions[index].custom===false)throw Error('Не указан вопрос для вложения.');
+          parts.push({type:'text',text:`Вложение к вопросу №${index+1}:`},file);
+        });
+        if (!this.runtime.interactions.replyQuestion(payload.id, payload.answers, record.directory, parts)) throw new Error('Вопрос уже закрыт.');
         return { answered: true };
+      }
       case "question.reject":
         if (!runtimeId(payload.id) || !this.runtime.interactions.rejectQuestion(payload.id)) throw new Error("Вопрос уже закрыт.");
         return { rejected: true };
@@ -172,6 +193,7 @@ export class RemoteControl {
         const model = useLocal ? remoteTransferModel : rawModel;
         if (useLocal) this.verifyTransferModel(model);
         const prompt = payload.prompt === undefined ? "" : text(payload.prompt);
+        const attachments = this.promptAttachments(payload.attachments);
         signal.throwIfAborted();
         const directory = project ? newRemoteProject(payload.projectName) : mode==='outside' ? this.runtime.prepareChatWorkspace(randomUUID()).directory : text(payload.directory, 4096);
         if (!path.isAbsolute(directory) || !validDirectory(directory)) throw new Error("Папка проекта недоступна на этом компьютере.");
@@ -182,9 +204,9 @@ export class RemoteControl {
           throw error;
         }
         let receipt: unknown = null;
-        if (prompt.trim()) {
+        if (prompt.trim() || attachments.length) {
           receipt = this.runtime.dispatcher.submit({ id: `${command.id}:prompt`, sessionID: created.id, directory,
-            kind: "prompt", payload: { parts: [{ type: "text", text: prompt }], model } }, { source: "manual", sourceId: null });
+            kind: "prompt", payload: { parts: [{ type: "text", text: prompt.trim() ? prompt : 'Проанализируй приложенные файлы.' }, ...attachments], model } }, { source: "manual", sourceId: null });
         }
         return { session: sessionDTO(created), receipt, ...(project ? { project: { directory, name: path.basename(directory) } } : {}) };
       }
@@ -198,6 +220,11 @@ export class RemoteControl {
         if (!validSettings(next)) throw new Error("Некорректные настройки.");
         const {harnessProfiles:_private,...settings}=this.runtime.saveSettings(next);
         return {settings};
+      }
+      case 'queue.edit.files': case 'queue.steer.files': {
+        const files=this.promptAttachments(payload.attachments);
+        if(!files.length || payload.editing!==true)throw Error('Нет подготовленных вложений.');
+        return remoteQueueCommand(this.runtime,{...command,kind:command.kind.slice(0,-6)},files);
       }
       case 'queue.remove': case 'queue.hold': case 'queue.edit': case 'queue.release': case 'queue.steer':
         return remoteQueueCommand(this.runtime,command);

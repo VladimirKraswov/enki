@@ -36,6 +36,27 @@ const wait = async (condition: () => boolean, timeout = 15_000) => {
   while (!condition()) { if (Date.now() > until) throw new Error("remote operation not observed"); await new Promise(r => setTimeout(r, 40)); }
 };
 
+it('binds remote answer files to the correct pending question and session',async()=>{
+ const remote=remoteBroker(),h=await harness({broker:remote.broker,remoteControl:true});
+ try{
+  const directory=h.project('mobile-question');
+  const create=()=>h.runtime.registry.create({directory,model:h.model()});const a=create(),b=create();
+  const reply=h.runtime.interactions.askQuestion({directory,sessionID:a.id,questions:[{question:'Что изменить?',custom:true}]});
+  const id=h.runtime.interactions.pendingQuestions(directory)[0].id;
+  const payload={id,answers:[['Детали']],fields:[0],attachments:[{type:'file',filename:'notes.txt',mime:'text/plain',url:'data:text/plain;base64,bm90ZXM='}]};
+  const send=async(key:string,session:string,fields:number[])=>{
+    remote.queue.push({kind:'question.reply.files',id:key,session,payload:{...payload,fields}});
+    await wait(()=>remote.completed.some(c=>c.id===key));return remote.completed.find(c=>c.id===key)?.ok;
+  };
+  expect(await send('wrong-chat',b.id,[0])).toBe(false);
+  expect(await send('wrong-field',a.id,[1])).toBe(false);
+  expect(await send('answer-file',a.id,[0])).toBe(true);
+  const answer=await reply;expect(answer).toMatchObject({answers:[['Детали']]});
+  if(!('content' in answer))throw Error('Missing content');
+  expect(answer.attachments).toHaveLength(1);expect(JSON.stringify(answer.content)).toContain('notes');
+ }finally{await h.stop();}
+});
+
 it('LAN relay reads/edits the existing scheduler with stable command receipts and no model turn',async()=>{
  const remote=remoteBroker(),h=await harness({broker:remote.broker,remoteControl:true});
  try{

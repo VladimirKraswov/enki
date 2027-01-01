@@ -38,6 +38,7 @@ mod storage_info;
 mod storage_location;
 mod system_permissions;
 mod tray;
+mod tts;
 mod updates;
 mod usage_store;
 mod webview_profile;
@@ -210,6 +211,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             incidents::record_incidents,
             asr::transcribe_audio,
+            tts::speak_phrase,
             asr::giga_preview_available,
             images::image_settings,
             images::image_asset,

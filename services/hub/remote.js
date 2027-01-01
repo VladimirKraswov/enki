@@ -3,6 +3,7 @@ import { RemoteSynchronizer } from '/remote-sync.js';
 import { $, state, el, button, toast, draftKey, currentDevice, currentSession } from '/remote-core.js';
 import { RecentSessions, SwipeNavigation, bindDrawers } from '/remote-navigation.js';
 import { activityPresentation, previewMessages } from '/remote-activity.js';
+import {fieldTools,fieldBusy,limits,mobileSpeech,readAnswer} from '/remote-fields.js';
 import { WebDictation } from '/remote-dictation.js';
 import { composerPresentation, sameComposerIntent } from '/remote-composer.js';
 import { renderContext } from '/remote-context.js';
@@ -37,7 +38,11 @@ $('image-zoom').addEventListener('click',()=>{
   $('image-zoom').setAttribute('aria-pressed',String(zoomed));
   $('image-zoom').textContent=zoomed?'Вписать в экран':'Масштаб 100%';
 });
-const queueUI=new QueueUI({root:$('queue'),dialog:$('queue-edit-dialog'),el,button,toast,command,model:selectModel,
+const queueFiles=[];
+const queueUI=new QueueUI({queueFiles,fieldBusy,prepare:async(files,model)=>{
+  if(!state.overview?.capabilities?.firstFiles)throw Error('Обновите Enki на компьютере для изменения вложений.');
+  return prepareRemoteFiles(files,model);
+},root:$('queue'),dialog:$('queue-edit-dialog'),el,button,toast,command,model:selectModel,
   context:()=>({device:state.deviceId,session:state.sessionId,selection:state.selection,connected:state.connected,online:!!currentDevice()?.online,
     capable:!!state.overview?.capabilities?.queueActions,stale:state.detailStale,
     busy:state.busy.has(JSON.stringify([state.deviceId,state.sessionId,false])) || state.busy.has(JSON.stringify([state.deviceId,state.sessionId,true])),
@@ -49,7 +54,8 @@ const scheduleUI=new ScheduleUI({$,el,button,command,
     stale:state.detailStale || state.detail?.session!==state.sessionId,capable:!!state.overview?.capabilities?.scheduleActions}),
   apply:result=>{if(!state.detail)return;state.detail.schedules=(state.detail.schedules || []).flatMap(t=>t.id===result.removed?[]:t.id===result.summary?.id?[result.summary]:[t]);renderSchedules();}});
 function renderSchedules(){previewUI.select(state.deviceId,state.sessionId);scheduleUI.render(state.detail?.session===state.sessionId?state.detail.schedules || []:[]);}
-const projectForms=new ProjectForms({$,state,currentSession,selectModel,fillModels,api,command,toast,
+const firstFiles=[];
+const projectForms=new ProjectForms({$,state,currentSession,selectModel,fillModels,api,command,toast,firstFiles,prepareRemoteFiles,
   onCreated:async(session,device,selection)=>{state.deviceId=device;state.revision=0;await loadOverview();if(state.deviceId===device && state.selection===selection)await selectSession(session.id);},
   onMoved:async(session,scope)=>{
     state.overview.sessions=state.overview.sessions.map(s=>s.id===session.id?session:s);
@@ -256,6 +262,9 @@ function renderHeader() {
   renderComposerAction(); renderContextMeter();renderSchedules();
 }
 function clearConversation() {
+  stopReading();
+  $('context-dialog').close();
+  for(const area of $('alerts').querySelectorAll('textarea'))area.dispatchEvent(new Event('enki-reset'));
   if($('worker-list'))$('worker-list').hidden=true;
   previewUI.select(null,null);
   $('alerts').replaceChildren(); $('queue').replaceChildren(); $('messages').replaceChildren();
@@ -546,7 +555,14 @@ function renderMessages(messages) {
     const item = el('article', `message ${message.info.role}${message.info.error ? ' error' : ''}`);
     item.append(el('div', 'message-role', message.info.role === 'user' ? 'Вы' : message.info.modelID || 'Enki'));
     const texts = (message.parts || []).filter(part => part.type === 'text' && part.text && !part.synthetic && !part.ignored);
-    if (texts.length) item.append(bubble(texts.map(part => part.text).join('\n\n'), message.info.role === 'assistant'));
+    if (texts.length) {
+      const text=texts.map(part => part.text).join('\n\n');
+      item.append(bubble(text,message.info.role==='assistant'));
+      if(message.info.role==='assistant' && key!=='preview'){
+        const copy=button('Копировать ответ',async()=>{try{await copyText(text);copy.textContent='Скопировано';setTimeout(()=>{copy.textContent='Копировать ответ';},1800);}catch{toast('Не удалось скопировать ответ.',true);}});
+        copy.className='copy-answer';const read=readAnswer(key,text);read.className='copy-answer';item.append(copy,read);
+      }
+    }
     const files = (message.parts || []).filter(part => part.type === 'file');
     if (files.length) {
       const list = el('div', 'message-files');
@@ -606,9 +622,14 @@ function workDetails(title, text, id, failed = false) {
   detail.append(el('summary', failed ? 'tool-error' : '', title), el('pre', '', text)); return detail;
 }
 function renderInteractions() {
-  const root = $('alerts'); root.replaceChildren();
+  const root = $('alerts');
+  const existing=new Map([...root.querySelectorAll('[data-question-key]')].map(card=>[card.dataset.questionKey,card]));
+  root.replaceChildren();
   for (const request of state.detail?.questions || []) {
-    const card = el('section', 'alert-card'); card.append(el('h3', '', 'Нужен ваш ответ'));
+    const questionKey=JSON.stringify([state.deviceId,state.sessionId,request.id,request.questions]);
+    if(existing.has(questionKey)){root.append(existing.get(questionKey));existing.delete(questionKey);continue;}
+    const files=request.questions.map(()=>[]);
+    const card = el('section', 'alert-card');card.dataset.questionKey=questionKey; card.append(el('h3', '', 'Нужен ваш ответ'));
     const form = el('form', 'question-form');
     const fields = el('div', 'question-fields');
     request.questions.forEach((question, index) => {
@@ -624,22 +645,41 @@ function renderInteractions() {
       if (question.custom !== false) {
         const custom = el('textarea'); custom.name = `custom-${index}`; custom.rows = 2;
         custom.placeholder = question.options?.length ? 'Свой вариант (необязательно)' : 'Ваш ответ'; fields.append(custom);
+        custom.setAttribute('aria-label',`Ответ на вопрос ${index+1}`);
+        fieldTools(custom,{files:state.overview?.capabilities?.questionFiles?files[index]:null});
+        if(!question.multiple){
+          custom.oninput=()=>{if(custom.value.trim())for(const option of fields.querySelectorAll('input[type=radio]'))if(option.name===`q-${request.id}-${index}`)option.checked=false;};
+          for(const option of fields.querySelectorAll('input[type=radio]'))if(option.name===`q-${request.id}-${index}`)option.onchange=()=>{custom.value='';};
+        }
       }
     });
     const submit = el('button', 'primary wide', 'Ответить'); submit.type = 'submit';
     const actions = el('div', 'question-actions');
     actions.append(submit, button('Отклонить', () => void command('question.reject', { id: request.id })));
     form.append(fields, actions);
-    form.addEventListener('submit', event => {
+    form.addEventListener('submit', async event => {
       event.preventDefault();
+      if(fieldBusy())return toast('Сначала завершите диктовку.',true);
+      if(submit.disabled)return;
       const answers = request.questions.map((question, index) => {
         const selected = [...form.querySelectorAll(`input[name="q-${request.id}-${index}"]:checked`)].map(input => input.value);
-        const custom = form.elements[`custom-${index}`]?.value?.trim(); if (custom) selected.push(custom); return selected;
+        const custom = form.elements[`custom-${index}`]?.value?.trim(); if (custom) selected.push(custom);
+        if(!selected.length&&files[index].length)selected.push('См. вложения к вопросу №'+(index+1));return selected;
       });
-      void command('question.reply', { id: request.id, answers });
+      if(answers.some(a=>!a.length))return toast('Ответьте на каждый вопрос.',true);
+      const all=files.flat(),indexes=files.flatMap((group,i)=>group.map(()=>i));
+      if(all.length>6)return toast('До 6 вложений на один ответ.',true);
+      const selection=state.selection;
+      const controls=[...form.elements].filter(x=>!x.disabled);for(const x of controls)x.disabled=true;
+      try {
+        const attachments=all.length?await prepareRemoteFiles(all,selectModel()):[];
+        if(!form.isConnected||selection!==state.selection)return;
+        await command(all.length?'question.reply.files':'question.reply',{id:request.id,answers,...(all.length?{attachments,fields:indexes}:{})});
+      }catch(e){toast(e.message,true);}finally{for(const x of controls)x.disabled=false;}
     });
     card.append(form); root.append(card);
   }
+  for(const card of existing.values())for(const area of card.querySelectorAll('textarea'))area.dispatchEvent(new Event('enki-reset'));
   for (const request of state.detail?.permissions || []) {
     const card = el('section', 'alert-card');
     card.append(el('h3', '', 'Нужно разрешение'), el('p', '', `${request.permission}: ${(request.patterns || []).join(', ')}`));
@@ -852,15 +892,16 @@ async function prepareRemoteText(file) {
   if (value.length > 120000) throw new Error('Текст слишком длинный для удалённой отправки (до 120 000 символов).');
   return { type: 'file', filename: file.name, mime: 'text/plain', url: 'data:text/plain;base64,' + bytesBase64(new TextEncoder().encode(value)) };
 }
-async function prepareRemoteFiles(files, model) {
-  if (!state.overview?.capabilities?.attachments) throw new Error('Обновите Enki на этом компьютере: текущая версия не принимает вложения из Web.');
-  const info = availableModels().find(item => item.providerID === model.providerID && item.modelID === model.modelID);
+async function prepareRemoteFiles(files, model, overview=state.overview) {
+  if (!model)throw Error('Выберите модель.');
+  if (!overview?.capabilities?.attachments) throw new Error('Обновите Enki на этом компьютере: текущая версия не принимает вложения из Web.');
+  const info = availableModels(overview).find(item => item.providerID === model.providerID && item.modelID === model.modelID);
   if (files.some(file => remoteFileKind(file) === 'image') && !info?.vision)
     throw new Error(`Модель ${info?.name || model.modelID} не принимает изображения. Выберите модель с поддержкой изображений.`);
   const parts = []; let total = 0;
   for (const file of files) {
     const kind = remoteFileKind(file);
-    $('dictation-status').textContent = `Подготавливаю: ${file.name}`;
+    if(state.preparingFiles)$('dictation-status').textContent = `Подготавливаю: ${file.name}`;
     let part;
     try { part = kind === 'image' ? await prepareRemoteImage(file) : await prepareRemoteText(file); }
     catch (error) { throw new Error(`Не удалось подготовить «${file.name}»: ${error.message}`); }
@@ -924,18 +965,27 @@ $('attach').addEventListener('click', () => {
   if (!state.overview?.capabilities?.attachments) return toast('Обновите Enki на этом компьютере: текущая версия не принимает вложения из Web.', true);
   $('file-input').click();
 });
+$('camera').onclick=()=>$('camera-input').click();
+$('camera-input').onchange=e=>{addPendingFiles([...e.target.files]);e.target.value='';};
 $('file-input').addEventListener('change', event => { addPendingFiles([...event.target.files || []]); event.target.value = ''; });
 $('prompt').addEventListener('paste', event => {
   const images = [...(event.clipboardData?.files || [])].filter(file => file.type.startsWith('image/'));
   if (!images.length) return; event.preventDefault(); addPendingFiles(images);
 });
 
+const stopReading=mobileSpeech(copyText);
+const loadLimits=limits({api,model:selectModel});
+fieldTools($('queue-edit-text'),{files:queueFiles});
+for(const id of ['schedule-prompt','schedule-title','session-search','new-project-name','move-project-name'])fieldTools($(id));
+fieldTools($('new-prompt'),{files:firstFiles,scope:()=>$('new-device').value});
+$('new-device').addEventListener('change',()=>{firstFiles.length=0;$('new-prompt').dispatchEvent(new Event('enki-files'));});
+$('dictate').addEventListener('click',e=>{if(fieldBusy()){e.stopImmediatePropagation();toast('Завершите запись в другом поле.',true);}},true);
 const dictation = new WebDictation({
   button:$('dictate'), panel:$('dictation-view'), path:$('dictation-wave'), preview:$('dictation-preview'), status:$('dictation-status'),
   getScope:fileKey,
   getDraft:key => key === fileKey() ? $('prompt').value : sessionStorage.getItem(key) || '',
   saveDraft:(key,text) => { sessionStorage.setItem(key,text); if(key === fileKey()) { $('prompt').value=text;resizeComposer(); } },
-  onBusy:(busy,recorder) => { state.dictationPending=busy;state.recorder=recorder;if(busy || recorder)signalPlayer.silence();renderSignalSettings();renderAvailability(); }, notify:toast,
+  onBusy:(busy,recorder) => { state.dictationPending=busy;state.recorder=recorder;if(busy || recorder){signalPlayer.silence();stopReading();}renderSignalSettings();renderAvailability(); }, notify:toast,
 });
 
 let primaryIntent=null;
@@ -1106,7 +1156,7 @@ document.addEventListener('click', event => {
   if (action === 'close-settings') $('settings-dialog').close();
   if (action === 'signals') {renderSignalSettings();$('signals-dialog').showModal();}
   if (action === 'close-signals') $('signals-dialog').close();
-  if (action === 'context') {renderContextMeter();$('context-dialog').showModal();$('context-meter').setAttribute('aria-expanded','true');}
+  if (action === 'context') {renderContextMeter();$('context-dialog').showModal();void loadLimits();$('context-meter').setAttribute('aria-expanded','true');}
   if (action === 'close-context') $('context-dialog').close();
   if (action === 'close-image') imageViewer.close();
   if (action === 'stop') void command('stop', {});

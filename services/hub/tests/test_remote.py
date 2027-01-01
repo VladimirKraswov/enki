@@ -210,6 +210,24 @@ class RemoteAPI(unittest.TestCase):
 
 
 class RemoteHTTP(HTTP):
+    def test_speech_fixed_target_and_streaming_wav(self):
+        import io, wave
+        audio = io.BytesIO()
+        with wave.open(audio, 'wb') as w:
+            w.setparams((1, 2, 24000, 0, 'NONE', 'NONE'))
+            w.writeframes(b'\x01\x00' * 80)
+        raw = audio.getvalue()
+        payload = dict(engine='rhvoice', voice='anna', text='Ответ', rate=100)
+        with patch.object(m._remote_module.http.client, 'HTTPConnection', autospec=True) as conn:
+            conn.return_value.getresponse.return_value.status = 200
+            conn.return_value.getresponse.return_value.read.return_value = raw[:40] + b'\xff'*4 + raw[44:]
+            code, headers, body = self.req('/api/remote/tts', 'POST', payload)
+            self.assertEqual((code, headers['Content-Type'], body), (200, 'audio/wav', raw))
+            conn.assert_called_once_with('192.168.31.59', 18082, timeout=22)
+            for change in [dict(engine='other'),dict(voice='xenia'),dict(rate=220),dict(text='a'*401)]:
+                self.assertEqual(self.req('/api/remote/tts','POST',{**payload,**change})[0],400)
+            self.assertEqual(conn.call_count,1)
+
     def test_pwa_manifest_icons_and_worker_are_served_without_login(self):
         import struct
         code, headers, raw = self.req('/remote.webmanifest')
@@ -225,7 +243,7 @@ class RemoteHTTP(HTTP):
             self.assertEqual(headers['Content-Type'],'image/png')
             self.assertEqual(icon[:8],b'\x89PNG\r\n\x1a\n')
             self.assertEqual(struct.unpack('>II',icon[16:24]),(size,size))
-        for asset in ('remote-core.js','remote-navigation.js','remote-activity.js','remote-mobile.css','remote-dictation.js','remote-composer.js','remote-context.js','remote-work.js','remote-images.js','remote-queue.js','remote-signals.js','remote-projects.js'):
+        for asset in ('remote-core.js','remote-navigation.js','remote-activity.js','remote-mobile.css','remote-dictation.js','remote-composer.js','remote-context.js','remote-work.js','remote-images.js','remote-queue.js','remote-signals.js','remote-projects.js','remote-fields.js','remote-speech.js'):
             code, headers, raw = self.req('/' + asset)
             self.assertEqual(code, 200)
             self.assertTrue(raw)

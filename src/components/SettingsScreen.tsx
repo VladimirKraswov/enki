@@ -12,6 +12,7 @@ import { version as appVersion } from "../../package.json";
 import { store, useAppState } from "../state/store";
 import { ACCENTS, DEFAULT_APPEARANCE } from "../state/appearance";
 const LiveSettings = lazy(() => import('./LiveSettings'));
+const SpeechSettings = lazy(() => import('./SpeechSettings'));
 import { defaultAsr, getAsrKey, setAsrKey, validateAsr } from "../voice/asr";
 import { ComputerSettings } from "./ComputerSettings";
 import { PermissionCenter } from "./PermissionCenter";
@@ -36,6 +37,7 @@ export const SETTINGS_SECTIONS = [
   { id: "typing", title: "Ввод текста", group: "Приложение", icon: "file", description: "Автоправки, заглавные буквы и проверка орфографии при наборе", keywords: "автокоррекция autocorrect заглавные spellcheck подсказки root английские слова" },
   { id: "usage", title: "Использование", group: "Приложение", icon: "monitor", description: "Расход токенов по моделям и дням", keywords: "метрики статистика токены модель кэш расход" },
   { id: "images", title: "Изображения", group: "Общие возможности", icon: "file", description: "Генерация изображений и наборов иконок", keywords: "сервер API картинки рисование генерация правка текстуры icons" },
+  { id: "tts", title: "Озвучивание", group: "Приложение", icon: "mic", description: "Синтез речи, голос и скорость чтения", keywords: "TTS Silero RHVoice динамик озвучить текст" },
   { id: "voice", title: "Диктовка", group: "Приложение", icon: "mic", description: "Распознавание речи, модель и язык", keywords: "голос микрофон ASR GigaAM ключ API" },
   { id: "hub", title: "Облачная библиотека", group: "Общие возможности", icon: "file", description: "Общие пакеты, история и метрики устройств", keywords: "облако hub синхронизация история устройства" },
   { id: "capabilities", title: "Навыки и инструменты", group: "Общие возможности", icon: "file", description: "Общий каталог навыков и MCP для агента Enki", keywords: "skills tools MCP источники инструменты общие Pi" },
@@ -155,6 +157,7 @@ export function SettingsScreen() {
         {typingVisited && <div hidden={section !== "typing"}><Suspense fallback={<p>Загрузка настроек…</p>}><TypingSettings/></Suspense></div>}
         {section === "usage" && <UsageSettings/>}
         {imagesVisited && <div hidden={section !== "images"}><Suspense fallback={<p>Загрузка настроек…</p>}><ImageGenerationSettings onDirtyChange={setImagesDirty}/></Suspense></div>}
+        {section === "tts" && <Suspense fallback={<p>Загрузка настроек…</p>}><SpeechSettings/></Suspense>}
         {section === "voice" && <>
           <p className="settings-intro">Диктовка распознаёт речь и добавляет текст в черновик сообщения.</p>
           <Suspense fallback={null}><LiveSettings settings={asr}/></Suspense>

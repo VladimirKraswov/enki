@@ -95,6 +95,7 @@ it('renders a completed task with one final copy/footer and readable, expandable
  expect(document.querySelector('.turn-step')?.hasAttribute('hidden')).toBe(false);
  expect(document.querySelector('.turn-step')?.textContent).toContain('Проверяю сборку');
  expect(document.querySelectorAll('.message-footer')).toHaveLength(1);expect(document.querySelectorAll('[aria-label="Копировать весь ответ"]')).toHaveLength(1);
+ expect(document.querySelectorAll('.turn-footer [aria-label="Озвучить ответ"]')).toHaveLength(1);
  act(()=>toggle().click());expect(document.querySelector('.turn-step')?.hasAttribute('hidden')).toBe(false);
  expect(document.querySelector('.tool .fold-head')?.textContent).toContain('Проверка тестов');expect(document.querySelector('.tool-duration')?.textContent).toBe('<0,1 с');
  expect(document.querySelector('.reasoning button')?.getAttribute('aria-expanded')).toBe('false');

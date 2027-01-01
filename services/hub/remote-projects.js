@@ -16,7 +16,8 @@ export function projectTarget(mode,directory,name) {
   return {directory};
 }
 export class ProjectForms {
-  constructor({$,state,currentSession,selectModel,fillModels,api,command,toast,onCreated,onMoved}) {
+  constructor({$,state,currentSession,selectModel,fillModels,api,command,toast,onCreated,onMoved,firstFiles=[],prepareRemoteFiles}) {
+    Object.assign(this,{firstFiles,prepareRemoteFiles});
     Object.assign(this,{$,state,currentSession,selectModel,fillModels,api,command,toast,onCreated,onMoved});
     $('new-device').addEventListener('change',()=>this.updateNew());$('new-mode').addEventListener('change',()=>this.updateNew());
     $('move-mode').addEventListener('change',()=>this.updateMove());
@@ -64,12 +65,16 @@ export class ProjectForms {
     const {$,state}=this,form=$('new-form');if(form.dataset.pending)return;
     let target;try{target=projectTarget($('new-mode').value,$('new-project').value,$('new-project-name').value);}catch(error){$('new-status').textContent=error.message;return;}
     const device=$('new-device').value,model=this.selectModel($('new-model')),prompt=$('new-prompt').value.trim(),selection=state.selection;
-    if(!device || prompt && !model){$('new-status').textContent='Выберите компьютер и модель для первого сообщения.';return;}
+    if(this.firstFiles.length&&!this.overview()?.capabilities?.firstFiles){$('new-status').textContent='Обновите Enki на выбранном компьютере для отправки вложений.';return;}
+    if(!device || (prompt||this.firstFiles.length) && !model){$('new-status').textContent='Выберите компьютер и модель для первого сообщения.';return;}
     const id=crypto.randomUUID();form.dataset.pending=id;
     for(const input of form.elements)input.disabled=true;
     $('new-status').textContent='Жду подтверждения от компьютера…';
     try {
-      const signal=AbortSignal.timeout(32000),created=await this.api('command',{id,device,session:null,kind:'session.create',payload:{...target,model,prompt}},signal);
+      const attachments=this.firstFiles.length?await this.prepareRemoteFiles(this.firstFiles,model,this.overview()):[];
+      if(!$('new-dialog').open||device!==$('new-device').value||selection!==state.selection)return;
+      const signal=AbortSignal.timeout(32000),created=await this.api('command',{id,device,session:null,kind:'session.create',payload:{...target,model,prompt,...(attachments.length?{attachments}:{})}},signal);
+      this.firstFiles.length=0;$('new-prompt').dispatchEvent(new Event('enki-files'));
       if(created.id!==id)throw Error('Не совпала квитанция Hub.');
       const result=await this.wait(id,signal);
       if(!result?.session?.id)throw Error('Компьютер не подтвердил создание чата.');

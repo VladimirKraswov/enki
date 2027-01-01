@@ -18,6 +18,7 @@ import { accessOptions, type AccessMode } from "../state/access";
 import { Icon } from "./Icon";
 import { activePluginUi } from "../agent/runtime/pluginUi/active";
 import { SelectMenu } from "./SelectMenu";
+import { stopSpeech } from '../voice/tts';
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { store, useAppSelector, useAppState } from "../state/store";
 import { attachmentDrafts, attachmentScope } from "../attachments/drafts";
@@ -115,6 +116,7 @@ export function Composer() {
   const [attachmentProgress, setAttachmentProgress] = useState("");
   const [dragging, setDragging] = useState(false);
   const [voiceActive, setVoiceActive] = useState(false);
+  useEffect(()=>{ if(voiceActive)stopSpeech(); },[voiceActive]);
   // Peak-hours hint refreshes once a minute so the "cheaper in …" countdown stays honest.
   const [priceNow, setPriceNow] = useState(() => Date.now());
   useEffect(() => {

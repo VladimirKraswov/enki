@@ -5,7 +5,8 @@ export function queueAllowed(context,item) {
     steer:!!available && item.state==='ready' && !item.held && !!context.canSteer};
 }
 export class QueueUI {
-  constructor({root,dialog,context,command,el,button,toast,model,apply}) {
+  constructor({root,dialog,context,command,el,button,toast,model,apply,queueFiles=[],prepare,fieldBusy}) {
+    Object.assign(this,{queueFiles,prepare,fieldBusy});
     Object.assign(this,{root,dialog,context,command,el,button,toast,model,apply});
     this.text=dialog.querySelector('textarea');this.status=dialog.querySelector('[role=status]');
     this.files=dialog.querySelector('.queue-edit-files');
@@ -48,6 +49,7 @@ export class QueueUI {
     const result=await this.run('queue.hold',item,scope,{takeOver:!!item.held});
     const held=result?.result?.item;
     if(!held || !this.same(scope))return;
+    this.queueFiles.length=0;this.text.dispatchEvent(new Event('enki-files'));
     this.editing={item:held,scope};this.uncertain=false;this.text.value=held.text;
     this.files.textContent=(held.attachments || []).length?'Вложения сохранены на компьютере: '+held.attachments.map(f=>f.name).join(', '):'Без вложений';
     this.status.textContent='Запрос удерживается в очереди и не отправится во время доработки.';
@@ -55,16 +57,26 @@ export class QueueUI {
   }
   async finish(kind) {
     const edit=this.editing;if(!edit || this.pending)return;
+    if(this.fieldBusy?.()){this.status.textContent='Завершите диктовку.';return;}
     const text=this.text.value;
-    if(!text.trim() && !edit.item.attachments?.length){this.status.textContent='Введите текст запроса.';return;}
+    if(!text.trim() && !edit.item.attachments?.length && !this.queueFiles.length){this.status.textContent='Введите текст запроса.';return;}
     this.status.textContent=kind==='queue.steer'?'Передаю корректировку…':'Сохраняю изменения…';
-    const result=await this.run(kind,edit.item,edit.scope,{text,editing:true,turn:this.context().turn});
+    const turn=this.context().turn;
+    let attachments;
+    if(this.queueFiles.length){
+      this.pending=true;this.update();
+      try{attachments=await this.prepare([...this.queueFiles],edit.item.model||this.model());}
+      catch(e){this.status.textContent=e.message;return;}
+      finally{this.pending=false;this.update();}
+      if(this.editing!==edit||!this.same(edit.scope))return;
+    }
+    const result=await this.run(attachments?kind+'.files':kind,edit.item,edit.scope,{text,editing:true,turn,...(attachments?{attachments}:{})});
     if(result && this.same(edit.scope))this.close();
     else if(this.editing===edit)this.status.textContent='Нет подтверждения. Текст оставлен в редакторе; проверьте очередь перед повтором.';
   }
   async dismiss() {
     const edit=this.editing;if(!edit || this.pending)return;
-    if(this.text.value!==edit.item.text && !confirm('Отменить изменения? Исходный запрос и вложения останутся в очереди.'))return;
+    if((this.queueFiles.length||this.text.value!==edit.item.text) && !confirm('Отменить изменения? Исходный запрос и вложения останутся в очереди.'))return;
     const c=this.context();
     if(this.uncertain || !this.same(edit.scope) || !c.connected || !c.online || c.stale) {
       if(confirm('Нет подтверждения от компьютера. Закрыть редактор? Запрос может остаться на доработке — его можно открыть из очереди снова.'))this.close();

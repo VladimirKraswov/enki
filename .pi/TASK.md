@@ -1,3 +1,7 @@
+# TASK — 2.0.354
+
+On-demand phrase speech, device voices and pronunciation. Remote: quota, dictation, camera, per-question files, first message and queue additions. Chromium mobile and isolated Web Audio, ASR round-trip and remote tests verified; not physical-device listening. Regenerate PWA reader via node scripts/build-remote-speech.mjs.
+
 # TASK — 2.0.353
 
 Provider quota in ContextMeter. Scoped GET /v1/usages for Codex and Grok, existing Kimi and DeepSeek support. Isolated Chromium and quota tests, authenticated weekly windows confirmed on staged gateways. Roll out server handlers separately without interrupting in-flight requests.

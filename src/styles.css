@@ -3002,6 +3002,10 @@ kbd {
 .turn-step .fold.reasoning .fold-head { font-size: 0.785714rem; }
 .turn-answer.after-progress { padding-top:20px; }
 .turn-footer { margin-top:12px; gap:12px; }
+.speech-selection, .speech-status { display:flex; align-items:center; gap:6px; background:var(--bg-raised); color:var(--text); border:1px solid var(--border); border-radius:10px; box-shadow:0 4px 18px #0003; padding:5px; font-size:.85rem; }
+.speech-selection { position:fixed; z-index:120; max-width:calc(100vw - 12px); user-select:none; }
+.speech-selection .message-action { color:var(--text); min-height:30px; }
+.speech-status { position:absolute; top:8px; left:50%; transform:translateX(-50%); width:max-content; max-width:80%; z-index:6; padding-left:12px; }
 .turn-details { font-size: 0.785714rem; color:var(--text-faint); }
 .turn-details summary { cursor:pointer; }
 .turn-details[open] { flex-basis:100%; }
