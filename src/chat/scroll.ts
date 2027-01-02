@@ -29,13 +29,22 @@ export class ChatScrollController {
     const viewport = this.el.getBoundingClientRect();
     const nodes = this.el.querySelectorAll<HTMLElement>('[data-scroll-anchor]');
     let candidate: HTMLElement | undefined;
+    let header: HTMLElement | undefined;
     for (const node of nodes) {
       const box = node.getBoundingClientRect();
       if (box.bottom > box.top && box.bottom > viewport.top + 1 && box.top < viewport.bottom) {
+        // The same disclosure heads every page of a long turn. Prepending
+        // steps moves the reader's text, but not that header. Prefer the first
+        // visible step (or its part), retaining the header only as a fallback.
+        if (!candidate && node.dataset.scrollAnchor?.startsWith('disclosure:') && node.getAttribute('aria-expanded') === 'true') {
+          header ??= node;
+          continue;
+        }
         if (!candidate || candidate.contains(node)) candidate = node;
         else break;
       }
     }
+    candidate ??= header;
     this.anchor = candidate ? { id: candidate.dataset.scrollAnchor!, offset: candidate.getBoundingClientRect().top - viewport.top } : undefined;
   }
   /** Called before the browser processes a wheel/touch/key gesture. Even 1px up detaches. */
@@ -82,8 +91,9 @@ export class ChatScrollController {
     else {
       const node = this.anchor && Array.from(this.el.querySelectorAll<HTMLElement>('[data-scroll-anchor]'))
         .find(x => {
+          if (x.dataset.scrollAnchor !== this.anchor!.id) return false;
           const box = x.getBoundingClientRect();
-          return x.dataset.scrollAnchor === this.anchor!.id && box.bottom > box.top;
+          return box.bottom > box.top;
         });
       if (node) this.write(this.el.scrollTop + node.getBoundingClientRect().top - this.el.getBoundingClientRect().top - this.anchor!.offset);
       else this.write(this.top);

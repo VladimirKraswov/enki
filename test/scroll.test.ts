@@ -62,6 +62,23 @@ it('anchors to the visible part inside a long answer when preceding parts resize
  controller.pause();expect(controller.snapshot().anchor?.id).toBe('visible-part');
  partTop+=200;height+=200;controller.layout();expect(el.scrollTop).toBe(1000);
 });
+it('holds the actual step rather than the repeated header when paging inside an expanded turn',()=>{
+ const header=document.createElement('button');header.dataset.scrollAnchor='disclosure:turn:p';header.setAttribute('aria-expanded','true');el.prepend(header);
+ header.getBoundingClientRect=()=>({top:-el.scrollTop,bottom:35-el.scrollTop} as DOMRect);
+ const step=el.lastElementChild!;const part=document.createElement('div');part.dataset.scrollAnchor='part:bash';step.append(part);
+ part.getBoundingClientRect=()=>({top:anchorTop+12-el.scrollTop,bottom:anchorTop+40-el.scrollTop} as DOMRect);
+ anchorTop=40;controller.intent('up');el.scrollTop=0;controller.onScroll();controller.pause();
+ expect(controller.snapshot().anchor).toEqual({id:'part:bash',offset:52});
+ anchorTop+=4271;height+=4271;controller.layout();expect(el.scrollTop).toBe(4271);
+ expect(part.getBoundingClientRect().top).toBe(52);expect(controller.onScroll()).toBeUndefined();
+ expect(controller.snapshot().following).toBe(false);
+});
+it('retains the disclosure when it is folded or is the only visible anchor',()=>{
+ const header=document.createElement('button');header.dataset.scrollAnchor='disclosure:turn:p';el.prepend(header);
+ header.getBoundingClientRect=()=>({top:0,bottom:30} as DOMRect);
+ header.setAttribute('aria-expanded','false');controller.pause();expect(controller.snapshot().anchor?.id).toBe('disclosure:turn:p');
+ header.setAttribute('aria-expanded','true');anchorTop=1300;controller.pause();expect(controller.snapshot().anchor?.id).toBe('disclosure:turn:p');
+});
 it('ignores zero-size anchors in folded progress even when the viewport extends above the window',()=>{
  el.getBoundingClientRect=()=>({top:-52,bottom:148} as DOMRect);
  const folded=document.createElement('div');folded.dataset.scrollAnchor='hidden-step';el.prepend(folded);

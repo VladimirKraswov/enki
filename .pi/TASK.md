@@ -1,3 +1,7 @@
+# TASK — 2.0.355
+
+Expanded progress paging: anchor the visible step instead of the repeated disclosure header. Chromium fixture (six prepends): drift 4271.25 → 0.25 CSS px. Scroll, history and turn tests passed.
+
 # TASK — 2.0.354
 
 On-demand phrase speech, device voices and pronunciation. Remote: quota, dictation, camera, per-question files, first message and queue additions. Chromium mobile and isolated Web Audio, ASR round-trip and remote tests verified; not physical-device listening. Regenerate PWA reader via node scripts/build-remote-speech.mjs.
