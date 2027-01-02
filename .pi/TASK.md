@@ -1,3 +1,7 @@
+# TASK — 2.0.356
+
+Keep prepared correction parts on Stop and sibling cancellation. Both regressions reproduced; scripted provider receives the PNG exactly once after fix. 34 queue/delivery tests and Runtime typecheck passed.
+
 # TASK — 2.0.355
 
 Expanded progress paging: anchor the visible step instead of the repeated disclosure header. Chromium fixture (six prepends): drift 4271.25 → 0.25 CSS px. Scroll, history and turn tests passed.

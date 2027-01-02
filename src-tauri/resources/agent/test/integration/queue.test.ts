@@ -201,6 +201,42 @@ it("a held editor blocks only its own position: earlier items run, the tail wait
   for (let i = 0; i < 200 && (await h.request<{ items: unknown[] }>("GET", `/sessions/${sid}/queue`)).body.items.length; i++) await new Promise((r) => setTimeout(r, 25));
 });
 
+for (const stop of [true, false]) it(`preserves the right image across ${stop ? 'stop and resume' : 'sibling cancellation'} with identical steering text`, async () => {
+  h = await harness();
+  const dir = h.project('image-steer'), sid = await newSession(h, dir), hold = gate(), model = h.model('vision');
+  const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
+  let seen = 0;
+  const inspect = async (context: {messages: unknown[]}) => {
+    seen = JSON.stringify(context.messages).split(png).length - 1;
+    return fauxAssistantMessage('seen');
+  };
+  h.scripted.setResponses([async () => { await hold.wait; return fauxAssistantMessage('base'); }, inspect]);
+  await h.command(promptCommand(h,'base-image',sid,dir,'start',model));
+  await h.waitReceipt('base-image',['running']);
+  try {
+    for (const id of (stop ? ['keep'] : ['remove','keep'])) {
+      await h.request('POST',`/sessions/${sid}/queue`,{id,text:'see',model,parts:id==='keep' ? [{type:'file',mime:'image/png',filename:'pixel.png',url:`data:image/png;base64,${png}`}] : []});
+      const steer=await h.request<{id:string}>('POST',`/sessions/${sid}/queue/${id}/steer`,{});
+      await h.waitReceipt(steer.body.id,['running']);
+      if (id==='remove') expect(steer.body.id).toBe('queue-remove-1');
+    }
+    if (stop) {
+      const stopping=h.request('POST',`/sessions/${sid}/stop`,{});
+      await h.waitReceipt('queue-keep-1',['cancelled']);hold.open();await stopping;
+      const state=h.runtime.queue.state(sid);
+      expect(state.armed).toBe(false);
+      expect(state.items).toMatchObject([{text:'see',attachments:[{name:'pixel.png',mime:'image/png'}]}]);
+      h.scripted.setResponses([inspect]);
+      await h.request('POST',`/sessions/${sid}/queue/resume`,{});
+      await h.waitReceipt(`queue-${state.items[0].id}-1`,['completed']);
+    } else {
+      expect((await h.request('POST',`/sessions/${sid}/corrections/queue-remove-1/cancel`,{})).status).toBe(200);
+      hold.open();await h.waitReceipt('base-image',['completed']);
+    }
+    expect(seen).toBe(1);
+  } finally { hold.open(); }
+});
+
 it("queued items and their prepared attachments survive a runtime restart", async () => {
   const data = (await import("../helpers.ts")).tempDir("queue-restart");
   const scripted = await scriptedRuntime(path.join(data, "scripted-agent"));

@@ -72,7 +72,7 @@ export interface WorkerDeps {
   /** Session settled (idle, nothing queued in the SDK): drain queues, release leases. */
   onSettled(sessionID: string, outcome: RunOutcome): void;
   /** Steering text the SDK had not yet delivered when the user pressed Stop. */
-  onUndelivered(sessionID: string, directory: string, texts: string[]): void;
+  onUndelivered(sessionID: string, directory: string, inputs: (string | readonly PromptPart[])[]): void;
 }
 
 export interface PromptInput { text: string; images: SdkImage[]; dictated?: true }
@@ -265,7 +265,7 @@ export class SessionWorker {
   private sdkStarted = false;
   private settled: (() => void) | undefined;
   private transcriptFailure: { command: string; error: string } | null = null;
-  private readonly correlations: Array<{ command: string; text: string; dictated?: true; entry?: string; clarification?:string }> = [];
+  private readonly correlations: Array<{ command: string; text: string; dictated?: true; entry?: string; clarification?:string; steerParts?: readonly PromptPart[] }> = [];
   private dictatedMessage?: { text: string; timestamp: number };
   private finishGoal?: FinishGoal;
   private workProgress?: WorkProgress;
@@ -916,15 +916,28 @@ export class SessionWorker {
       this.deps.ledger.update(command.id, "dispatching");
       try {
         const text = steeringText(this.id, input.text);
-        this.correlations.push({ command: command.id, text, dictated: input.dictated,clarification:input.text });
+        this.correlations.push({ command: command.id, text, dictated: input.dictated, clarification: input.text, steerParts: command.payload.parts });
         await this.session.steer(text, input.images.length ? input.images : undefined);
         this.steeringCommands.add(command.id);
       } catch (error) {
+        const index = this.correlations.findIndex(item => item.command === command.id);
+        if (index >= 0) this.correlations.splice(index, 1);
         return this.deps.ledger.update(command.id, "rejected", { error: error instanceof Error ? error.message : String(error) })!;
       }
       // The steering message becomes a durable user entry when delivered; the
       // translator then records its entry id on this receipt.
       return this.deps.ledger.update(command.id, "running")!;
+    });
+  }
+
+  // SDK queue snapshots contain only text. Consume each pending correlation
+  // once in FIFO order: image-only corrections often have identical captions.
+  private pendingInputs(texts: readonly string[]) {
+    const pending = this.correlations.filter(c => !c.entry && c.steerParts && this.steeringCommands.has(c.command));
+    return texts.map(text => {
+      const index = pending.findIndex(c => c.text === text);
+      const match = index < 0 ? undefined : pending.splice(index, 1)[0];
+      return { text, command: match?.command, parts: match?.steerParts };
     });
   }
 
@@ -939,13 +952,13 @@ export class SessionWorker {
       if (receipt.entryId) throw new Error("Уточнение уже передано агенту; отменить нельзя.");
       if (receipt.state !== "accepted" && receipt.state !== "dispatching" && receipt.state !== "running")
         throw new Error("Уточнение уже завершено.");
-      const pending = [...(this.session.getSteeringMessages() ?? [])];
-      const text = pending.find(value => this.correlations.some(item => item.command === commandId && value === item.text));
-      if (text === undefined) throw new Error("Агент уже взял уточнение в работу; отменить нельзя.");
-      const { steering, followUp } = this.session.clearQueue();
-      const keep = [...steering];
-      keep.splice(keep.indexOf(text), 1);
-      for (const value of keep) await this.session.steer(value);
+      const pending = this.pendingInputs(this.session.getSteeringMessages() ?? []);
+      if (!pending.some(item => item.command === commandId)) throw new Error("Агент уже взял уточнение в работу; отменить нельзя.");
+      const { followUp } = this.session.clearQueue();
+      for (const item of pending) if (item.command !== commandId) {
+        const images = item.parts && promptInput(item.parts).images;
+        await this.session.steer(item.text, images?.length ? images : undefined);
+      }
       for (const value of followUp) await this.session.followUp(value);
       this.steeringCommands.delete(commandId);
       const index = this.correlations.findIndex(item => item.command === commandId);
@@ -988,8 +1001,11 @@ export class SessionWorker {
     // (the SDK's separate abortCompaction) before waiting for the agent.
     if (this.session.isCompacting) this.session.abortCompaction();
     const cleared = this.session.clearQueue();
-    const texts = [...cleared.steering, ...cleared.followUp].filter((t) => typeof t === "string" && t.trim());
-    if (texts.length) this.deps.onUndelivered(this.id, this.directory, texts);
+    const inputs = [...this.pendingInputs(cleared.steering).map(item => item.parts ?? item.text), ...cleared.followUp]
+      .filter(value => typeof value !== 'string' || value.trim());
+    let restoreError: unknown;
+    try { if (inputs.length) this.deps.onUndelivered(this.id, this.directory, inputs); }
+    catch (error) { restoreError = error; } // Storage failure must not prevent Stop.
     this.deps.interactions.cancelSession(this.id);
     for (const receipt of this.deps.ledger.open(this.id))
       if (!receipt.entryId && receipt.kind === "steer") {
@@ -998,6 +1014,7 @@ export class SessionWorker {
       }
     await this.session.abort();
     if (this.session.isCompacting) this.session.abortCompaction();
+    if (restoreError) throw restoreError;
   }
 
   resetContext(signal: AbortSignal): Promise<void> {

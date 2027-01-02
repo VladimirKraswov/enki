@@ -392,14 +392,21 @@ export class PromptQueue {
   }
 
   /** Put corrections the SDK had not delivered back at the front of the queue. */
-  restoreUndelivered(sessionID: string, directory: string, texts: string[], model: ModelRef | null): void {
-    if (!texts.length || !model) return;
+  restoreUndelivered(sessionID: string, directory: string, inputs: (string | readonly PromptPart[])[], model: ModelRef | null): void {
+    if (!inputs.length || !model) return;
     this.db.transaction(() => {
       let first = integer(this.db.get("SELECT MIN(position) AS position FROM queue WHERE session_id=?", sessionID), "position");
-      for (const value of [...texts].reverse()) {
+      for (const value of [...inputs].reverse()) {
+        const id = `restored-${randomUUID()}`;
+        const parts = typeof value === 'string' ? [] : value;
+        const main = parts.find(p => p.type === 'text' && !p.synthetic);
+        const caption = typeof value === 'string' ? visiblePromptText(value, sessionID)
+          : main?.type === 'text' && main.text.trim() ? main.text : 'Проанализируй приложенные файлы.';
+        const stored = this.storeParts(`queue:${id}`, parts.filter(p => p !== main));
+        if (main?.type === 'text' && main.metadata?.enkiDictated === true) stored.push(dictatedPart);
         first -= 1;
         this.db.run("INSERT INTO queue(id,session_id,directory,position,text,attachments,model,state,queued_at,error) VALUES(?,?,?,?,?,?,?,?,?,?)",
-          `restored-${randomUUID()}`, sessionID, directory, first, visiblePromptText(value, sessionID), "[]",
+          id, sessionID, directory, first, caption, JSON.stringify(stored),
           JSON.stringify(model), "ready", Date.now(), "Уточнение не было доставлено до остановки. Проверьте и отправьте заново.");
       }
     });
