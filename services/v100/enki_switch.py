@@ -43,7 +43,7 @@ def resident():
 
 
 class Manager:
-    models = {MODEL: {'agents': ['pi'], 'context_window': 1048576},
+    models = {MODEL: {'agents': ['pi'], 'context_window': 393216},
               CAD: {'agents': ['pi'], 'context_window': 32768}}
 
     @property
@@ -142,7 +142,7 @@ class PrivateHandler(Handler):
         if self.path in ('/v1/model-control/status', '/v1/model-control/catalog'):
             return super().do_GET()
         if self.path == '/v1/models':
-            return self.json(200, {'object':'list','data':[{'id':MODEL,'context_length':1048576,'limit':{'output':65536}},
+            return self.json(200, {'object':'list','data':[{'id':MODEL,'context_length':393216,'limit':{'output':65536}},
                 {'id':CAD,'context_length':32768,'limit':{'output':8192}}]})
         self.json(404, {})
 

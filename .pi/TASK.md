@@ -1,3 +1,7 @@
+# TASK — 2.0.357
+
+Qwen4 V100: two full sessions at 393216, KV pool held in VRAM, all 10240 experts resident, 1887 MiB free. Live lapilli and Hub catalog v24 updated.
+
 # TASK — 2.0.356
 
 Keep prepared correction parts on Stop and sibling cancellation. Both regressions reproduced; scripted provider receives the PNG exactly once after fix. 34 queue/delivery tests and Runtime typecheck passed.
